@@ -1,0 +1,24 @@
+# CAI Mahindra UDO project conventions
+
+- Confirm the Git root is this workspace before edits. The parent and nearby Mahindra CRM checkout are read-only references. Only connect a Git remote supplied for the standalone UDO project.
+- Follow the original 18-page UDO Development Requirements as the source of truth. Use the MVP plan and approved six-phase roadmap to sequence the work. Preserve the original context, modules, business rules, workflows, acceptance criteria and all mandatory and approved requirements. Apply the approved technology stack.
+- This repo uses Laravel and Blade at the root, Flutter/Dart in mobile/, MySQL, versioned REST, and official Meta Cloud API when messaging is implemented. Prefer Laravel facilities to additional infrastructure and dependencies.
+- Reference conventions were verified in the Anhet CRM and CAI LMM checkouts. Use Eloquent models, grouped controllers, Laravel routes and migrations, Form Requests for validation, and Blade layout inheritance with card, form, table, and alert patterns. Keep business rules shared by web and API.
+- Use PascalCase PHP classes, snake_case database columns and JSON keys, named Laravel routes, and Dart lower_snake_case file names. Declare Eloquent relationships and casts. Run Pint and dart format after changes.
+- Enforce role and record authorization on the server before executing a write. Keep privileged mutations and their audit records in one transaction. Keep raw credentials and full staff mobile numbers out of audit payloads.
+- Use the dedicated cai_mahindra_udo_dev and cai_mahindra_udo_test schemas with separate accounts. Run PHP tests through composer test. Keep .env, .env.testing, vendor/, .local/, and Flutter build output out of Git.
+- Leave unconfirmed production policies pending or configurable. Keep the local password mode confined to local/testing. Never seed passwords, client locations, threshold values, payout amounts, or credentials.
+
+## Requirements traceability and phase gates
+
+- Maintain [the canonical Requirement Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md). Before starting a phase, check the assigned requirements against the original sections, tables, diagrams, fields, API contracts and acceptance criteria. Reconcile discrepancies explicitly and keep mandatory work within the agreed release.
+- Keep a stable unique ID for each requirement with its original section and page, classification, assigned phase, implementation status, implementation paths, test cases and results, and pending dependencies or decisions. Keep suggested and client-approval-dependent work visible and require approval before enabling it. Record approved changes and their effect on relevant IDs.
+- At the end of every phase, cross-check the delivered work against the original requirements and update the matrix. Verify all applicable acceptance criteria using positive, negative, integration and regression tests. Mark a requirement verified only when both implementation and verification evidence are recorded. Report missing, partial, incorrect, blocked, and unverified items with their IDs.
+- Stop after each authorized phase and await explicit approval before proceeding. Before production release, audit every requirement across the entire project. Release requires 100% implementation and verification of all mandatory and approved requirements with zero unresolved mandatory items.
+
+## UI/UX and branding
+
+- Use the supplied CAI Mahindra website screenshot as the primary design reference and approved CAI Mahindra brand guidelines and assets wherever available. Keep a consistent automotive theme with red accents, white and light-grey backgrounds, charcoal text, clear typography, deliberate spacing and useful icons. Use approved logos and product imagery only. Record any fallback reference used.
+- Apply the [shared design system](docs/UI_DESIGN_GUIDELINES.md) to Laravel admin, Flutter salesperson, authentication, public QR and referral forms, and every existing and future module. Follow Anhet's Blade and component conventions. Maintain reusable colours, typography, spacing, inputs, buttons, cards, tables, dialogs and status indicators without unnecessary frontend dependencies.
+- Design clear navigation, hierarchy and accessible, responsive layouts. Provide loading, empty, success, error, validation and network-failure states. Verify keyboard access, visible focus, readable text, touch targets and reduced motion. Keep QR codes large, high-contrast and easy to scan. Present required dashboards, reports, charts and tables professionally using actual data.
+- For every phase, preserve business logic, functionality, permissions and acceptance criteria. Improve presentation within the authorized scope. Verify responsive behaviour and interaction states, capture screenshots with synthetic data, review consistency, and record UI evidence before requesting phase approval.

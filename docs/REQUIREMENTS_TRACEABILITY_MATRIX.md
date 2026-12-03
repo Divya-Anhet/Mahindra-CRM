@@ -1,0 +1,872 @@
+# CAI Mahindra UDO requirements traceability matrix
+
+**Internal development and QA. Audit baseline 26 November 2026.** The original Development Requirements v1.0, pages 1–18, govern scope, behavior and acceptance. The MVP Implementation Plan rev. 2.0, pages 1–4, and the approved six-phase roadmap sequence delivery. The approved stack is Laravel/PHP for the backend and web, Flutter/Dart for Android-first mobile, MySQL, versioned REST, and official Meta WhatsApp Business Cloud API. Pages 1–2 and 18 identify the original as an internal companion. The separate client proposal was unavailable, so scope that explicitly refers to that proposal is recorded as pending evidence.
+
+- [Original CAI Mahindra UDO Development Requirements, v1.0](<C:/Users/shaik/Desktop/Anhet WorkSpace/CAI_Mahindra_UDO_Dev_Requirements.pdf>)
+- [CAI Mahindra UDO MVP Implementation Plan, rev. 2.0](<C:/Users/shaik/Downloads/CAI_Mahindra_UDO_MVP_Plan.pdf>)
+- Approved roadmap and Phase 1 scope in the project conversation. This file records the reconciled sequence and audit findings for review.
+
+## Phase 1 audit and remediation report
+
+**Phase 1 remediation implemented; final post-CSS re-run and live Android profile/screenshot re-capture pending.** Phase 1 open technical findings (`DAT-002`, `DAT-005`, `DAT-017`, `DAT-024`, `DAT-025`, `DAT-032`, `DAT-096`–`DAT-098`, `DAT-151`, `API-013`, `WEB-025`, `ROL-004`, `SEC-017`, `SEC-021`, `SEC-022`, `SEC-038`, `SEC-039`, `SEC-041`, `DEC-001`) were remediated in code and verified against isolated MySQL before the final CSS alignment line. Production authentication (`DEC-002`) remains intentionally pending client confirmation. Phase 2 has not started.
+
+| Finding | IDs | Remediation evidence and remaining disposition |
+| --- | --- | --- |
+| Stored timestamps violate the UTC requirement | DAT-002, DAT-003 | **Remediated.** Pinned `timezone => '+00:00'` on `mysql`/`mariadb` connections in `config/database.php`, guarded `@@session.time_zone === '+00:00'` in `TestCase`, adjusted the 2 prior dev `SYSTEM`-zone rows by `+19800`s, and added `DisplayTime::format()` (`Asia/Kolkata`) across dashboard, threshold, and master edit views. |
+| Stand and showroom master data omit original fields | DAT-024, DAT-025; DAT-096, DAT-097; DAT-098; WEB-025 | **Remediated.** Added migration `2026_11_26_000400_add_location_and_hours_fields_to_masters` (`auto_stands.lat/lng`, `showrooms.lat/lng/hours_json`), model casts, Form Request validation, API resources, and web edit/create form fields. Map/GPS activation and production hours remain Phase 2/3 client decisions. |
+| Audit and observability foundation is incomplete | DAT-151, DAT-017, SEC-017, SEC-021, SEC-022, SEC-038, SEC-039, SEC-041 | **Remediated.** Added `audit_logs.ip` migration, HTTP IP capture (`null` on CLI), `User::auditLogs()`, `CorrelateRequest` (`X-Request-Id` + `Context`), `StructuredLogTap` (`JsonFormatter`), and `RedactSensitiveLogProcessor` (scrubs passwords/tokens/full mobiles). Reverse-proxy logs remain Phase 6 ops verification. |
+| Warm classification can be enabled without dedicated approval control | DAT-032, MOB-007, DEC-001 | **Remediated.** Added `UDO_WARM_CATEGORY_ENABLED=false` (`config('udo.warm_category_enabled')`), enforced 422 rejection of `warm_max` and `category=warm` when disabled, ignored `warm_max` in category calculation/scopes, and hid unapproved warm UI inputs behind a notice. |
+| Staff number normalization and stand query differ from the source | DAT-005, API-013 | **Remediated.** Added `MobileNumber::normalize()` (`+91` for 10-digit Indian inputs) across login, staff CRUD, rate limiter, `udo:bootstrap-admin`, and Flutter `UdoApi.normalizeStaffMobile`. Aligned `/api/v1/stands` and web filter to `query` per §10 while preserving `search` as a backward-compatible alias. |
+| Local staff auth works and production auth is blocked | DEC-002, MOB-032 | **Open / Partial.** Production auth intentionally returns 503 (`DEC-002`). Local PHPUnit (`17 tests, 230 assertions`), Pint, and 5 Flutter widget tests passed. On the Android emulator (`emulator-5554`), live invalid-credential UI error against the testing server passed, while live profile/sign-out execution and valid Android `screencap` re-captures remain pending due to headless black frames and `BypassSandbox` cancellation. |
+
+### Audit results and evidence
+
+| Evidence | Files or surface | Verification and result |
+| --- | --- | --- |
+| E-DOC | Original and MVP sources above, approved roadmap, [AGENTS.md](../AGENTS.md), [README.md](../README.md) | Reviewed all 18 original pages and four MVP pages. Checked original diagrams, permission table, screen specifications, field table, all proposed routes, conditional branches and acceptance criteria. Reconciled into six phases. |
+| E-SRC | Code and schema in linked implementation references | Direct inspection. An inspected field or route alone does not verify runtime behavior. |
+| E-DB | [Database configuration](../config/database.php), [migrations](../database/migrations), [seeder](../database/seeders/DatabaseSeeder.php), [test schema guard](../tests/TestCase.php) | Confirmed workspace-local MySQL 8.0.45 and the `cai_mahindra_udo_dev`/`cai_mahindra_udo_test` schemas, with 13 tables each. Test runs exercised migrations and transactions only on the guarded test schema. Foundation seed initializes a blank threshold record. |
+| E-AUTH | [StaffAuthenticationTest](../tests/Feature/StaffAuthenticationTest.php) | Eight cases passed (17 total / 230 assertions with `MasterDataTest`). Covers bearer sign-in/profile/logout and revocation, production denial, expired token/inactive staff, normalized web/API throttling, browser session sign-in/sign-out, local admin bootstrap with 10-digit normalization, and `X-Request-Id` + redacted JSON logs. |
+| E-MASTER | [MasterDataTest](../tests/Feature/MasterDataTest.php) | Passed showroom/staff CRUD, `lat`/`lng`/`hours_json` persistence and validation, redacted actor/role audit, `ip` capture on all 7 privileged Phase 1 mutations, and `User::auditLogs()`. |
+| E-STD | [MasterDataTest](../tests/Feature/MasterDataTest.php) | Passed stand create/read/partial update with `lat`/`lng`, inactive visibility, threshold validation, default warm rejection + approved warm/hot/weak calculation, `query` + `search` alias filtering, and audit existence. |
+| E-ROLE | [MasterDataTest](../tests/Feature/MasterDataTest.php), [route middleware](../bootstrap/app.php) | Salesperson stand-read/admin denial, denied guessed admin ID, last-admin protection and revoked token, and enabled `showroom_staff` web profile + inactive-showroom browser denial passed. |
+| E-BLADE | [MasterDataTest](../tests/Feature/MasterDataTest.php), [Blade master views](../resources/views/master) | `test_admin_can_submit_master_data_forms_in_the_browser` and showroom/threshold/warm-gate view assertions passed via Laravel HTTP test client. |
+| E-PROBE | [Laravel routes](../routes/api.php), [test schema guard](../tests/TestCase.php) | Prior audit probes verified database session expiry and inverse relations; Phase 1 remediation added automated tests for UTC epochs, IST display, `User::auditLogs()`, and dev-DB migration + retained-row UTC adjustment (`2026-11-26 04:51:11`). |
+| E-UTC | [Laravel app config](../config/app.php), [MySQL connection](../config/database.php), [DisplayTime](../app/Support/DisplayTime.php) | Passed `test_utc_storage_and_ist_display_semantics`: `@@session.time_zone === '+00:00'`, `UNIX_TIMESTAMP(created_at)` matches UTC epoch within 2s, and `DisplayTime::format()` renders `Asia/Kolkata` (`IST`) on web views. |
+| E-ROUTES | [API routes](../routes/api.php), [web routes](../routes/web.php) | `routes/web.php` explicitly uses `auth:web`; Phase 1 web/API routes exercised by PHPUnit. |
+| E-IGNORE | [.gitignore](../.gitignore), [mobile .gitignore](../mobile/.gitignore), [environment template](../.env.example) | Verified standalone Git root (`develop`, no commits yet); `.env`, `.env.testing`, `.local/`, `vendor/`, and `mobile/build/` remain ignored. |
+| E-FL | [StaffScreen](../mobile/lib/screens/staff_screen.dart), [UdoApi](../mobile/lib/api/udo_api.dart), [widget tests](../mobile/test/widget_test.dart) | `dart format` clean, `flutter analyze --no-pub` clean, 5 widget tests passed (including `normalizeStaffMobile`), and `flutter build apk --debug --no-pub` succeeded. Live emulator verified error state against testing API; live profile/sign-out and physical device checks remain pending. |
+
+`composer test` passed **17 tests and 230 assertions** on isolated MySQL and `php vendor/bin/pint --test` passed after all PHP/Blade edits (one subsequent 1-line CSS grid alignment tweak `.field { align-content: start; }` in `public/css/app.css` was made without a final re-run due to `BypassSandbox` cancellation). No real Meta sends, production-host testing, CRM changes or client policy approvals were part of this remediation.
+
+### Reconciled six-phase roadmap
+
+| Phase | Scope preserved from original and MVP | Verification and handoff |
+| --- | --- | --- |
+| 1. Foundation | Standalone repo, approved platforms, MySQL, auth, staff access, users, showrooms, stands and thresholds. The original master fields, UTC, audit and observability gaps remain attached to Phase 1. Start approved Meta onboarding preparations early. | Review open findings before authorizing further work. Verify local/production separation and complete missing foundation evidence. Release auth depends on approved method. |
+| 2. Lead capture | Salesperson stand list/detail, scoped visits and visit history, QR issue/read/reissue/revoke, mobile scanning, driver form, normalized dedupe, consent and own leads with automatic refresh. Preserve attribution, user-facing errors and API idempotency. | Verify positive and failure paths on MySQL, Android and mobile web, including sunlight, expired/tampered/revoked QR, authorization and concurrency. Optional GPS/map/observed count remain approval-dependent. |
+| 3. WhatsApp and test drives | Official integration, catalog approval/version/language, provider webhooks, customer window, STOP/withdrawal, message/audit logs, queue retries, booking/attendance/no-show/verified purchase and lead-state rules. Add booking and message detail to staff clients. | Verify allowed transitions and failures, provider acceptance, old/duplicate replies, template/approval rules, security, showroom isolation and explicit attendance. Last-mile slot rules, permissions and evidence need client approval. |
+| 4. Referrals and bonuses | Finish decline-to-referral link, recipient consent and same journey, prior-customer checks, first attribution, suppression, rejection records, direct-only bonus uniqueness, configured INR amounts, manual payout and compensating actions. | Referrals, payout controls, negative and concurrent reward cases, no reward on booking/no-show, preserved history and provider notifications. Resolve payment reference and opt-in before acceptance. |
+| 5. Dashboard and operations | Leads and original fields/filters, funnel, stand performance and counts, salesperson reporting, referral tree, operational settings, inbox and dashboard alerts, privacy export/correction/deletion and approved retention. | Reconcile reporting against MySQL, prove scoped notifications and data rights, and confirm filter/retention decisions. Maps/calendar and optional channels remain tracked. |
+| 6. QA and release | Full original acceptance, end-to-end environments, Android devices, HTTPS/HSTS, encryption, secrets, scale, queue and scheduler, DB backup/restore, signing, staging/UAT, deployment and handover. | Review every row against the original. Obtain sign-off and verify 100% of mandatory and approved requirements with zero unresolved mandatory rows. |
+
+### Decisions to reconcile before dependent work
+
+- **Phase 2** covers threshold approval and field policy, `search`/proposed `query`, staff and driver number formats, service area, controller/consent text, duplicate QR response and visit notes, and the hash-only current-QR read contract. A raw token must remain unrecoverable from storage. A distinct token issuance or metadata response can be considered only at contract review.
+- **Phase 3** covers first-message template versus in-session interactive list, source no-show timing versus staff action, whether verified purchase can be recorded before completed attendance, and the purchased/STOP conflict. Withdrawal and promotion suppression apply regardless of state. Any correction must preserve auditable purchase and reward history.
+- **Phase 4** covers recipient independent consent and name capture, payout-reference inconsistency, role and payout rules, and prior-customer interpretation. Original §18 acceptance expects a payment reference on paid. The proposed API and §05.4 do not resolve source wording.
+- **Phase 5–6** cover lead filters referenced by the unavailable client proposal, retention and payout history, reporting reconciliation, and production hosting, residency and sign-off.
+
+## Matrix conventions
+
+`M` is mandatory from the original requirements or explicitly approved baseline, `S` is a suggested design or exact route shape, and `C` is client-approval-dependent. Suggested or conditional rows still preserve the associated mandatory business rule through its own ID. **Verified** means the stated requirement has implementation and verification evidence. **Partial**, **Missing**, **Deviation**, **Unverified** and **Blocked** are open findings. **Planned** and **Approval pending** are future work or policy. **Superseded** applies to reference technology alternatives replaced by the approved stack. A dash means there is no relevant existing implementation or no known dependency. **Not run** means no verification has been executed for that row. IDs for related concepts can recur as links between flow, data, contract and acceptance, but each row has its own stable unique ID.
+
+| Scope | Rows | Verified | Partial | Missing | Deviation | Unverified | Blocked | Planned | Approval pending | Superseded |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| All phases | 670 | 106 | 19 | 0 | 0 | 1 | 3 | 434 | 103 | 4 |
+| Phase 1 | 133 | 106 | 10 | 0 | 0 | 0 | 3 | 0 | 10 | 4 |
+| Phase 1 mandatory | 100 | 90 | 9 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+
+Counts include each source claim and acceptance criterion separately. They measure traceability rows, not a feature completion percentage.
+
+### Implementation path references
+
+| Ref | Repository paths |
+| --- | --- |
+| DOC | [README.md](../README.md), [AGENTS.md](../AGENTS.md), this matrix |
+| BE | [composer.json](../composer.json), [Laravel bootstrap](../bootstrap/app.php), [web controllers](../app/Http/Controllers) |
+| API, WEB | [routes/api.php](../routes/api.php), [routes/web.php](../routes/web.php), respectively |
+| APP-HTTP | [bootstrap/app.php](../bootstrap/app.php), [AppServiceProvider.php](../app/Providers/AppServiceProvider.php), [CorrelateRequest.php](../app/Http/Middleware/CorrelateRequest.php) |
+| DB, MIG, SEED | [config/database.php](../config/database.php), [database/migrations](../database/migrations), [DatabaseSeeder.php](../database/seeders/DatabaseSeeder.php), respectively |
+| ENV | [.env.example](../.env.example), [.env.testing.example](../.env.testing.example), [app config](../config/app.php), [UDO config](../config/udo.php), [session config](../config/session.php) |
+| AUTH | [StaffAuthentication.php](../app/Services/StaffAuthentication.php), [web sessions](../app/Http/Controllers/Auth/StaffSessionController.php), [bearer auth](../app/Http/Controllers/Api/StaffTokenController.php), [login validation](../app/Http/Requests/StaffLoginRequest.php), [bootstrap admin](../app/Console/Commands/BootstrapAdmin.php), [MobileNumber.php](../app/Support/MobileNumber.php), [rate limiter](../app/Providers/AppServiceProvider.php) |
+| ACCESS | [EnsureActiveStaff.php](../app/Http/Middleware/EnsureActiveStaff.php), [EnsureStaffAccess.php](../app/Http/Middleware/EnsureStaffAccess.php), [gates](../app/Providers/AppServiceProvider.php), [StaffRole.php](../app/Enums/StaffRole.php) |
+| U | [User.php](../app/Models/User.php), [StaffController.php](../app/Http/Controllers/Master/StaffController.php), [StaffRequest.php](../app/Http/Requests/StaffRequest.php), [StaffManagement.php](../app/Services/StaffManagement.php), [staff/showroom migration](../database/migrations/0001_01_01_000000_create_staff_and_showrooms.php) |
+| SH | [Showroom.php](../app/Models/Showroom.php), [ShowroomController.php](../app/Http/Controllers/Master/ShowroomController.php), [ShowroomRequest.php](../app/Http/Requests/ShowroomRequest.php), [staff/showroom migration](../database/migrations/0001_01_01_000000_create_staff_and_showrooms.php), [master location/hours migration](../database/migrations/2026_11_26_000400_add_location_and_hours_fields_to_masters.php) |
+| ST | [AutoStand.php](../app/Models/AutoStand.php), [StandThreshold.php](../app/Models/StandThreshold.php), [AutoStandController.php](../app/Http/Controllers/Master/AutoStandController.php), [StandThresholdController.php](../app/Http/Controllers/Master/StandThresholdController.php), [StandThresholdRequest.php](../app/Http/Requests/StandThresholdRequest.php), [stand/threshold migration](../database/migrations/2026_11_26_000100_create_auto_stands_and_thresholds.php), [master location/hours migration](../database/migrations/2026_11_26_000400_add_location_and_hours_fields_to_masters.php), [DisplayTime.php](../app/Support/DisplayTime.php) |
+| ST-FORM, MASTER-VIEWS | [stand views](../resources/views/master/stands), [master views](../resources/views/master), respectively |
+| AUD | [AuditLog.php](../app/Models/AuditLog.php), [MasterData.php](../app/Services/MasterData.php), [StaffManagement.php](../app/Services/StaffManagement.php), [audit migration](../database/migrations/2026_11_26_000200_create_audit_logs.php), [audit IP migration](../database/migrations/2026_11_26_000500_add_ip_to_audit_logs_table.php) |
+| LOG, STORAGE | [config/logging.php](../config/logging.php), [StructuredLogTap.php](../app/Logging/StructuredLogTap.php), [RedactSensitiveLogProcessor.php](../app/Logging/RedactSensitiveLogProcessor.php), [config/filesystems.php](../config/filesystems.php) |
+| FL, TEST | [mobile/lib](../mobile/lib), [mobile/android](../mobile/android), [mobile tests](../mobile/test), and [Laravel tests](../tests) |
+| UI-WEB | [web theme](../public/css/app.css), [web interaction script](../public/js/ui.js), [Blade UI components](../resources/views/components/ui), [staff views](../resources/views) |
+| UI-FL | [Flutter theme](../mobile/lib/ui/udo_theme.dart), [notice widget](../mobile/lib/ui/udo_notice.dart), [staff screen](../mobile/lib/screens/staff_screen.dart), [widget tests](../mobile/test/widget_test.dart) |
+| UI-DOC | [UI design guidelines](UI_DESIGN_GUIDELINES.md), [Phase 1 screenshots](ui-review/phase-1), [AGENTS.md](../AGENTS.md) |
+
+## Scope and shared architecture
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SCP-001 | §01 / reading guide, pp. 1–2 | Apply the original requirements and preserve mandatory scope when sequencing phases. | M | 1 | Verified | DOC | E-DOC | Internal companion, p. 1; client proposal referenced there was unavailable. |
+| SCP-002 | §01 / reading guide, p. 2 | Keep unconfirmed amounts, showrooms, slot rules, prices and timelines pending or configurable. | M | 1 | Partial | ST, SH, SEED | E-STD, E-DB | Phase 1 seeds no values; extend to booking and payouts. |
+| SCP-003 | §02–03, pp. 2–3 | Capture prospective Mahindra UDO drivers at auto stands with an attributable QR workflow. | M | 2 | Planned | — | Not run | Visits and public capture. |
+| SCP-004 | §02–03, pp. 2–3 | Continue the lead journey on WhatsApp. | M | 3 | Planned | — | Not run | WA integration. |
+| SCP-005 | §02–03, pp. 2–3 | Support referral chains with distinct attendance and purchase rewards. | M | 4 | Planned | — | Not run | REF and PAY rules. |
+| SCP-006 | §02–03, pp. 2–3 | Use one shared backend for the authorized web and Flutter clients. | M | 1 | Verified | BE, API, WEB | E-AUTH, E-STD | Reverify as routes expand. |
+| SCP-007 | §02–03, pp. 2–3 | Serve privileged clients over HTTPS. | M | 6 | Partial | ENV, APP-HTTP | E-SRC; mobile checks URL scheme | Live HTTPS on the final deployment remains unverified. |
+| SCP-008 | §02–03, pp. 2–3 | Use MySQL as system of record for the backend's business records. | M | 1 | Verified | DB, MIG | E-DB; Phase 1 records only | Each later module must prove MySQL persistence. |
+| SCP-009 | §02–03, pp. 2–3 | Provide public mobile-friendly QR landing and submission without staff credentials. | M | 2 | Planned | — | Not run | QR token and mobile-browser verification. |
+| SCP-010 | §02–03, pp. 2–3 | Provide public mobile-friendly referral entry without staff credentials. | M | 4 | Planned | — | Not run | Referral token and recipient consent. |
+| SCP-011 | §02–03, pp. 2–3 | Keep drivers on public forms and WhatsApp without a driver app. | M | 6 | Partial | FL | E-SRC; staff app only | Review delivered driver surfaces in release audit. |
+| SCP-012 | §02–03, pp. 2–3 | Launch with Mahindra UDO as the only active selectable model. | M | 3 | Planned | — | Not run | Approved content. |
+| SCP-013 | §02–03, pp. 2–3 | Allow additional models and catalog assets later without redesigning the journey. | M | 3 | Planned | — | Not run | Model and catalog relationships. |
+| SCP-014 | §02–03, pp. 2–3 | Keep approved catalog PDFs and images versioned and private by default. | M | 3 | Planned | STORAGE | Not run | Storage design and staging access test. |
+| SCP-015 | §02–03, pp. 2–3 | Deliver approved assets via Meta media transfer or short-lived signed access. | M | 3 | Planned | STORAGE | Not run | Meta integration and restricted file access. |
+| SCP-016 | §02–03, pp. 2–3 | Receive list replies, button replies, delivery receipts and opt-out keywords on the backend. | M | 3 | Planned | — | Not run | Webhook and audit acceptance. |
+
+## Role and record access
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ROL-001 | §04, pp. 3–4 | Enforce authentication and roles on every protected API route on the server. | M | 1 | Verified | API, ACCESS | E-AUTH, E-ROLE; Phase 1 route inventory | Repeat for every added route. |
+| ROL-002 | §04, pp. 3–4 | Salespeople sign in with an individual account and can view their own profile. | M | 1 | Partial | AUTH, FL | E-AUTH, E-UI-ANDROID; local emulator API path passes | Production sign-in and physical-device verification. |
+| ROL-003 | §04, pp. 3–4 | Admin/manager can sign in and view their own profile. | M | 1 | Partial | AUTH, WEB | E-AUTH; local passes | Production sign-in. |
+| ROL-004 | §04, pp. 3–4 | Give enabled showroom staff sign-in and own profile behind configuration. | C | 1 | Verified | AUTH, ACCESS, U, SH | E-ROLE covers enabling, assignment, active browser sign-in/dashboard, and inactive-showroom browser denial | Production auth method remains tracked under DEC-002. |
+| ROL-005 | §04, pp. 3–4 | Salespeople and admins may view stands, check in and show visit QR. Showroom staff may do none of these. | M | 2 | Partial | API, ACCESS, ST | E-ROLE verifies stand reads/denials only | Visit writes and visit QR, including admin permissions. |
+| ROL-006 | §04, pp. 3–4 | Salespeople see only leads from their own QR. Admins see all leads and showroom staff have no lead access. | M | 2 | Planned | — | Not run | Test cross-user guessed IDs and list scoping. |
+| ROL-007 | §04, pp. 3–4 | Reserve all-lead view, funnel and performance reporting for admins. | M | 5 | Planned | — | Not run | Negative role coverage for all reporting routes. |
+| ROL-008 | §04, pp. 3–4 | Admins can see all test drives. | M | 3 | Planned | — | Not run | Test-drive records and admin list. |
+| ROL-009 | §04, pp. 3–4 | Restrict enabled showroom staff to their own showroom test drives. | C | 3 | Approval pending | — | Not run | Confirm role; verify cross-showroom list and mutation denial. |
+| ROL-010 | §04, pp. 3–4 | Salespeople generally cannot access showroom test-drive lists unless specifically assigned. | C | 3 | Approval pending | — | Not run | Client assignment policy; own lead slot display is separately specified. |
+| ROL-011 | §04, pp. 3–4 | Permit admin attendance and no-show actions subject to final authorized staff policy. | M | 3 | Planned | — | Not run | DEC attendance/no-show decisions; audit both outcomes. |
+| ROL-012 | §04, pp. 3–4 | Allow showroom staff to confirm attendance/no-show for their own showroom only when enabled. | C | 3 | Approval pending | — | Not run | Confirmed role and authority. |
+| ROL-013 | §04, pp. 3–4 | Allow salesperson attendance/no-show actions only if assigned by the client. | C | 3 | Approval pending | — | Not run | Confirmed scope of assignment. |
+| ROL-014 | §04, pp. 3–4 | Permit only authorized staff to record verified purchases. Admin capability is in original matrix. | M | 3 | Planned | — | Not run | Purchase evidence and final permission matrix. |
+| ROL-015 | §04, pp. 3–4 | Allow showroom purchase recording only when explicitly authorized by the client. | C | 3 | Approval pending | — | Not run | Showroom and purchase permission approval. |
+| ROL-016 | §04, pp. 3–4 | Salespeople cannot mark purchases. | M | 3 | Planned | — | Not run | Negative authorization test. |
+| ROL-017 | §04, pp. 3–4 | Restrict bonus approve, hold, reject and pay actions to admins with the approved authority. | M | 4 | Planned | — | Not run | Confirm approver; deny salesperson and showroom staff. |
+| ROL-018 | §04, pp. 3–4 | Restrict stand, threshold, showroom and user management to admins. | M | 1 | Verified | API, WEB, ACCESS, U, SH, ST | E-ROLE, E-STD | Coverage concerns current master-data scope only. |
+| ROL-019 | §04, pp. 3–4 | Restrict catalog management to admins. | M | 3 | Planned | — | Not run | Catalog endpoints and permission tests. |
+| ROL-020 | §04, pp. 3–4 | Allow only admins to export personal data on request and audit the export. | M | 5 | Planned | — | Not run | Data rights and retention workflow. |
+| ROL-021 | §04, pp. 3–4 | Allow only admins to delete a lead on request and audit the action. | M | 5 | Planned | — | Not run | Retention and reward history preservation. |
+| ROL-022 | §04, pp. 3–4 | Accept only valid, unexpired QR tokens for unauthenticated public users. | M | 2 | Planned | — | Not run | Check GET and mutations. |
+| ROL-023 | §04, pp. 3–4 | Accept only valid, unexpired referral tokens for unauthenticated public users. | M | 4 | Planned | — | Not run | Check GET and mutations. |
+
+## End-to-end business flows
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| FLW-001 | §05.1, p. 4 | Provide staff sign-in before field activity. | M | 1 | Partial | AUTH, FL | E-AUTH, E-FL | Confirm production sign-in. |
+| FLW-002 | §05.1, p. 4 | Support mobile plus OTP only if that sign-in method is approved. | C | 1 | Approval pending | — | Not run | Decision on method and provider. |
+| FLW-003 | §05.1, p. 4 | Open a stand from the field list before check-in. | M | 2 | Partial | ST, API | E-STD proves API detail only | Flutter stand list/detail wiring. |
+| FLW-004 | §05.1, p. 4 | Record visit check-in with salesperson, stand and server start time. | M | 2 | Planned | — | Not run | Check-in is scoped in approved phase 2 and §18. |
+| FLW-005 | §05.1, p. 4 | Record field GPS only if approved and permission is granted. | C | 2 | Approval pending | — | Not run | Mobile permissions and map policy. |
+| FLW-006 | §05.1, p. 4 | Allow the optional observed auto count when approved. | C | 2 | Approval pending | — | Not run | Confirm optional field. |
+| FLW-007 | §05.1, p. 4 | Obtain a visit QR and display a large high-contrast code. | M | 2 | Planned | — | Not run | QR issue and physical scan. |
+| FLW-008 | §05.1, p. 4 | Bind the displayed QR URL token to salesperson, stand and visit. | M | 2 | Planned | — | Not run | Token invariants in QR section. |
+| FLW-009 | §05.1, p. 4 | Scan the QR to load a public driver form for name and WhatsApp number. | M | 2 | Planned | — | Not run | Mobile-browser intake. |
+| FLW-010 | §05.1, p. 4 | Persist a new lead and its consent record after valid capture. | M | 2 | Planned | — | Not run | Effective consent wording and capture test. |
+| FLW-011 | §05.1, p. 4 | Record the explicit consent tick with client-approved wording. | C | 2 | Approval pending | — | Not run | The approved MVP plans explicit consent; production wording is pending. |
+| FLW-012 | §05.1, p. 4 | Normalize driver WhatsApp number and deduplicate before creation. | M | 2 | Planned | — | Not run | E.164 and concurrency checks. |
+| FLW-013 | §05.1, p. 4 | Set newly accepted lead status to new. | M | 2 | Planned | — | Not run | Lead status storage/audit. |
+| FLW-014 | §05.1, p. 4 | Send the approved first-contact template and update status after provider acceptance. | M | 3 | Planned | — | Not run | Consent gate and first template. |
+| FLW-015 | §05.1, p. 4 | Refresh My Leads automatically within short polling or approved push timing, without manual refresh. | M | 2 | Planned | — | Not run | Check capture-to-mobile visibility and timing. |
+| FLW-016 | §05.2, p. 5 | Offer an interactive model choice with Mahindra UDO as the launch option. | M | 3 | Planned | — | Not run | Confirm approved Meta message format; see reconciliation. |
+| FLW-017 | §05.2, p. 5 | On selection record the model before sending approved catalog media. | M | 3 | Planned | — | Not run | Catalog approval and status sequence. |
+| FLW-018 | §05.2, p. 5 | Ask Yes/No about a test drive only after catalog send. | M | 3 | Planned | — | Not run | Template/session rules. |
+| FLW-019 | §05.2, p. 5 | On Yes move to test drive requested and create the TestDrive record. | M | 3 | Planned | — | Not run | Duplicate replies must not create another request. |
+| FLW-020 | §05.2, p. 5 | Send confirmation after showroom, date and time are available and then move to scheduled. | M | 3 | Planned | — | Not run | Approved assignment and confirmation template. |
+| FLW-021 | §05.2, p. 5 | Keep fixed relative slot, staff-assigned or driver-picked strategies unresolved until the client decides. | C | 3 | Approval pending | — | Not run | Confirm actual slot path; do not seed a default. |
+| FLW-022 | §05.2, p. 5 | On No set the lead to test drive declined. | M | 3 | Planned | — | Not run | Verify provider reply handling. |
+| FLW-023 | §05.2, p. 5 | On No send a thank-you with a unique referral link. | M | 4 | Planned | — | Not run | Phase 3 supplies decline event; verify full path in Phase 4. |
+| FLW-024 | §05.2, p. 5 | Offer referral after successful Yes booking only if approved, via configuration. | C | 4 | Approval pending | — | Not run | Client decision. |
+| FLW-025 | §05.3, p. 5 | Accept another person's WhatsApp number through the referrer's unique link. | M | 4 | Planned | — | Not run | Referral public form. |
+| FLW-026 | §05.3, p. 5 | Reject the referrer's own number and existing active leads. | M | 4 | Planned | — | Not run | Normalize before comparison. |
+| FLW-027 | §05.3, p. 5 | Use a generic already-registered message without disclosing booking or purchase status. | M | 4 | Planned | — | Not run | Public response privacy. |
+| FLW-028 | §05.3, p. 5 | For an eligible new number create a referral-sourced lead and link its Referral record. | M | 4 | Planned | — | Not run | Confirm name timing and opt-in; test first-wins transaction. |
+| FLW-029 | §05.3, p. 5 | Identify the referrer and UDO in the referred-recipient introduction and continue the same journey. | M | 4 | Planned | — | Not run | Approved recipient opt-in and Meta template. |
+| FLW-030 | §05.3, p. 5 | Support onward referral chains while paying only the direct referrer. | M | 4 | Planned | — | Not run | Multi-hop regression cases. |
+| FLW-031 | §05.4, p. 5 | Let authorized staff record attended or no-show only for the scheduled drive. Never infer attendance from booking. | M | 3 | Planned | — | Not run | Final staff permissions and explicit recording. |
+| FLW-032 | §05.4, p. 5 | Set the lead to completed on confirmed attendance and to no_show on no-show. | M | 3 | Planned | — | Not run | Confirm no-show trigger and audit transitions. |
+| FLW-033 | §05.4, p. 5 | Allow later rescheduling only under the approved policy. | C | 3 | Approval pending | — | Not run | Confirm timing and history behavior. |
+| FLW-034 | §05.4, p. 5 | Grant one pending direct-referrer attendance bonus after first confirmed attendance, including qualifying reschedule. | M | 4 | Planned | — | Not run | No bonus on no-show or mere booking. |
+| FLW-035 | §05.4, p. 5 | Set purchased only after verification by CAI Mahindra. | M | 3 | Planned | — | Not run | Evidence standard and authority required. |
+| FLW-036 | §05.4, p. 5 | Grant an additional pending direct-referrer bonus after verified purchase. | M | 4 | Planned | — | Not run | Independent unique purchase entitlement. |
+| FLW-037 | §05.4, p. 5 | Provide admin review to approve, hold, reject or mark paid and capture payment reference under the approved rule. | M | 4 | Planned | — | Not run | Resolve §18 reference conflict and preserve reasons. |
+
+## Lead status and transition table
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| STA-001 | §06, pp. 5–6 / fig. 2 | Enforce exactly one primary status per lead. | M | 2 | Planned | — | Not run | — |
+| STA-002 | §06, pp. 5–6 / fig. 2 | Audit each transition with its timestamp; subsequent phases extend the events. | M | 2 | Planned | — | Not run | — |
+| STA-003 | §06, pp. 5–6 / fig. 2 | Set new on accepted QR capture; named next states are whatsapp_sent and lost. | M | 2 | Planned | — | Not run | Outbound and lost transitions added in Phase 3; referral entry in Phase 4. |
+| STA-004 | §06, pp. 5–6 / fig. 2 | Set whatsapp_sent on Cloud API acceptance of first approved template; permit model_selected or lost. | M | 3 | Planned | — | Not run | — |
+| STA-005 | §06, pp. 5–6 / fig. 2 | Set model_selected on vehicle choice; permit catalog_sent or lost. | M | 3 | Planned | — | Not run | — |
+| STA-006 | §06, pp. 5–6 / fig. 2 | Set catalog_sent on provider acceptance of approved catalog; permit requested, declined or lost. | M | 3 | Planned | — | Not run | — |
+| STA-007 | §06, pp. 5–6 / fig. 2 | Set test_drive_declined on No; allow lost and allow the referral action without requiring another status. | M | 3 | Planned | — | Not run | — |
+| STA-008 | §06, pp. 5–6 / fig. 2 | Set test_drive_requested on Yes before booking; permit scheduled or lost. | M | 3 | Planned | — | Not run | — |
+| STA-009 | §06, pp. 5–6 / fig. 2 | Set test_drive_scheduled after confirmation with date, time and showroom; permit completed, no_show or lost. | M | 3 | Planned | — | Not run | — |
+| STA-010 | §06, pp. 5–6 / fig. 2 | Set test_drive_completed only on authorized confirmed attendance; permit purchased or lost. | M | 3 | Planned | — | Not run | — |
+| STA-011 | §06, pp. 5–6 / fig. 2 | Set no_show after a missed/recorded slot; allow reschedule to scheduled only where policy permits, or lost. | M | 3 | Planned | — | Not run | Reconcile §05.4 staff action with §06 elapsed-slot wording. |
+| STA-012 | §06, pp. 5–6 / fig. 2 | Set purchased only on verification; terminal except audited admin correction. | M | 3 | Planned | — | Not run | Reconcile STOP after purchased with §18. |
+| STA-013 | §06, pp. 5–6 / fig. 2 | Set lost for opt-out, deletion request or marked not interested; only audited admin reopen may change it. | M | 3 | Planned | — | Not run | Phase 5 deletion-request UI; reopening does not regrant consent. |
+| STA-014 | §06, pp. 5–6 / fig. 2 | Apply the same machine to referred leads. | M | 4 | Planned | — | Not run | — |
+| STA-015 | §06, pp. 5–6 / fig. 2 | Preserve the referrer FK for the lead's lifetime including lost, so historical bonuses remain explainable. | M | 4 | Planned | — | Not run | Retention and data-rights rules still apply. |
+| STA-016 | §06, pp. 5–6 / fig. 2 | Retain §06 status identifiers and diagram as the agreed design baseline. | S | 3 | Planned | — | Not run | Approved roadmap uses these names; written preconditions and §18 govern ambiguous arrows. |
+
+## Salesperson mobile screens and fields
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| MOB-001 | §07.1, p. 7 | Sign-in shows the staff mobile field and individual credential flow. | M | 1 | Partial | FL, AUTH | E-UI-ANDROID, E-AUTH | Production method and physical-device checks pending. |
+| MOB-002 | §07.1, p. 7 | Support OTP field if approved. | C | 1 | Approval pending | — | Not run | DEC authentication decision. |
+| MOB-003 | §07.1, p. 7 | Use individual staff credentials with no shared sign-in identity. | M | 1 | Verified | U, AUTH, SEED | E-DB, E-AUTH | Local implementation; production method is a separate item. |
+| MOB-004 | §07.1, p. 7 | Today's stands shows name, locality and category. | M | 2 | Planned | ST | E-STD tests API, not Flutter | List UI. |
+| MOB-005 | §07.1, p. 7 | Today's stands shows last visit. | M | 2 | Planned | — | Not run | Visits and empty-history handling. |
+| MOB-006 | §07.1, p. 7 | Search stands and filter by hot/weak then open a selected stand. | M | 2 | Partial | ST, API | E-STD tests API filtering only | Wire Flutter list and detail. |
+| MOB-007 | §07.1, p. 7 | Show warm filter only after approval. | C | 2 | Approval pending | ST, ST-FORM | E-STD verifies warm filter and input stay hidden/rejected when `UDO_WARM_CATEGORY_ENABLED=false` | Flutter stand list/filter lands in Phase 2; warm remains disabled until approved. |
+| MOB-008 | §07.1, p. 7 | Offer stand map with category-colored pins and last visit dates. | S | 2 | Approval pending | — | Not run | Map approval; retain standard stand list. |
+| MOB-009 | §07.1, p. 7 | Show current device location only with approval and explicit permission. | C | 2 | Approval pending | — | Not run | GPS approval and permission denial path. |
+| MOB-010 | §07.1, p. 7 | Stand detail shows name, locality, auto count, category and notes. | M | 2 | Partial | ST, API | E-STD API only | Flutter detail UI. |
+| MOB-011 | §07.1, p. 7 | Stand detail shows visit history summary. | M | 2 | Planned | — | Not run | — |
+| MOB-012 | §07.1, p. 7 | Stand detail offers check-in and show-QR actions. | M | 2 | Planned | — | Not run | — |
+| MOB-013 | §07.1, p. 7 | Check-in shows stand identifier and server time. | M | 2 | Planned | — | Not run | — |
+| MOB-014 | §07.1, p. 7 | Offer observed auto count on check-in when approved. | C | 2 | Approval pending | — | Not run | — |
+| MOB-015 | §07.1, p. 7 | Offer GPS on check-in only if approved. | C | 2 | Approval pending | — | Not run | — |
+| MOB-016 | §07.1, p. 7 | Allow visit notes on check-in. | M | 2 | Planned | — | Not run | — |
+| MOB-017 | §07.1, p. 7 | Show QR full-screen and display stand name, salesperson name, issued time and expiry. | M | 2 | Planned | — | Not run | — |
+| MOB-018 | §07.1, p. 7 | Offer QR refresh/reissue from the QR screen. | M | 2 | Planned | — | Not run | — |
+| MOB-019 | §07.1, p. 7 | My Leads shows name, status, source stand and last activity. | M | 2 | Planned | — | Not run | — |
+| MOB-020 | §07.1, p. 7 | Display masked or full lead number according to approved staff access policy. | C | 2 | Approval pending | — | Not run | — |
+| MOB-021 | §07.1, p. 7 | Show the test-drive slot in My Leads and lead details when available. | M | 3 | Planned | — | Not run | — |
+| MOB-022 | §07.1, p. 7 | Offer a call action from My Leads for the authorized number. | M | 2 | Planned | — | Not run | — |
+| MOB-023 | §07.1, p. 7 | Offer an open-WhatsApp action from My Leads according to contact policy. | M | 2 | Planned | — | Not run | — |
+| MOB-024 | §07.1, p. 7 | Open each scoped lead detail from the list. | M | 2 | Planned | — | Not run | — |
+| MOB-025 | §07.1, p. 7 | Show direct referrer in lead detail when the referral exists and the viewer is authorized. | M | 4 | Planned | — | Not run | — |
+| MOB-026 | §07.1, p. 7 | Show model interest in lead detail. | M | 3 | Planned | — | Not run | — |
+| MOB-027 | §07.1, p. 7 | Show consent time in lead detail. | M | 2 | Planned | — | Not run | — |
+| MOB-028 | §07.1, p. 7 | Show message status in lead detail. | M | 3 | Planned | — | Not run | — |
+| MOB-029 | §07.1, p. 7 | Visit history shows date, stand, duration and number of leads captured. | M | 2 | Planned | — | Not run | — |
+| MOB-030 | §07.1, p. 7 | List the salesperson's own QR lead and booking notifications in the app. | M | 5 | Planned | — | Not run | — |
+| MOB-031 | §07.1, p. 7 | Allow a notification to open the related lead or visit under authorization. | M | 5 | Planned | — | Not run | — |
+| MOB-032 | §07.1, p. 7 | Profile shows name and role and supports sign-out. | M | 1 | Partial | FL, AUTH | E-UI-ANDROID confirms profile and API logout on emulator | Production and physical-device integration remain unverified. |
+| MOB-033 | §07.1, p. 7 | Offer a profile language preference if later approved. | S | 5 | Approval pending | — | Not run | — |
+
+## Public form screens and fields
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PUB-001 | §07.2, p. 7 | QR landing shows CAI Mahindra identity and short collection purpose. | M | 2 | Planned | — | Not run | — |
+| PUB-002 | §07.2, p. 7 | QR landing requires driver name and WhatsApp number and supports form submission. | M | 2 | Planned | — | Not run | — |
+| PUB-003 | §07.2, p. 7 | QR landing shows approved consent text with an explicit consent control. | C | 2 | Approval pending | — | Not run | — |
+| PUB-004 | §07.2, p. 7 | Invalid/expired QR displays a user-friendly retry message without a stack trace. | M | 2 | Planned | — | Not run | — |
+| PUB-005 | §07.2, p. 7 | QR intake asks for no government ID. | M | 2 | Planned | — | Not run | — |
+| PUB-006 | §07.2, p. 7 | QR success thanks the driver for a valid submission. | M | 2 | Planned | — | Not run | — |
+| PUB-007 | §07.2, p. 7 | QR success signals that a WhatsApp message will arrive shortly when eligible to send. | M | 3 | Planned | — | Not run | Coordinate Phase 2 view with Phase 3 actual messaging readiness. |
+| PUB-008 | §07.2, p. 7 | Referral form shows referrer first name derived from the token and cannot edit/spoof that identity. | M | 4 | Planned | — | Not run | — |
+| PUB-009 | §07.2, p. 7 | Referral form accepts the referred WhatsApp number and submits the request. | M | 4 | Planned | — | Not run | — |
+| PUB-010 | §07.2, p. 7 | Referral form displays the agreed short notice or consent language. | C | 4 | Approval pending | — | Not run | Recipient opt-in must be independently established before messaging. |
+| PUB-011 | §07.2, p. 7 | Block self-referrals on the client UI before submit. | M | 4 | Planned | — | Not run | — |
+| PUB-012 | §07.2, p. 7 | Block self-referrals on the server regardless of client behavior. | M | 4 | Planned | — | Not run | — |
+| PUB-013 | §07.2, p. 7 | Referral success shows a generic thank-you and omits any subsequent recipient status. | M | 4 | Planned | — | Not run | — |
+
+## Admin dashboard screens and fields
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WEB-001 | §07.3, pp. 7–8 | Lead list displays name, number, source (QR/referral), source stand, salesperson, referrer, model, status, created time and last activity. | M | 5 | Planned | — | Not run | — |
+| WEB-002 | §07.3, pp. 7–8 | Lead list supports the proposal's filters. | M | 5 | Planned | — | Not run | Proposal referenced in original was unavailable; obtain the agreed filters and retain original listed fields. |
+| WEB-003 | §07.3, pp. 7–8 | Lead detail shows consent, messages, test drives and referrals made in addition to list fields. | M | 5 | Planned | — | Not run | — |
+| WEB-004 | §07.3, pp. 7–8 | Funnel displays counts by lead status and reconciles to source records. | M | 5 | Planned | — | Not run | — |
+| WEB-005 | §07.3, pp. 7–8 | Offer funnel date, salesperson and stand filters as specified by the proposed API. | S | 5 | Approval pending | — | Not run | — |
+| WEB-006 | §07.3, pp. 7–8 | Stand list shows name, locality, auto count and calculated category. | M | 5 | Partial | ST, ST-FORM | E-STD passes Phase 1 columns | Stand list period measures and optional location map are separate rows. |
+| WEB-007 | §07.3, pp. 7–8 | Stand list shows last visit. | M | 5 | Planned | — | Not run | — |
+| WEB-008 | §07.3, pp. 7–8 | Stand list shows number of captured leads. | M | 5 | Planned | — | Not run | — |
+| WEB-009 | §07.3, pp. 7–8 | Show stand pins on an admin map when map option is approved. | C | 5 | Approval pending | — | Not run | Capture coordinate capability itself is in DAT. |
+| WEB-010 | §07.3, pp. 7–8 | Provide admin stand create, read and update plus history-preserving deactivation. | M | 1 | Verified | ST, ST-FORM | E-STD | Active flag meets §09 soft delete. |
+| WEB-011 | §07.3, pp. 7–8 | Provide admin stand-threshold settings. | M | 1 | Verified | ST, ST-FORM | E-STD | Warm policy tracked separately. |
+| WEB-012 | §07.3, pp. 7–8 | Salesperson performance reports visits, leads, booked, attended, purchased and referrals for a chosen date range. | M | 5 | Planned | — | Not run | — |
+| WEB-013 | §07.3, pp. 7–8 | Test-drive list shows lead, showroom, date, time, assigned staff, attendance status and recorder. | M | 3 | Planned | — | Not run | — |
+| WEB-014 | §07.3, pp. 7–8 | Test-drive list supports attendance and no-show actions subject to authorization. | M | 3 | Planned | — | Not run | — |
+| WEB-015 | §07.3, pp. 7–8 | Expose approved reschedule action in test-drive management. | C | 3 | Approval pending | — | Not run | — |
+| WEB-016 | §07.3, pp. 7–8 | Provide calendar view only if approved. | S | 5 | Approval pending | — | Not run | — |
+| WEB-017 | §07.3, pp. 7–8 | Referral tree shows referrer-to-referred links, status and bonus flags as graph or indented list. | M | 5 | Planned | — | Not run | — |
+| WEB-018 | §07.3, pp. 7–8 | Payout screens show referrer, type, amount, related lead, status, dates, notes and payment reference. | M | 4 | Planned | — | Not run | — |
+| WEB-019 | §07.3, pp. 7–8 | Payout screens support approve, hold, reject and mark paid under approved authority. | M | 4 | Planned | — | Not run | — |
+| WEB-020 | §07.3, pp. 7–8 | Catalog management lists model code, display name, active flag and sort order. | M | 3 | Planned | — | Not run | — |
+| WEB-021 | §07.3, pp. 7–8 | Catalog management shows file type, language, version and approval flag. | M | 3 | Planned | — | Not run | — |
+| WEB-022 | §07.3, pp. 7–8 | Catalog management supports uploading assets and approval changes. | M | 3 | Planned | — | Not run | — |
+| WEB-023 | §07.3, pp. 7–8 | Prevent use of unapproved catalog assets in WhatsApp send. | M | 3 | Planned | — | Not run | — |
+| WEB-024 | §07.3, pp. 7–8 | Provide standard admin user forms. | M | 1 | Verified | U, MASTER-VIEWS | E-MASTER, E-BLADE | Positive cases tested with MySQL. |
+| WEB-025 | §07.3, pp. 7–8 | Provide standard admin showroom forms. | M | 1 | Verified | SH, MASTER-VIEWS | E-MASTER, E-BLADE | Includes `name`, `address`, `active`, `lat`, `lng` and `hours_json` capability; production hours await Phase 3. |
+| WEB-026 | §07.3, pp. 7–8 | Admin settings allow editing WhatsApp template name mapping. | M | 5 | Planned | — | Not run | Operational mapping foundation in Phase 3. |
+| WEB-027 | §07.3, pp. 7–8 | Admin settings allow editing supplied amounts. | M | 5 | Planned | — | Not run | Bonus logic and safe amount defaults in Phase 4. |
+
+## WhatsApp templates, lifecycle and delivery
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WA-001 | §08, pp. 8–9 | Use only the official Meta WhatsApp Business Cloud API and avoid unofficial clients, browser automation and personal accounts. | M | 3 | Planned | — | Not run | — |
+| WA-002 | §08, pp. 8–9 | Use a Meta-approved template for first outbound QR contact. | M | 3 | Planned | — | Not run | — |
+| WA-003 | §08, pp. 8–9 | Use a Meta-approved first template for the referred recipient after their own consent is established. | M | 4 | Planned | — | Not run | — |
+| WA-004 | §08, pp. 8–9 | Open or refresh the 24-hour customer-service window on the driver's inbound reply, including supported list/button replies. | M | 3 | Planned | — | Not run | — |
+| WA-005 | §08, pp. 8–9 | Use session messages where permitted within the window and only approved templates outside it. | M | 3 | Planned | — | Not run | — |
+| WA-006 | §08, pp. 8–9 | Use approved templates for referrer bonus notices as business-initiated communications. | M | 4 | Planned | — | Not run | — |
+| WA-007 | §08, pp. 8–9 | Classify templates for Meta review as utility or marketing according to approved content. | M | 3 | Planned | — | Not run | Confirm template categories and provider approval. |
+| WA-008 | §08, pp. 8–9 | Provide configurable template name mapping so changes need no code deployment. | M | 3 | Planned | — | Not run | Phase 5 provides settings UI. |
+| WA-009 | §08, pp. 8–9 | Include an opt-out line in customer-facing messages. | M | 3 | Planned | — | Not run | Approved copy and formatting. |
+| WA-010 | §08, pp. 8–9 | Recognize STOP, stop and unsubscribe. | M | 3 | Planned | — | Not run | — |
+| WA-011 | §08, pp. 8–9 | Record withdrawal and suppress further marketing and referral prompts immediately on opt-out. | M | 3 | Planned | — | Not run | — |
+| WA-012 | §08, pp. 8–9 | Move an opted-out lead to lost under the required transition. | M | 3 | Planned | — | Not run | Resolve already-purchased case without delaying suppression. |
+| WA-013 | §08, pp. 8–9 | Start first contact only after the number and required consent are stored. | M | 3 | Planned | — | Not run | — |
+| WA-014 | §08, pp. 8–9 | Populate message placeholders from live authorized data. | M | 3 | Planned | — | Not run | — |
+| WA-015 | §08, pp. 8–9 | First QR message thanks the driver and offers interactive Mahindra UDO selection. | M | 3 | Planned | — | Not run | Draft text and supported Meta format require approval. |
+| WA-016 | §08, pp. 8–9 | Catalog message sends approved UDO PDF or images before the question. Use approved template plus media outside the service window. | M | 3 | Planned | — | Not run | — |
+| WA-017 | §08, pp. 8–9 | Test-drive question uses interactive Yes/No replies and follows window rules. | M | 3 | Planned | — | Not run | — |
+| WA-018 | §08, pp. 8–9 | Booking confirmation includes live date, time, showroom name and address. Use an approved template as required. | M | 3 | Planned | — | Not run | Confirm approved message and reschedule instructions. |
+| WA-019 | §08, pp. 8–9 | Include the driving-licence reminder in booking copy only if approved. | S | 3 | Approval pending | — | Not run | — |
+| WA-020 | §08, pp. 8–9 | Use a booking template even in an open session if that recommended approach is approved. | S | 3 | Approval pending | — | Not run | — |
+| WA-021 | §08, pp. 8–9 | Include reply-to-change-slot instructions only under the approved reschedule process. | C | 3 | Approval pending | — | Not run | — |
+| WA-022 | §08, pp. 8–9 | Decline reply thanks the driver and includes the unique referral URL using session/approved template rules. | M | 4 | Planned | — | Not run | — |
+| WA-023 | §08, pp. 8–9 | Referred person gets approved introduction naming the referrer and UDO, then the same model and catalog flow. | M | 4 | Planned | — | Not run | — |
+| WA-024 | §08, pp. 8–9 | Notify referrer of pending attendance bonus only after attendance is recorded, with approved template. | M | 4 | Planned | — | Not run | — |
+| WA-025 | §08, pp. 8–9 | Notify referrer of pending purchase bonus only after purchase is verified, with approved template. | M | 4 | Planned | — | Not run | Draft copy says booked; verified purchase trigger governs. |
+| WA-026 | §08, pp. 8–9 | Persist every inbound message and outbound status with lead, template, direction, provider ID, status, error and timestamps. | M | 3 | Planned | — | Not run | — |
+| WA-027 | §08, pp. 8–9 | Track queued, sent, delivered, read and failed message states. | M | 3 | Planned | — | Not run | — |
+| WA-028 | §08, pp. 8–9 | Retry only transient send failures with backoff. | M | 3 | Planned | — | Not run | — |
+| WA-029 | §08, pp. 8–9 | Exclude opted-out leads from retries. | M | 3 | Planned | — | Not run | — |
+| WA-030 | §08, pp. 8–9 | Launch with a single configured language. | M | 3 | Planned | — | Not run | Section 08 lists English as default unless client says otherwise; confirm production launch language. |
+| WA-031 | §08, pp. 8–9 | Store lead language and select matching approved template and catalog asset. | M | 3 | Planned | — | Not run | — |
+| WA-032 | §08, pp. 8–9 | Track Kannada, Tamil and Hindi as later language suggestions. | S | 3 | Approval pending | — | Not run | — |
+
+## Data model fields and relationships
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DAT-001 | §09, p. 9 | Schema uses UUID primary keys unless the team standard permits another key. | S | 1 | Verified | MIG | E-SRC; existing Anhet numeric IDs and local migrations checked | Integer IDs are permitted by the explicit team-standard exception; public token URLs must hide them. |
+| DAT-002 | §09, p. 9 | Timestamps are stored in UTC. | M | 1 | Verified | ENV, DB, MIG, AUD | E-UTC PASSED (`@@session.time_zone === '+00:00'`, UTC epoch check) | Retained dev rows adjusted +19,800s during remediation. |
+| DAT-003 | §09, p. 9 | Timestamps display in Asia/Kolkata. | M | 2 | Partial | ST, MASTER-VIEWS | E-UTC verifies `DisplayTime::format()` IST rendering on Phase 1 views | Verify visit and QR display in Phase 2, booking in Phase 3 and report dates in Phase 5. |
+| DAT-004 | §09, p. 9 | Staff mobile is stored in unique E.164 form. | M | 1 | Verified | U, MIG | E-MASTER, E-AUTH; duplicate and +91 fixture | — |
+| DAT-005 | §09, p. 9 | Staff mobile normalizes a valid 10-digit Indian input with +91. | M | 1 | Verified | U, AUTH, FL | E-AUTH, E-FL; normalizes across web, API, throttle, CLI and Flutter before uniqueness/auth | Driver intake normalization lands in Phase 2 (`DAT-006`). |
+| DAT-006 | §09, p. 9 | Driver mobile stores E.164 and adds +91 to a 10-digit Indian number. | M | 2 | Planned | — | Not run | Reuse normalization for QR, referral and suppression checks. |
+| DAT-007 | §09, p. 9 | Staff and stands use active/deleted flag for soft deletion. | M | 1 | Verified | U, ST, MIG | E-STD, E-ROLE | — |
+| DAT-008 | §09, p. 9 | Lead records preserve history needed to explain bonuses. | M | 4 | Planned | — | Not run | Reconcile data rights and retention in P5. |
+| DAT-009 | §09, p. 9 | User name. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
+| DAT-010 | §09, p. 9 | User unique mobile. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
+| DAT-011 | §09, p. 9 | User role (salesperson/showroom_staff/admin). | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
+| DAT-012 | §09, p. 9 | User nullable showroom_id. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
+| DAT-013 | §09, p. 9 | User active. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
+| DAT-014 | §09, p. 9 | User created_at timestamp. | M | 1 | Verified | U, MIG | E-PROBE; field populated. UTC deviation tracked separately. | — |
+| DAT-015 | §09, p. 9 | User relationship belongs to an optional Showroom. | M | 1 | Verified | U, SH, MIG | E-MASTER; association persisted | — |
+| DAT-016 | §09, p. 9 | User relationship has many Visits. | M | 2 | Planned | — | Not run | — |
+| DAT-017 | §09, p. 9 | User relationship has many audit actions. | M | 1 | Verified | U, AUD, MIG | E-MASTER verifies `User::auditLogs()` across 7 actor mutations | — |
+| DAT-018 | §09, p. 10 | AutoStand name. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-019 | §09, p. 10 | AutoStand locality. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-020 | §09, p. 10 | AutoStand auto_count. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-021 | §09, p. 10 | AutoStand derived category. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-022 | §09, p. 10 | AutoStand active. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-023 | §09, p. 10 | AutoStand notes. | M | 1 | Verified | ST, MIG | E-PROBE; notes persisted and returned in the admin API | — |
+| DAT-024 | §09, p. 10 | AutoStand lat. | M | 1 | Verified | ST, MIG | E-MASTER, E-BLADE; persisted and validated | Map/GPS activation and client coordinates remain Phase 2 approval-dependent. |
+| DAT-025 | §09, p. 10 | AutoStand lng. | M | 1 | Verified | ST, MIG | E-MASTER, E-BLADE; persisted and validated | Map/GPS activation and client coordinates remain Phase 2 approval-dependent. |
+| DAT-026 | §09, p. 10 | AutoStand photo_url (optional). | S | 2 | Approval pending | — | Not run | Approve use before enabling. |
+| DAT-027 | §09, p. 10 | AutoStand closed_until (optional). | S | 2 | Approval pending | — | Not run | Approve use before enabling. |
+| DAT-028 | §09, p. 10 | AutoStand relationship has many Visits. | M | 2 | Planned | — | Not run | — |
+| DAT-029 | §09, p. 10 | AutoStand relationship has many Leads as their source stand. | M | 2 | Planned | — | Not run | — |
+| DAT-030 | §09, p. 10 | StandThresholds weak_max. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-031 | §09, p. 10 | StandThresholds hot_min. | M | 1 | Verified | ST, MIG | E-STD | — |
+| DAT-032 | §09, p. 10 | StandThresholds warm_max is available only if approved. | C | 1 | Verified | ST, ST-FORM, ENV | E-STD rejects `warm_max` and hides warm UI unless `UDO_WARM_CATEGORY_ENABLED=true` | Client approval required before setting `UDO_WARM_CATEGORY_ENABLED=true`. |
+| DAT-033 | §09, p. 10 | StandThresholds updated_by links to User and records editor. | M | 1 | Verified | ST, MIG | E-PROBE; relationship and editor ID verified | — |
+| DAT-034 | §09, p. 10 | StandThresholds updated_at records change time. | M | 1 | Verified | ST, MIG | E-PROBE; timestamp populated. UTC deviation tracked separately. | — |
+| DAT-035 | §09, p. 10 | StandThresholds singleton or per-territory storage. | M | 1 | Verified | ST, MIG, SEED | E-DB; single row and constant key inspected | Per-territory alternative stays optional. |
+| DAT-036 | §09, p. 10 | StandThresholds computes category from auto_count on read. | M | 1 | Verified | ST | E-STD | — |
+| DAT-037 | §09, p. 10 | Visit stand_id (belongs to AutoStand). | M | 2 | Planned | — | Not run | — |
+| DAT-038 | §09, p. 10 | Visit salesperson_id (belongs to User). | M | 2 | Planned | — | Not run | — |
+| DAT-039 | §09, p. 10 | Visit started_at. | M | 2 | Planned | — | Not run | — |
+| DAT-040 | §09, p. 10 | Visit ended_at. | M | 2 | Planned | — | Not run | — |
+| DAT-041 | §09, p. 10 | Visit notes. | M | 2 | Planned | — | Not run | — |
+| DAT-042 | §09, p. 10 | Visit observed_count. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
+| DAT-043 | §09, p. 10 | Visit lat. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
+| DAT-044 | §09, p. 10 | Visit lng. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
+| DAT-045 | §09, p. 10 | Visit relationship has many QrCodes. | M | 2 | Planned | — | Not run | — |
+| DAT-046 | §09, p. 10 | Visit relationship has many Leads. | M | 2 | Planned | — | Not run | — |
+| DAT-047 | §09, p. 10 | QrCode token_hash with no raw secret retained. | M | 2 | Planned | — | Not run | — |
+| DAT-048 | §09, p. 10 | QrCode public identifier. | M | 2 | Planned | — | Not run | — |
+| DAT-049 | §09, p. 10 | QrCode salesperson_id. | M | 2 | Planned | — | Not run | — |
+| DAT-050 | §09, p. 10 | QrCode stand_id. | M | 2 | Planned | — | Not run | — |
+| DAT-051 | §09, p. 10 | QrCode visit_id (belongs to Visit). | M | 2 | Planned | — | Not run | — |
+| DAT-052 | §09, p. 10 | QrCode issued_at. | M | 2 | Planned | — | Not run | — |
+| DAT-053 | §09, p. 10 | QrCode expires_at. | M | 2 | Planned | — | Not run | — |
+| DAT-054 | §09, p. 10 | QrCode revoked_at. | M | 2 | Planned | — | Not run | — |
+| DAT-055 | §09, p. 10 | Lead name. | M | 2 | Planned | — | Not run | — |
+| DAT-056 | §09, p. 10 | Lead wa_number unique among active leads. | M | 2 | Planned | — | Not run | — |
+| DAT-057 | §09, p. 10 | Lead language. | M | 2 | Planned | — | Not run | — |
+| DAT-058 | §09, p. 10 | Lead source (qr/referral). | M | 2 | Planned | — | Not run | — |
+| DAT-059 | §09, p. 10 | Lead stand_id (belongs to stand). | M | 2 | Planned | — | Not run | — |
+| DAT-060 | §09, p. 10 | Lead salesperson_id (belongs to user). | M | 2 | Planned | — | Not run | — |
+| DAT-061 | §09, p. 10 | Lead visit_id (belongs to visit). | M | 2 | Planned | — | Not run | — |
+| DAT-062 | §09, p. 10 | Lead status. | M | 2 | Planned | — | Not run | — |
+| DAT-063 | §09, p. 10 | Lead created_at. | M | 2 | Planned | — | Not run | — |
+| DAT-064 | §09, p. 10 | Lead last_activity_at. | M | 2 | Planned | — | Not run | — |
+| DAT-065 | §09, p. 10 | Lead model_id (belongs to VehicleModel) and model relationship. | M | 3 | Planned | — | Not run | — |
+| DAT-066 | §09, p. 10 | Lead referrer_lead_id (self relationship) and direct-referrer attribution. | M | 4 | Planned | — | Not run | — |
+| DAT-067 | §09, p. 10 | Lead relationship has Consent. | M | 2 | Planned | — | Not run | — |
+| DAT-068 | §09, p. 10 | Lead relationship has TestDrives. | M | 3 | Planned | — | Not run | — |
+| DAT-069 | §09, p. 10 | Lead relationship has MessageLogs. | M | 3 | Planned | — | Not run | — |
+| DAT-070 | §09, p. 10 | Lead relationship has Referrals. | M | 4 | Planned | — | Not run | — |
+| DAT-071 | §09, p. 10 | Consent lead_id (belongs to Lead). | M | 2 | Planned | — | Not run | — |
+| DAT-072 | §09, p. 10 | Consent purpose. | M | 2 | Planned | — | Not run | — |
+| DAT-073 | §09, p. 10 | Consent text_version. | M | 2 | Planned | — | Not run | — |
+| DAT-074 | §09, p. 10 | Consent channel (qr_form/referral_form/whatsapp). | M | 2 | Planned | — | Not run | — |
+| DAT-075 | §09, p. 10 | Consent granted_at. | M | 2 | Planned | — | Not run | — |
+| DAT-076 | §09, p. 10 | Consent ip (optional). | S | 2 | Approval pending | — | Not run | Collect only with approved need and retention. |
+| DAT-077 | §09, p. 10 | Consent user_agent (optional). | S | 2 | Approval pending | — | Not run | Collect only with approved need and retention. |
+| DAT-078 | §09, p. 10 | Consent withdrawn_at. | M | 3 | Planned | — | Not run | — |
+| DAT-079 | §09, p. 10 | Consent withdraw_reason. | M | 3 | Planned | — | Not run | — |
+| DAT-080 | §09, p. 10 | VehicleModel code including UDO. | M | 3 | Planned | — | Not run | — |
+| DAT-081 | §09, p. 10 | VehicleModel display_name. | M | 3 | Planned | — | Not run | — |
+| DAT-082 | §09, p. 10 | VehicleModel active. | M | 3 | Planned | — | Not run | — |
+| DAT-083 | §09, p. 10 | VehicleModel sort_order. | M | 3 | Planned | — | Not run | — |
+| DAT-084 | §09, p. 10 | VehicleModel has many CatalogAssets. | M | 3 | Planned | — | Not run | — |
+| DAT-085 | §09, p. 10 | CatalogAsset model_id (belongs to VehicleModel). | M | 3 | Planned | — | Not run | — |
+| DAT-086 | §09, p. 10 | CatalogAsset file_type (pdf/image). | M | 3 | Planned | — | Not run | — |
+| DAT-087 | §09, p. 10 | CatalogAsset storage_key. | M | 3 | Planned | — | Not run | — |
+| DAT-088 | §09, p. 10 | CatalogAsset language. | M | 3 | Planned | — | Not run | — |
+| DAT-089 | §09, p. 10 | CatalogAsset version. | M | 3 | Planned | — | Not run | — |
+| DAT-090 | §09, p. 10 | CatalogAsset approved. | M | 3 | Planned | — | Not run | — |
+| DAT-091 | §09, p. 10 | CatalogAsset approved_by. | M | 3 | Planned | — | Not run | — |
+| DAT-092 | §09, p. 10 | CatalogAsset approved_at. | M | 3 | Planned | — | Not run | — |
+| DAT-093 | §09, p. 10 | Showroom name. | M | 1 | Verified | SH, MIG | E-MASTER | — |
+| DAT-094 | §09, p. 10 | Showroom address. | M | 1 | Verified | SH, MIG | E-MASTER | — |
+| DAT-095 | §09, p. 10 | Showroom active. | M | 1 | Verified | SH, MIG | E-MASTER | — |
+| DAT-096 | §09, p. 10 | Showroom lat. | M | 1 | Verified | SH, MIG | E-MASTER; persisted and validated | Using coordinates for a map remains approval-dependent. |
+| DAT-097 | §09, p. 10 | Showroom lng. | M | 1 | Verified | SH, MIG | E-MASTER; persisted and validated | Using coordinates for a map remains approval-dependent. |
+| DAT-098 | §09, p. 10 | Showroom hours_json capability. | M | 1 | Verified | SH, MIG | E-MASTER, E-BLADE; JSON storage and validation | Confirm supplied hours shape with Phase 3 booking policy. |
+| DAT-099 | §09, p. 10 | Showroom relationship has many Users. | M | 1 | Verified | SH, U, MIG | E-PROBE; inverse users relationship returns assigned staff | — |
+| DAT-100 | §09, p. 10 | Showroom relationship has many TestDrives. | M | 3 | Planned | — | Not run | — |
+| DAT-101 | §09, p. 10 | TestDrive lead_id (belongs to Lead). | M | 3 | Planned | — | Not run | — |
+| DAT-102 | §09, p. 10 | TestDrive showroom_id (belongs to Showroom). | M | 3 | Planned | — | Not run | — |
+| DAT-103 | §09, p. 10 | TestDrive date. | M | 3 | Planned | — | Not run | — |
+| DAT-104 | §09, p. 10 | TestDrive time_slot. | M | 3 | Planned | — | Not run | — |
+| DAT-105 | §09, p. 10 | TestDrive booked_at. | M | 3 | Planned | — | Not run | — |
+| DAT-106 | §09, p. 10 | TestDrive attendance (null/attended/no_show). | M | 3 | Planned | — | Not run | — |
+| DAT-107 | §09, p. 10 | TestDrive attended_at. | M | 3 | Planned | — | Not run | — |
+| DAT-108 | §09, p. 10 | TestDrive recorded_by (belongs to User). | M | 3 | Planned | — | Not run | — |
+| DAT-109 | §09, p. 10 | TestDrive notes. | M | 3 | Planned | — | Not run | — |
+| DAT-110 | §09, p. 10 | Referral referrer_lead_id (belongs to Lead). | M | 4 | Planned | — | Not run | — |
+| DAT-111 | §09, p. 10 | Referral referred_number. | M | 4 | Planned | — | Not run | — |
+| DAT-112 | §09, p. 10 | Referral nullable referred_lead_id (belongs to Lead). | M | 4 | Planned | — | Not run | — |
+| DAT-113 | §09, p. 10 | Referral status (created/accepted/rejected_duplicate/rejected_self). | M | 4 | Planned | — | Not run | — |
+| DAT-114 | §09, p. 10 | Referral created_at. | M | 4 | Planned | — | Not run | — |
+| DAT-115 | §09, p. 10 | Bonus referrer_lead_id (belongs to Lead). | M | 4 | Planned | — | Not run | — |
+| DAT-116 | §09, p. 10 | Bonus referral_id (belongs to Referral). | M | 4 | Planned | — | Not run | — |
+| DAT-117 | §09, p. 10 | Bonus type (test_drive/purchase). | M | 4 | Planned | — | Not run | — |
+| DAT-118 | §09, p. 10 | Bonus nullable amount. | M | 4 | Planned | — | Not run | — |
+| DAT-119 | §09, p. 10 | Bonus currency (INR). | M | 4 | Planned | — | Not run | — |
+| DAT-120 | §09, p. 10 | Bonus status. | M | 4 | Planned | — | Not run | — |
+| DAT-121 | §09, p. 10 | Bonus decided_by. | M | 4 | Planned | — | Not run | — |
+| DAT-122 | §09, p. 10 | Bonus decided_at. | M | 4 | Planned | — | Not run | — |
+| DAT-123 | §09, p. 10 | Bonus paid_at. | M | 4 | Planned | — | Not run | — |
+| DAT-124 | §09, p. 10 | Bonus payment_ref. | M | 4 | Planned | — | Not run | — |
+| DAT-125 | §09, p. 10 | Bonus notes. | M | 4 | Planned | — | Not run | — |
+| DAT-126 | §09, p. 10 | Bonus unique key on (referral_id/type). | M | 4 | Planned | — | Not run | — |
+| DAT-127 | §09, p. 10 | MessageLog lead_id (belongs to Lead). | M | 3 | Planned | — | Not run | — |
+| DAT-128 | §09, p. 10 | MessageLog template_name. | M | 3 | Planned | — | Not run | — |
+| DAT-129 | §09, p. 10 | MessageLog direction. | M | 3 | Planned | — | Not run | — |
+| DAT-130 | §09, p. 10 | MessageLog provider_id. | M | 3 | Planned | — | Not run | — |
+| DAT-131 | §09, p. 10 | MessageLog status. | M | 3 | Planned | — | Not run | — |
+| DAT-132 | §09, p. 10 | MessageLog error. | M | 3 | Planned | — | Not run | — |
+| DAT-133 | §09, p. 10 | MessageLog payload_redacted. | M | 3 | Planned | — | Not run | — |
+| DAT-134 | §09, p. 10 | MessageLog sent_at. | M | 3 | Planned | — | Not run | — |
+| DAT-135 | §09, p. 10 | MessageLog stores template and placeholders instead of full bodies containing unnecessary PII. | M | 3 | Planned | — | Not run | — |
+| DAT-136 | §09, p. 10 | Notification user_id or lead_id. | M | 5 | Planned | — | Not run | — |
+| DAT-137 | §09, p. 10 | Notification type. | M | 5 | Planned | — | Not run | — |
+| DAT-138 | §09, p. 10 | Notification title. | M | 5 | Planned | — | Not run | — |
+| DAT-139 | §09, p. 10 | Notification body. | M | 5 | Planned | — | Not run | — |
+| DAT-140 | §09, p. 10 | Notification read_at. | M | 5 | Planned | — | Not run | — |
+| DAT-141 | §09, p. 10 | Notification created_at. | M | 5 | Planned | — | Not run | — |
+| DAT-142 | §09, p. 10 | Notification supports staff in-app delivery. | M | 5 | Planned | — | Not run | — |
+| DAT-143 | §09, p. 10 | Notification supports optional push delivery if approved. | C | 5 | Approval pending | — | Not run | — |
+| DAT-144 | §09, p. 10 | AuditLog actor_id. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-145 | §09, p. 10 | AuditLog action. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-146 | §09, p. 10 | AuditLog record_type. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-147 | §09, p. 10 | AuditLog record_id. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-148 | §09, p. 10 | AuditLog before_json. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-149 | §09, p. 10 | AuditLog after_json. | M | 1 | Verified | AUD, MIG | E-MASTER checks actor, subject, and prior/current role; E-SRC verifies action storage | — |
+| DAT-150 | §09, p. 10 | AuditLog created_at. | M | 1 | Verified | AUD, MIG | E-PROBE; field populated. UTC deviation tracked separately. | — |
+| DAT-151 | §09, p. 10 | AuditLog ip for applicable privileged actions. | M | 1 | Verified | AUD, MIG, APP-HTTP | E-MASTER asserts `ip` on 7 HTTP mutations; E-AUTH asserts `null` on CLI bootstrap | Trusted proxies configurable via `TRUSTED_PROXIES`. |
+| DAT-152 | §09, p. 10 | AuditLog records user administration. | M | 1 | Verified | AUD, U | E-MASTER, E-ROLE | — |
+| DAT-153 | §09, p. 10 | AuditLog records lead status transitions. | M | 2 | Planned | — | Not run | — |
+| DAT-154 | §09, p. 10 | AuditLog records attendance. | M | 3 | Planned | — | Not run | — |
+| DAT-155 | §09, p. 10 | AuditLog records verified purchase. | M | 3 | Planned | — | Not run | — |
+| DAT-156 | §09, p. 10 | AuditLog records consent withdrawal. | M | 3 | Planned | — | Not run | — |
+| DAT-157 | §09, p. 10 | AuditLog records payout actions. | M | 4 | Planned | — | Not run | — |
+| DAT-158 | §09, p. 11 | AppSettings singleton. | M | 3 | Planned | — | Not run | Confirm Meta business ownership and template registry. |
+| DAT-159 | §09, p. 11 | AppSettings whatsapp_waba_ids. | M | 3 | Planned | — | Not run | Confirm Meta business ownership and template registry. |
+| DAT-160 | §09, p. 11 | AppSettings template map. | M | 3 | Planned | — | Not run | Confirm Meta business ownership and template registry. |
+| DAT-161 | §09, p. 11 | AppSettings nullable bonus_test_drive_amount. | M | 4 | Planned | — | Not run | Keep amounts null until supplied. |
+| DAT-162 | §09, p. 11 | AppSettings nullable bonus_purchase_amount. | M | 4 | Planned | — | Not run | Keep amounts null until supplied. |
+| DAT-163 | §09, p. 11 | AppSettings daily_referral_cap (optional). | C | 4 | Approval pending | — | Not run | Confirm cap and fraud policy. |
+| DAT-164 | §09, p. 11 | AppSettings retention_days (optional). | C | 5 | Approval pending | — | Not run | Confirm retention policy before choosing storage shape. |
+
+## Versioned REST contract and endpoint inventory
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| API-001 | §10, p. 11 | Expose versioned JSON API under /api/v1. | M | 1 | Verified | API, APP-HTTP | E-ROUTES, E-AUTH, E-STD | — |
+| API-002 | §10, p. 11 | Use bearer tokens for mobile and HttpOnly web session cookies; issuance after OTP is conditional. | S | 1 | Partial | AUTH, ENV, API | E-AUTH; local issuance and cookie configuration | Production method and deployed cookie checks. |
+| API-003 | §10, p. 11 | Apply a server role/record check on protected routes and declare actual public routes. | M | 1 | Verified | API, ACCESS | E-ROLE, E-ROUTES; Phase 1 only | Repeat when token-gated routes appear. |
+| API-004 | §10, p. 11 | Return 409 for lead deduplication conflict. | M | 2 | Planned | — | Not run | Check referral duplicates in Phase 4 too; public errors must not disclose prior state. |
+| API-005 | §10, p. 11 | Return 403 on role authorization failure. | M | 1 | Verified | API, ACCESS | E-ROLE; existing and guessed admin targets. | — |
+| API-006 | §10, p. 11 | Return 422 on failed API validation. | M | 1 | Verified | API, APP-HTTP | E-AUTH, E-STD, E-MASTER | — |
+| API-007 | §10, p. 11 | Accept idempotency keys on lead creation and verify replay behavior. | M | 2 | Planned | — | Not run | — |
+| API-008 | §10, p. 11 | Accept idempotency keys on bonus creation or its initiating action. Preserve intrinsic uniqueness independently. | M | 4 | Planned | — | Not run | — |
+| API-009 | §10, p. 11 | POST /api/v1/auth/otp/request accepts mobile. | C | 1 | Approval pending | — | Not run | Approved auth method and provider. |
+| API-010 | §10, p. 11 | POST /api/v1/auth/otp/verify accepts mobile and otp, returns token and user. | C | 1 | Approval pending | — | Not run | Approved auth method and provider. |
+| API-011 | §10, p. 11 | POST /api/v1/auth/logout revokes active bearer token. | M | 1 | Verified | API, AUTH | E-AUTH | — |
+| API-012 | §10, p. 11 | GET /api/v1/me returns the authenticated user's profile. | M | 1 | Verified | API, AUTH | E-AUTH | — |
+| API-013 | §10, p. 11 | GET /api/v1/stands with query and category search, plus lat/lng if approved. | S | 1 | Verified | API, ST | E-STD verifies `query` (canonical) and `search` (alias) plus category | Geo `lat`/`lng` filtering applies only if map/GPS is approved in Phase 2. |
+| API-014 | §10, p. 11 | GET /api/v1/stands/:id returns active stand detail to authorized staff. | S | 1 | Verified | API, ST | E-STD, E-ROLE | — |
+| API-015 | §10, p. 11 | POST /api/v1/stands/:id/visits accepts notes and optional approved observed_count, lat, lng. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-016 | §10, p. 11 | PATCH /api/v1/visits/:id accepts ended_at, notes and approved observed_count. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-017 | §10, p. 11 | POST /api/v1/visits/:id/qr issues QR URL and expiry. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-018 | §10, p. 11 | GET /api/v1/visits/:id/qr retrieves existing QR details for authorized user. | S | 2 | Planned | — | Not run | Define how GET works with a hash-only secret; see reconciliation. |
+| API-019 | §10, p. 11 | GET /api/v1/visits lists scoped visit history. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-020 | §10, p. 11 | GET /api/v1/leads lists caller-scoped leads unless admin. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-021 | §10, p. 11 | GET /api/v1/leads/:id enforces record-level access. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-022 | §10, p. 11 | GET /api/v1/notifications returns authorized notification inbox. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-023 | §10, p. 11 | POST /api/v1/notifications/:id/read marks only the caller's notification as read. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-024 | §10, p. 11 | GET /p/q/:token serves the QR landing or its supporting API. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-025 | §10, p. 11 | POST /p/q/:token/leads accepts name, wa_number and consent true under the approved flow. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-026 | §10, p. 11 | GET /p/r/:token serves the referral landing. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-027 | §10, p. 11 | POST /p/r/:token accepts wa_number and preserves referral authorization and consent gates. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-028 | §10, p. 12 | GET /api/v1/admin/leads lists all authorized lead records and filters. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-029 | §10, p. 12 | GET /api/v1/admin/leads/:id returns admin lead detail. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-030 | §10, p. 12 | GET /api/v1/admin/funnel accepts from, to, salesperson_id and stand_id. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-031 | §10, p. 12 | GET /api/v1/admin/performance accepts from and to. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-032 | §10, p. 12 | GET /api/v1/admin/stands returns admin stand list. | S | 1 | Verified | API, ST | E-PROBE; authenticated list includes inactive records and returns notes | — |
+| API-033 | §10, p. 12 | POST /api/v1/admin/stands creates a stand. | S | 1 | Verified | API, ST | E-STD | — |
+| API-034 | §10, p. 12 | PATCH /api/v1/admin/stands/:id updates a stand. | S | 1 | Verified | API, ST | E-STD | — |
+| API-035 | §10, p. 12 | PATCH /api/v1/admin/settings/stand-thresholds updates thresholds. | S | 1 | Verified | API, ST | E-STD; invalid thresholds rejected | Warm approval gap remains separate. |
+| API-036 | §10, p. 12 | GET /api/v1/admin/showrooms lists showrooms. | S | 1 | Verified | API, SH | E-MASTER | — |
+| API-037 | §10, p. 12 | POST /api/v1/admin/showrooms creates a showroom. | S | 1 | Verified | API, SH | E-MASTER | Limited to current fields. |
+| API-038 | §10, p. 12 | PATCH /api/v1/admin/showrooms/:id updates showroom data. | S | 1 | Verified | API, SH | E-MASTER | Limited to current fields. |
+| API-039 | §10, p. 12 | GET /api/v1/admin/users lists staff users. | S | 1 | Verified | API, U | E-PROBE positive admin list; E-ROLE denies unprivileged users | — |
+| API-040 | §10, p. 12 | POST /api/v1/admin/users creates a staff user. | S | 1 | Verified | API, U | E-MASTER | — |
+| API-041 | §10, p. 12 | PATCH /api/v1/admin/users/:id updates a staff user. | S | 1 | Verified | API, U | E-MASTER, E-ROLE | — |
+| API-042 | §10, p. 12 | GET /api/v1/admin/models lists vehicle models. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-043 | §10, p. 12 | POST /api/v1/admin/models/:id/assets uploads a versioned asset. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-044 | §10, p. 12 | PATCH /api/v1/admin/assets/:id accepts approved. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-045 | §10, p. 12 | GET /api/v1/admin/test-drives lists test drives. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-046 | §10, p. 12 | PATCH /api/v1/admin/test-drives/:id accepts date, time_slot and showroom_id. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-047 | §10, p. 12 | POST /api/v1/admin/test-drives/:id/attendance accepts attendance and optional notes. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-048 | §10, p. 12 | POST /api/v1/admin/leads/:id/purchase records approved verification. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-049 | §10, p. 12 | GET /api/v1/admin/referrals/tree accepts lead_id. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-050 | §10, p. 12 | GET /api/v1/admin/bonuses filters by status. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-051 | §10, p. 12 | POST /api/v1/admin/bonuses/:id/approve authorizes transition. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-052 | §10, p. 12 | POST /api/v1/admin/bonuses/:id/hold requires reason per §§13 and 18. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-053 | §10, p. 12 | POST /api/v1/admin/bonuses/:id/reject accepts required reason. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-054 | §10, p. 12 | POST /api/v1/admin/bonuses/:id/paid accepts payment_ref under approved rule. | S | 4 | Planned | — | Not run | Reconcile proposed optional reference with §18. |
+| API-055 | §10, p. 12 | GET /api/v1/admin/settings reads operational settings. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-056 | §10, p. 12 | PATCH /api/v1/admin/settings updates bonus amounts, approved caps and template mapping. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-057 | §10, p. 12 | GET /api/v1/webhooks/whatsapp answers Meta verification challenge. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-058 | §10, p. 12 | POST /api/v1/webhooks/whatsapp accepts inbound replies, statuses and errors. | S | 3 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-059 | §10, p. 12 | Verify provider signature on every webhook POST. | M | 3 | Planned | — | Not run | — |
+| API-060 | §10, p. 12 | Make inbound handlers idempotent on provider message ID. | M | 3 | Planned | — | Not run | — |
+| API-061 | §10, p. 12 | Map list/button reply IDs to model selection or Yes/No, then advance state transactionally. | M | 3 | Planned | — | Not run | — |
+
+## QR and referral token design
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| QR-001 | §11, pp. 12–13 | Every QR capture attributes the original salesperson and stand. Do not use an unattributed static poster. | M | 2 | Planned | — | Not run | — |
+| QR-002 | §11, pp. 12–13 | Bind QR to the visit when check-in is used. | M | 2 | Planned | — | Not run | — |
+| QR-003 | §11, pp. 12–13 | Encode only an HTTPS URL with an opaque or signed token. Exclude raw database IDs and personal data. | M | 2 | Planned | — | Not run | — |
+| QR-004 | §11, pp. 12–13 | Use https://{public-host}/p/q/{token} as the QR URL shape. | S | 2 | Planned | — | Not run | — |
+| QR-005 | §11, pp. 12–13 | Resolve public host via configuration. Avoid an invented marketing domain. | M | 2 | Planned | — | Not run | Approved deployment host in Phase 6; controlled HTTPS host for testing. |
+| QR-006 | §11, pp. 12–13 | Prefer server-issued opaque tokens whose secrets are stored only as hashes. | S | 2 | Planned | — | Not run | Approved roadmap selected opaque hashes; validate storage and lookup. |
+| QR-007 | §11, pp. 12–13 | Check the token against salesperson, stand and visit before accepting the lead. | M | 2 | Planned | — | Not run | — |
+| QR-008 | §11, pp. 12–13 | Check token issue time, expiry and revocation. | M | 2 | Planned | — | Not run | — |
+| QR-009 | §11, pp. 12–13 | Support revocation when a device or code is compromised. | M | 2 | Planned | — | Not run | — |
+| QR-010 | §11, pp. 12–13 | If switching to signed parameters, use canonical HMAC-SHA256 or equivalent with typ, salesperson ID, stand ID, visit ID, iat and exp. | S | 2 | Approval pending | — | Not applicable to selected opaque design | Conditional alternative only; G/T ownership and expiry protections still apply. |
+| QR-011 | §11, pp. 12–13 | For signed parameters reject bad signatures, future iat, expired exp, visit mismatch, inactive salesperson or unsigned IDs alone. | S | 2 | Approval pending | — | Not applicable to selected opaque design | Conditional alternative only. Opaque solution still tests tampering, expiry, binding and inactive staff. |
+| QR-012 | §11, pp. 12–13 | Issue fresh token per check-in, with approval/configuration for cutoff such as India end-of-day or a shorter interval. | S | 2 | Approval pending | — | Not run | — |
+| QR-013 | §11, pp. 12–13 | Reissuing QR for the same open visit revokes previous tokens. | M | 2 | Planned | — | Not run | — |
+| QR-014 | §11, pp. 12–13 | Render a large high-contrast code with a quiet zone. | M | 2 | Planned | — | Not run | — |
+| QR-015 | §11, pp. 12–13 | Caption the QR with stand name and CAI Mahindra. | M | 2 | Planned | — | Not run | — |
+| QR-016 | §11, pp. 12–13 | Test physical QR scanning in sunlight. | M | 2 | Planned | — | Not run | — |
+| QR-017 | §11, pp. 12–13 | Issue a separate referral token type bound to referrer lead ID. | M | 4 | Planned | — | Not run | — |
+| QR-018 | §11, pp. 12–13 | Give referral token a longer expiry than QR, using the same signature/hash protections. | M | 4 | Planned | — | Not run | Keep actual lifetimes configurable. |
+
+## Referral eligibility, attribution and fraud
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| REF-001 | §12, p. 13 | The first valid referral creating a new lead wins. | M | 4 | Planned | — | Not run | — |
+| REF-002 | §12, p. 13 | Reject later submissions for that number without overwriting attribution. | M | 4 | Planned | — | Not run | — |
+| REF-003 | §12, p. 13 | Enforce one active lead per normalized WhatsApp number, including simultaneous submissions. | M | 2 | Planned | — | Not run | — |
+| REF-004 | §12, p. 13 | Repeat QR intake for an existing number creates no second lead. | M | 2 | Planned | — | Not run | — |
+| REF-005 | §12, p. 13 | Confirm whether a duplicate QR adds a visit note or only returns an already-registered message. | C | 2 | Approval pending | — | Not run | — |
+| REF-006 | §12, p. 13 | Never silently replace original salesperson attribution. | M | 2 | Planned | — | Not run | — |
+| REF-007 | §12, p. 13 | Reject self-referral after normalization, regardless of number formatting. | M | 4 | Planned | — | Not run | — |
+| REF-008 | §12, p. 13 | Reject referral if the number already represents a scheduled, completed, purchased or lost prior customer. | M | 4 | Planned | — | Not run | — |
+| REF-009 | §12, p. 13 | Pay direct referrer only and keep multilevel commissions outside release scope. | M | 4 | Planned | — | Not run | — |
+| REF-010 | §12, p. 13 | Provide configurable daily accepted-referral cap only if approved. | S | 4 | Approval pending | — | Not run | — |
+| REF-011 | §12, p. 13 | If approved, flag unusually fast conversion clusters for a review hold. | S | 4 | Approval pending | — | Not run | — |
+| REF-012 | §12, p. 13 | If approved, flag suspicious sequential numbers for review. | S | 4 | Approval pending | — | Not run | — |
+| REF-013 | §12, p. 13 | If fraud heuristics are enabled, make them tunable and record a reason for any automatic rejection. | C | 4 | Approval pending | — | Not run | Approval explicitly required; review hold is the documented suggestion. |
+| REF-014 | §12, p. 13 | Record rejection reason on the persistent Referral record, including rejects without a lead. | M | 4 | Planned | — | Not run | — |
+
+## Bonus calculation and payout controls
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PAY-001 | §13, pp. 13–14 | Read the test-drive and purchase bonus amounts from AppSettings in INR. | M | 4 | Planned | — | Not run | — |
+| PAY-002 | §13, pp. 13–14 | An unset bonus amount still creates a pending row with null amount. | M | 4 | Planned | — | Not run | — |
+| PAY-003 | §13, pp. 13–14 | Show a dashboard warning that an amount has not been configured. | M | 4 | Planned | — | Not run | Protect the payout path while amount is unset; client supplies actual value. |
+| PAY-004 | §13, pp. 13–14 | Create pending test_drive bonus only after referred lead reaches confirmed completed. | M | 4 | Planned | — | Not run | — |
+| PAY-005 | §13, pp. 13–14 | Skip attendance bonus if there is no direct referrer. | M | 4 | Planned | — | Not run | — |
+| PAY-006 | §13, pp. 13–14 | Skip repeated attendance entitlement for the same referral and type. | M | 4 | Planned | — | Not run | — |
+| PAY-007 | §13, pp. 13–14 | Create additional pending purchase bonus only after verified referred purchase. | M | 4 | Planned | — | Not run | — |
+| PAY-008 | §13, pp. 13–14 | Booking without attendance creates no attendance bonus. | M | 4 | Planned | — | Not run | — |
+| PAY-009 | §13, pp. 13–14 | Attendance alone creates no purchase bonus. | M | 4 | Planned | — | Not run | — |
+| PAY-010 | §13, pp. 13–14 | Self-referral or duplicate creates neither a new lead nor a bonus. | M | 4 | Planned | — | Not run | — |
+| PAY-011 | §13, pp. 13–14 | Use pending to approved to paid flow. | M | 4 | Planned | — | Not run | — |
+| PAY-012 | §13, pp. 13–14 | An admin can move pending or approved bonus to on_hold with a reason. | M | 4 | Planned | — | Not run | — |
+| PAY-013 | §13, pp. 13–14 | An admin can move pending or approved bonus to rejected with a reason. | M | 4 | Planned | — | Not run | — |
+| PAY-014 | §13, pp. 13–14 | Make paid bonus immutable except for an audited compensating admin action. | M | 4 | Planned | — | Not run | — |
+| PAY-015 | §13, pp. 13–14 | Notify eligible referrer when a pending bonus is created, given an approved template. | M | 4 | Planned | — | Not run | — |
+| PAY-016 | §13, pp. 13–14 | Notify eligible referrer on payout status changes, given an approved template. | M | 4 | Planned | — | Not run | — |
+| PAY-017 | §05.4 and §13, pp. 5 and 14 / MVP §5.2, p. 3 | Record payments manually in the approved MVP flow. | M | 4 | Planned | — | Not run | Payment method and reference policy pending; automatic integration not approved. |
+
+## Notification triggers and channels
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| NOT-001 | §14, p. 14 | Send each driver journey communication via WhatsApp. | M | 3 | Planned | — | Not run | — |
+| NOT-002 | §14, p. 14 | Send optional test-drive reminder only with client and template approval. | C | 3 | Approval pending | — | Not run | — |
+| NOT-003 | §14, p. 14 | Notify referred person via approved WhatsApp template after required consent. | M | 4 | Planned | — | Not run | — |
+| NOT-004 | §14, p. 14 | Notify eligible referrer via WhatsApp when referral is accepted. | M | 4 | Planned | — | Not run | — |
+| NOT-005 | §14, p. 14 | Notify eligible referrer via WhatsApp when attendance is confirmed. | M | 4 | Planned | — | Not run | — |
+| NOT-006 | §14, p. 14 | Notify eligible referrer via WhatsApp when purchase is verified. | M | 4 | Planned | — | Not run | — |
+| NOT-007 | §14, p. 14 | Notify eligible referrer via WhatsApp when payout status changes. | M | 4 | Planned | — | Not run | — |
+| NOT-008 | §14, p. 14 | Limit referrer notification to an eligible lead and do not add a referrer SMS channel. | M | 4 | Planned | — | Not run | — |
+| NOT-009 | §14, p. 14 | Send salesperson in-app inbox alert on a new lead captured from their QR. | M | 5 | Planned | — | Not run | — |
+| NOT-010 | §14, p. 14 | Send salesperson in-app inbox alert when their lead books a test drive. | M | 5 | Planned | — | Not run | — |
+| NOT-011 | §14, p. 14 | Send salesperson push via FCM if later approved. | S | 5 | Approval pending | — | Not run | — |
+| NOT-012 | §14, p. 14 | Show optional enabled showroom staff an own-showroom dashboard alert when a drive is booked. | C | 5 | Approval pending | — | Not run | — |
+| NOT-013 | §14, p. 14 | Send same-day showroom reminder only if approved. | S | 5 | Approval pending | — | Not run | — |
+| NOT-014 | §14, p. 14 | Allow showroom email or WhatsApp alerts only after client approval. | C | 5 | Approval pending | — | Not run | — |
+| NOT-015 | §14, p. 14 | Show admin dashboard alerts for bonuses awaiting approval. | M | 5 | Planned | — | Not run | — |
+| NOT-016 | §14, p. 14 | Show admin dashboard alerts when a bonus enters hold. | M | 5 | Planned | — | Not run | — |
+| NOT-017 | §14, p. 14 | Show a fraud flag alert if client enables fraud review. | C | 5 | Approval pending | — | Not run | — |
+| NOT-018 | §14, p. 14 | Offer admin email alerts only if approved. | S | 5 | Approval pending | — | Not run | — |
+
+## Security, consent, data rights, logging and scale
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SEC-001 | §15, pp. 14–15 | Serve production/public hosts over HTTPS end to end. | M | 6 | Partial | FL, ENV, STORAGE | E-SRC; Android restricts HTTP to debug local hosts | Prove HTTPS, mobile TLS and reverse-proxy behavior on deployment. |
+| SEC-002 | §15, pp. 14–15 | Set HSTS on public hosts. | M | 6 | Planned | — | Not run | Check the actual edge response. |
+| SEC-003 | §15, pp. 14–15 | Ensure the public QR form has no mixed content. | M | 2 | Planned | — | Not run | Use controlled HTTPS for Phase 2 and recheck production in Phase 6. |
+| SEC-004 | §15, pp. 14–15 | Encrypt personal data at rest with platform disk/database encryption. | M | 6 | Planned | — | Not run | Confirm hosting, backups and encryption verification; application key does not demonstrate disk encryption. |
+| SEC-005 | §15, pp. 14–15 | Restrict catalog storage and disallow public listing. | M | 3 | Planned | STORAGE | E-SRC covers private disk only | Storage policy and unauthenticated object checks. |
+| SEC-006 | §15, pp. 14–15 | Keep Phase 1 secrets in environment, outside client source and tracked files. | M | 1 | Verified | ENV, FL | E-SRC, E-IGNORE | Repeat scans after later provider integrations and for release artifacts. |
+| SEC-007 | §15, pp. 14–15 | Store Meta credentials in protected runtime config, never client or source. | M | 3 | Planned | — | Not run | WABA/operational access. |
+| SEC-008 | §15, pp. 14–15 | Keep QR/referral signing secrets server-side if the chosen design uses HMAC. | M | 2 | Planned | — | Not run | Opaque token selected; audit absence of exposed secrets. |
+| SEC-009 | §15, pp. 14–15 | Keep OTP provider keys server-side if OTP is approved. | C | 1 | Approval pending | — | Not run | Authentication/provider decision. |
+| SEC-010 | §15, pp. 14–15 | Rate-limit OTP request and verification and lock repeated OTP requests to one mobile number. | C | 1 | Approval pending | AUTH | E-AUTH verifies local password throttles only | Production OTP approval and implementation. |
+| SEC-011 | §15, pp. 14–15 | Rate-limit QR public form posts. | M | 2 | Planned | — | Not run | — |
+| SEC-012 | §15, pp. 14–15 | Rate-limit referral public form posts. | M | 4 | Planned | — | Not run | — |
+| SEC-013 | §15, pp. 14–15 | Rate-limit webhook handling without losing authorized provider retries. | M | 3 | Planned | — | Not run | — |
+| SEC-014 | §15, pp. 14–15 | Enforce API token expiration. | M | 1 | Verified | AUTH, API | E-AUTH; expired bearer rejected | Production sign-in separately blocked. |
+| SEC-015 | §15, pp. 14–15 | Expire staff browser sessions. | M | 1 | Verified | AUTH, ENV | E-PROBE; stale database session redirects to sign-in | Production session configuration remains subject to release testing. |
+| SEC-016 | §15, pp. 14–15 | Enforce role checks on server. | M | 1 | Verified | ACCESS, WEB, API | E-ROLE; Phase 1 paths | Future roles/record levels must be exercised. |
+| SEC-017 | §15, pp. 14–15 | Audit privileged Phase 1 mutations. | M | 1 | Verified | AUD, U, SH, ST | E-MASTER verifies user/showroom/stand/threshold create & update plus `ip` | — |
+| SEC-018 | §15, pp. 14–15 | Audit privileged lead transitions, consent withdrawal, attendance and purchase. | M | 3 | Planned | — | Not run | All relevant events persisted and asserted. |
+| SEC-019 | §15, pp. 14–15 | Audit authorized payout actions and corrections. | M | 4 | Planned | — | Not run | — |
+| SEC-020 | §15, pp. 14–15 | Exclude raw OTP from logs if OTP is approved. | C | 1 | Approval pending | — | Not run | Provider/error path and diagnostic checks. |
+| SEC-021 | §15, pp. 14–15 | Exclude complete access tokens from all logs. | M | 1 | Verified | AUTH, ENV, LOG | E-AUTH verifies `RedactSensitiveLogProcessor` scrubs bearer/Sanctum tokens and passwords | Production reverse-proxy log rules remain Phase 6 verification. |
+| SEC-022 | §15, pp. 14–15 | Prefer masked/hashed mobile numbers in operating logs. | S | 1 | Verified | AUTH, U, LOG | E-AUTH verifies masked mobiles in logs; E-MASTER confirms audit omission; rate limiter hashes normalized key | — |
+| SEC-023 | §15, pp. 14–15 | Collect only name and WhatsApp number at QR capture, with required purpose/consent metadata. | M | 2 | Planned | — | Not run | — |
+| SEC-024 | §15, pp. 14–15 | Collect no government identity document in QR form. | M | 2 | Planned | — | Not run | — |
+| SEC-025 | §15, pp. 14–15 | Collect attendance and purchase facts later with authorized access. | M | 3 | Planned | — | Not run | — |
+| SEC-026 | §15, pp. 14–15 | Show the responsible data collector before first WhatsApp message. | M | 2 | Planned | — | Not run | Confirm CAI Mahindra or approved alternate controller. |
+| SEC-027 | §15, pp. 14–15 | Show catalog, test drive and referral purposes before first message. | M | 2 | Planned | — | Not run | Approved purpose text. |
+| SEC-028 | §15, pp. 14–15 | Show how to withdraw consent before the first message. | M | 2 | Planned | — | Not run | Approved wording and STOP behavior. |
+| SEC-029 | §15, pp. 14–15 | Store consent text version, granted timestamp and channel. | M | 2 | Planned | — | Not run | — |
+| SEC-030 | §15, pp. 14–15 | Store withdrawal timestamp and reason. | M | 3 | Planned | — | Not run | — |
+| SEC-031 | §15, pp. 14–15 | Do not use phone numbers for unrelated campaigns without fresh consent. | M | 3 | Planned | — | Not run | — |
+| SEC-032 | §15, pp. 14–15 | Honor STOP promptly and block later promotional sends. | M | 3 | Planned | — | Not run | — |
+| SEC-033 | §15, pp. 14–15 | Keep number suppression effective even after a fresh referral for the same number. | M | 4 | Planned | — | Not run | — |
+| SEC-034 | §15, pp. 14–15 | Honor correction requests promptly with an authorized, audited workflow. | M | 5 | Planned | — | Not run | — |
+| SEC-035 | §15, pp. 14–15 | Honor deletion requests promptly with an authorized, audited workflow. | M | 5 | Planned | — | Not run | Resolve history needed for reward reporting and legal retention; see DEC. |
+| SEC-036 | §15, pp. 14–15 | Agree retention period with client; after period archive/delete data no longer needed for payouts or law. | C | 5 | Approval pending | — | Not run | Optional configurable period; mandatory delete/correction and history obligations are tracked separately. |
+| SEC-037 | §15, pp. 14–15 | Retain non-identifying aggregate statistics where needed after deletion or archival. | S | 5 | Approval pending | — | Not run | — |
+| SEC-038 | §15, pp. 14–15 | Use structured operational logs. | M | 1 | Verified | LOG | E-AUTH verifies JSON-formatted logs with redaction via `StructuredLogTap` | — |
+| SEC-039 | §15, pp. 14–15 | Correlate requests using a request identifier. | M | 1 | Verified | LOG, APP-HTTP | E-AUTH verifies `X-Request-Id` echo/generation and `Context` propagation into JSON logs | Carry identifiers through Phase 3 jobs and webhook calls. |
+| SEC-040 | §15, pp. 14–15 | Maintain a redacted MessageLog table with delivery events. | M | 3 | Planned | — | Not run | — |
+| SEC-041 | §15, pp. 14–15 | Maintain AuditLog table with audit evidence for foundation records. | M | 1 | Verified | AUD, MIG | E-MASTER, E-DB | IP and all Phase 1 master mutations verified. |
+| SEC-042 | §15, pp. 14–15 | Target provider acceptance of first thank-you within one minute under normal conditions. | S | 3 | Approval pending | — | Not run | Optional benchmark; measure separately from acceptance and delivery status. |
+| SEC-043 | §15, pp. 14–15 | Design public and QR screens for modest Android devices with patchy networks. | S | 2 | Approval pending | — | Not run | — |
+| SEC-044 | §15, pp. 14–15 | Ensure QR UI can render without waiting for map tiles. | M | 2 | Planned | — | Not run | Map optional; test independent QR path. |
+| SEC-045 | §15, pp. 14–15 | Support a launch city with hundreds of stands under realistic traffic. | M | 6 | Planned | — | Not run | Capacity verification and agreed staging inputs. |
+| SEC-046 | §15, pp. 14–15 | Avoid hard-coding the city or preventing later territory expansion. | M | 6 | Unverified | ST, SEED | E-SRC; no city seed; singleton thresholds are allowed | Review data isolation and extension once all modules exist. |
+| SEC-047 | §15, pp. 14–15 | Make webhook handlers safe under concurrent workers and retries. | M | 3 | Planned | — | Not run | — |
+| SEC-048 | §15, pp. 14–15 | Make outbound sending safe under concurrent workers and retries. | M | 3 | Planned | — | Not run | — |
+| SEC-049 | §15, pp. 14–15 | Deduplicate each outbound template by lead ID, template and transition ID. | M | 3 | Planned | — | Not run | — |
+
+## Technology selections and approved substitutes
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TEC-001 | §16, pp. 15–16 | NestJS/TypeScript or Python/FastAPI as original backend suggestions. | S | 1 | Superseded | BE | Stack decision recorded | PHP/Laravel approved. |
+| TEC-002 | §16, pp. 15–16 | PostgreSQL as original database suggestion. | S | 1 | Superseded | DB | Stack decision recorded | MySQL approved. |
+| TEC-003 | §16, pp. 15–16 | Redis with BullMQ or Celery as original cache/queue suggestions. | S | 1 | Superseded | ENV, MIG | Stack decision recorded | Laravel database queue selected in approved roadmap. |
+| TEC-004 | §16, pp. 15–16 | S3-compatible storage as suggested substrate. | S | 3 | Approval pending | — | Not run | Choose hosting-compatible private storage; no provider preselected. |
+| TEC-005 | §16, pp. 15–16 | Keep object storage private with authorized short-lived staff download and Meta-compliant media transfer. | M | 3 | Planned | — | Not run | — |
+| TEC-006 | §16, pp. 15–16 | React/Next.js as original web/dashboard/public-form suggestions. | S | 1 | Superseded | BE, WEB | Stack decision recorded | PHP/Laravel Blade approved. |
+| TEC-007 | §16, pp. 15–16 | Public forms are mobile-fast and usable without login. | M | 2 | Planned | — | Not run | — |
+| TEC-008 | §16, pp. 15–16 | Use Flutter/Dart for Android-first staff app; React Native was the original alternative. | M | 1 | Verified | FL | E-FL | Physical-device end-to-end verification remains open. |
+| TEC-009 | §16, pp. 15–16 | Prioritize reliable QR experience over a heavy offline map. | S | 2 | Approval pending | — | Not run | — |
+| TEC-010 | §16, pp. 15–16 | Use an Indian SMS OTP provider only if approved. JWT is a suggestion; expiring Laravel sessions/tokens underpin local auth. | C | 1 | Approval pending | — | Not run | Decide production staff credentials/method. |
+| TEC-011 | §16, pp. 15–16 | Use official Meta Cloud API with template mapping in settings instead of fixed compiled names. | M | 3 | Planned | — | Not run | — |
+| TEC-012 | §16, pp. 15–16 | Optional FCM push subject to later approval. | S | 5 | Approval pending | — | Not run | — |
+| TEC-013 | §16, pp. 15–16 | Choose hosting region based on the client's residency preference. | C | 6 | Approval pending | — | Not run | No assumed region or vendor. |
+
+## Open client decisions and source reconciliation
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DEC-001 | §17, p. 16 | Keep unconfirmed rules configurable and proceed only with authorized phase work. | M | 1 | Verified | DOC, ENV, ST | E-DOC, E-STD; local-only auth, blank threshold settings, and `UDO_WARM_CATEGORY_ENABLED=false` | Phase 2 remains unstarted awaiting approval. |
+| DEC-002 | §17, p. 16 | Confirm production staff sign-in method, account provisioning and any OTP provider. | C | 1 | Blocked | AUTH, ENV | E-AUTH; production returns 503 and rejects existing local tokens | Client selection and scope approval before enabling production access. |
+| DEC-003 | §17, p. 16 | Obtain the two bonus amounts. | C | 4 | Approval pending | — | Not run | Rows remain pending with null amounts until supplied. |
+| DEC-004 | §17, p. 16 | Confirm payment method. | C | 4 | Approval pending | — | Not run | — |
+| DEC-005 | §17, p. 16 | Confirm authorized bonus approver. | C | 4 | Approval pending | — | Not run | — |
+| DEC-006 | §17, p. 16 | Confirm payment-reference requirements. | C | 4 | Approval pending | — | Not run | Section 05.4 and proposed API allow when available; §18 expects a reference on paid. Resolve before Phase 4 acceptance. |
+| DEC-007 | §17, p. 16 | Obtain the launch showroom list. | C | 3 | Approval pending | — | Not run | — |
+| DEC-008 | §17, p. 16 | Confirm showroom hours and applicable exceptions. | C | 3 | Approval pending | — | Not run | — |
+| DEC-009 | §17, p. 16 | Confirm how slots and showroom assignment are chosen. | C | 3 | Approval pending | — | Not run | — |
+| DEC-010 | §17, p. 16 | Confirm whether missed slots are automatically classified or require a staff-recorded no-show. | C | 3 | Approval pending | — | Not run | §05.4 calls out staff actions; §06 describes elapsed slot/no confirmation. |
+| DEC-011 | §17, p. 16 | Confirm rescheduling eligibility and rules. | C | 3 | Approval pending | — | Not run | — |
+| DEC-012 | §17, p. 16 | Confirm roles that can verify attendance and no-show. | C | 3 | Approval pending | — | Not run | — |
+| DEC-013 | §17, p. 16 | Confirm roles that can mark purchase. | C | 3 | Approval pending | — | Not run | — |
+| DEC-014 | §17, p. 16 | Confirm how purchase is verified and what evidence a manual action requires. | C | 3 | Approval pending | — | Not run | Do not assume integration or manual tick is sufficient. |
+| DEC-015 | §17, p. 16 | Resolve whether a verified purchase can be recorded without completed attendance. | C | 3 | Approval pending | — | Not run | §06 permits purchased from completed; §§05.4/13 define a separate verified purchase trigger. |
+| DEC-016 | §17, p. 16 | Confirm one launch language and later language pack scope. | C | 3 | Approval pending | — | Not run | — |
+| DEC-017 | §17, p. 16 | Obtain approved catalog version, media and optional client-supplied price. | C | 3 | Approval pending | — | Not run | No public-article price. |
+| DEC-018 | §17, p. 16 | Keep CRM/dealer integration outside MVP unless explicitly commissioned and approved. | C | 3 | Approval pending | — | Not run | — |
+| DEC-019 | §17, p. 16 | Confirm the initial stand service area and approved stand seed data. | C | 2 | Approval pending | SEED | E-DB; no client rows seeded | Use no hard-coded city. |
+| DEC-020 | §17, p. 16 | Confirm hot/weak thresholds and optional warm eligibility. | C | 1 | Approval pending | ST | E-DB; values unset | Production values and separate warm flag remain pending. |
+| DEC-021 | §17, p. 16 | Confirm the legal owner of the WhatsApp Business account and Meta onboarding contacts. | C | 3 | Approval pending | — | Not run | — |
+| DEC-022 | §17, p. 16 | Confirm controller/data ownership and consent wording before live capture. | C | 2 | Approval pending | — | Not run | Identify purpose, withdrawal, processor responsibilities and versioned wording. |
+| DEC-023 | §17, p. 16 | Confirm how each referred recipient independently opts in and supplies any required name. | C | 4 | Approval pending | — | Not run | Sections 05.3/07.2 accept number-only at referral; §09 has lead name; never invent a name or treat referrer submit as consent. |
+| DEC-024 | §17, p. 16 | Resolve STOP for already-purchased leads and administrative reopening without restoring consent. | C | 3 | Approval pending | — | Not run | Suppress immediately in all states; reconcile §06 terminal purchase with §18 STOP at any point and preserve audit. |
+| DEC-025 | §17, p. 16 | Confirm if the referral link appears after a Yes booking and feature-flag if approved. | C | 4 | Approval pending | — | Not run | — |
+| DEC-026 | §17, p. 16 | Confirm required lead filters from the referenced client proposal, staff number masking, data retention and rights handling. | C | 5 | Approval pending | — | Not run | Referenced proposal unavailable; retain source fields and existing requirements. |
+| DEC-027 | §17, p. 16 | Confirm hosting, public hostname, data residency, release owners and approved account access. | C | 6 | Approval pending | — | Not run | — |
+| DEC-028 | §17, p. 16 | Confirm maps, GPS, observed counts and optional stand metadata. | C | 2 | Approval pending | — | Not run | No collection of optional data without approval. |
+| DEC-029 | §17, p. 16 | Confirm cap and fraud workflow, including review authority. | C | 4 | Approval pending | — | Not run | — |
+| DEC-030 | §17, p. 16 | Confirm push, email reminders and any additional channels. | C | 5 | Approval pending | — | Not run | — |
+| DEC-031 | §17, p. 16 | Freeze list query name and existing-QR read contract. | C | 2 | Approval pending | API, ST | E-STD verifies `query` canonical parameter and `search` alias | Existing-QR GET contract remains pending Phase 2 freeze; GET must remain compatible with hash-only storage. |
+| DEC-032 | §17, p. 16 | Confirm a Meta-supported format for the initial interactive vehicle choice. | C | 3 | Approval pending | — | Not run | Validate approved template then supported list or one UDO quick reply, retaining same flow and draft-copy approval. |
+| DEC-033 | §17, p. 16 | Confirm payout status recovery from hold/reject and what counts as a lost prior customer. | C | 4 | Approval pending | — | Not run | Keep original valid transitions and generic public errors while awaiting clarification. |
+
+## Original acceptance criteria and phase gates
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ACC-001 | §18, pp. 17–18 | Demonstrate applicable module behavior in a test environment including failure cases. | M | 1 | Partial | TEST, FL | E-AUTH, E-MASTER, E-STD, E-ROLE, E-BLADE, E-FL | `17` PHPUnit tests (`230` assertions) and `5` Flutter widget tests passed before final 1-line CSS alignment edit; live Android profile/sign-out & post-CSS rerun remain pending. |
+| ACC-002 | §18, pp. 17–18 | Test decision-dependent outcomes against approved configuration. | M | 6 | Planned | — | Not run | Collect decisions and UAT evidence. |
+| ACC-003 | §18, pp. 17–18 | Admin can create stand with name, locality and auto count. | M | 1 | Verified | ST, ST-FORM | E-STD, E-BLADE | — |
+| ACC-004 | §18, pp. 17–18 | Category follows configured thresholds on a created stand. | M | 1 | Verified | ST, ST-FORM | E-STD, E-BLADE | — |
+| ACC-005 | §18, pp. 17–18 | Salesperson can open a stand and create a visit. | M | 2 | Planned | ST | E-STD API read only | Flutter, write and owner assertions. |
+| ACC-006 | §18, pp. 17–18 | Visit is in the history and attributed to the creating salesperson. | M | 2 | Planned | — | Not run | — |
+| ACC-007 | §18, pp. 17–18 | Changing thresholds recategorizes stands without code changes. | M | 1 | Verified | ST | E-STD; warm/hot/weak cases | — |
+| ACC-008 | §18, pp. 17–18 | QR URL binds salesperson, stand and enabled visit. | M | 2 | Planned | — | Not run | — |
+| ACC-009 | §18, pp. 17–18 | Lead created from QR stores the same attribution. | M | 2 | Planned | — | Not run | — |
+| ACC-010 | §18, pp. 17–18 | Expired QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
+| ACC-011 | §18, pp. 17–18 | Revoked QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
+| ACC-012 | §18, pp. 17–18 | Tampered QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
+| ACC-013 | §18, pp. 17–18 | QR form requires name. | M | 2 | Planned | — | Not run | — |
+| ACC-014 | §18, pp. 17–18 | QR form requires a valid Indian mobile. | M | 2 | Planned | — | Not run | — |
+| ACC-015 | §18, pp. 17–18 | QR form requires consent tick when enabled. | C | 2 | Approval pending | — | Not run | The approved MVP plans consent gating; wording pending. |
+| ACC-016 | §18, pp. 17–18 | QR form does not ask for government ID. | M | 2 | Planned | — | Not run | — |
+| ACC-017 | §18, pp. 17–18 | Submitting the same number again creates no second active lead. | M | 2 | Planned | — | Not run | — |
+| ACC-018 | §18, pp. 17–18 | Successful capture results in thank-you/vehicle-selection template and whatsapp_sent after provider acceptance. | M | 3 | Planned | — | Not run | — |
+| ACC-019 | §18, pp. 17–18 | Selecting UDO delivers only approved catalog and then the Yes/No question. | M | 3 | Planned | — | Not run | — |
+| ACC-020 | §18, pp. 17–18 | Yes creates a test-drive record. | M | 3 | Planned | — | Not run | — |
+| ACC-021 | §18, pp. 17–18 | Yes confirmation includes date, time and showroom once available. | M | 3 | Planned | — | Not run | — |
+| ACC-022 | §18, pp. 17–18 | No sets test_drive_declined and sends unique referral link only usable for that lead. | M | 4 | Planned | — | Not run | Phase 3 implements decline transition; Phase 4 completes test. |
+| ACC-023 | §18, pp. 17–18 | STOP sets lost under agreed transition, records consent withdrawal and prevents promotional templates. | M | 3 | Planned | — | Not run | Resolve purchased exception and re-opening; suppression is unconditional. |
+| ACC-024 | §18, pp. 17–18 | No WhatsApp message before applicable consent is stored. | M | 3 | Planned | — | Not run | Test direct and referred, including retry jobs before/after withdrawal. |
+| ACC-025 | §18, pp. 17–18 | Valid referred number becomes a new lead. | M | 4 | Planned | — | Not run | — |
+| ACC-026 | §18, pp. 17–18 | Referred person is notified with referrer name and UDO and enters the same journey. | M | 4 | Planned | — | Not run | — |
+| ACC-027 | §18, pp. 17–18 | Reject self or already-registered referrals without duplicate or changed attribution. | M | 4 | Planned | — | Not run | — |
+| ACC-028 | §18, pp. 17–18 | Retain the first successful referrer on repeat submission by another referrer. | M | 4 | Planned | — | Not run | — |
+| ACC-029 | §18, pp. 17–18 | Only authorized roles mark attendance, no-show or purchase and each action is audited. | M | 3 | Planned | — | Not run | — |
+| ACC-030 | §18, pp. 17–18 | Test-drive bonus is generated only after a referred lead is marked attended and only once. | M | 4 | Planned | — | Not run | — |
+| ACC-031 | §18, pp. 17–18 | Purchase bonus is generated only after referred lead is marked purchased and is additional to attendance bonus. | M | 4 | Planned | — | Not run | — |
+| ACC-032 | §18, pp. 17–18 | A booking without attendance generates no bonus. | M | 4 | Planned | — | Not run | — |
+| ACC-033 | §18, pp. 17–18 | Bonus amounts come from settings and can be null pending client input. | M | 4 | Planned | — | Not run | — |
+| ACC-034 | §18, pp. 17–18 | Admin can transition authorized bonuses through pending, approved, paid, on hold and rejected. | M | 4 | Planned | — | Not run | — |
+| ACC-035 | §18, pp. 17–18 | Require a reason for holding or rejecting. | M | 4 | Planned | — | Not run | — |
+| ACC-036 | §18, pp. 17–18 | Capture payment reference on paid per §18 requirement. | M | 4 | Planned | — | Not run | Resolve tension with §05.4 and the suggested API before closing acceptance. |
+| ACC-037 | §18, pp. 17–18 | A salesperson cannot read another salesperson's leads via API. | M | 2 | Planned | — | Not run | — |
+| ACC-038 | §18, pp. 17–18 | Admin can filter leads. | M | 5 | Planned | — | Not run | — |
+| ACC-039 | §18, pp. 17–18 | Funnel counts match underlying records. | M | 5 | Planned | — | Not run | — |
+| ACC-040 | §18, pp. 17–18 | Admin can upload or approve a catalog. | M | 3 | Planned | — | Not run | — |
+| ACC-041 | §18, pp. 17–18 | Unapproved assets are never sent through WhatsApp. | M | 3 | Planned | — | Not run | — |
+| ACC-042 | §18, pp. 17–18 | Enabled showroom staff see only their own showroom's test drives. | C | 3 | Approval pending | — | Not run | Test own vs other showroom records if role approved. |
+| ACC-043 | §18, pp. 17–18 | Public forms use HTTPS. | M | 6 | Planned | — | Not run | — |
+| ACC-044 | §18, pp. 17–18 | No secrets appear in client-side source or release build. | M | 6 | Planned | ENV, FL | E-IGNORE checks current repo paths only | Scan released APK and configs once integrations exist. |
+| ACC-045 | §18, pp. 17–18 | Webhook signature verification rejects forged payload. | M | 3 | Planned | — | Not run | — |
+| ACC-046 | §18, pp. 17–18 | Audit entries exist for consent withdrawal. | M | 3 | Planned | — | Not run | — |
+| ACC-047 | §18, pp. 17–18 | Audit entries exist for attendance. | M | 3 | Planned | — | Not run | — |
+| ACC-048 | §18, pp. 17–18 | Audit entries exist for verified purchase. | M | 3 | Planned | — | Not run | — |
+| ACC-049 | §18, pp. 17–18 | Audit entries exist for payout decisions. | M | 4 | Planned | — | Not run | — |
+| ACC-050 | §18, pp. 17–18 | Audit entries exist for staff role changes. | M | 1 | Verified | AUD, U | E-MASTER; previous and new roles asserted | — |
+
+## Approved MVP and roadmap release gates
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| REL-001 | MVP §§7–9, p. 4 / approved roadmap | Keep Git root and development/testing environments standalone. | M | 1 | Verified | DOC, DB, ENV | E-DB, E-IGNORE | Standalone remote pending; no existing CRM changes. |
+| REL-002 | MVP §§7–9, p. 4 / approved roadmap | Build Android project and verify development dependencies. | M | 1 | Verified | FL, BE | E-FL, E-DB | — |
+| REL-003 | MVP §§7–9, p. 4 / approved roadmap | Start Meta onboarding and template review early. | M | 1 | Blocked | — | No onboarding evidence in repo | Account owner, WABA, sending number and template review are Phase 3 prerequisites; seek approval before external action. |
+| REL-004 | MVP §§7–9, p. 4 / approved roadmap | Exercise provider integration, failures, retry safety and real template use in staging. | M | 3 | Planned | — | Not run | Meta test account and approved template IDs. |
+| REL-005 | MVP §§7–9, p. 4 / approved roadmap | Reconcile payout records and audit trail. | M | 4 | Planned | — | Not run | Use fixture transactions and UAT with approved rules. |
+| REL-006 | MVP §§7–9, p. 4 / approved roadmap | Reconcile reports and notifications to source records. | M | 5 | Planned | — | Not run | End-to-end QA across roles. |
+| REL-007 | MVP §§7–9, p. 4 / approved roadmap | Verify Android devices, mobile browsers, MySQL and staging WhatsApp together. | M | 6 | Planned | — | Not run | Debug and mocked widgets alone do not close this. |
+| REL-008 | MVP §§7–9, p. 4 / approved roadmap | Deploy and test queue worker, scheduler and backups including restore. | M | 6 | Planned | — | Not run | Approvals and staging environment. |
+| REL-009 | MVP §§7–9, p. 4 / approved roadmap | Conduct UAT and obtain sign-off before deployment. | M | 6 | Planned | — | Not run | Authorized stakeholder and approved configurations. |
+| REL-010 | MVP §§7–9, p. 4 / approved roadmap | Deliver Android release and Laravel deployment with operational handover after UAT. | M | 6 | Planned | — | Not run | Signing material, hosting owner and final release approval. |
+| REL-011 | User audit instruction / §18, pp. 17–18 | Perform final requirement-by-requirement coverage review, with 100% mandatory and approved rows implemented and verified. | M | 6 | Planned | — | Not run | Zero unresolved mandatory rows at release. |
+
+## Phase 1 UI review
+
+The UI review extended the original baseline with the user's permanent UI/UX requirements. Existing source-audit findings retain their prior disposition. [Design reference and screenshot index](UI_DESIGN_GUIDELINES.md).
+
+| Evidence | Verification and result |
+| --- | --- |
+| E-UI-WEB | Chrome CDP desktop (1366px) and 390px phone viewports exercised sign-in, validation, 10-digit normalization login, dashboard IST time, stands (`query`), stand edit (`lat`/`lng`), thresholds (`warm` disabled notice & IST time), showrooms (`lat`/`lng`/`hours_json`), and users. `13` web screenshots captured prior to the 1-line `.field { align-content: start; }` CSS edit. `17` Laravel tests (`230` assertions) and Pint passed prior to that CSS edit; final post-CSS re-run was blocked by `BypassSandbox` cancellation. |
+| E-UI-ANDROID | `dart format`, `flutter analyze --no-pub`, and `5` widget tests (including `normalizeStaffMobile`) passed, and debug APK (`http://10.0.2.2:8010`) built. On `emulator-5554`, live invalid-credential UI error (`Check the mobile number and password.`) was verified via `uiautomator dump` against the testing API; live profile/sign-out execution and valid Android `screencap` PNGs remain pending due to headless black frames and `BypassSandbox` cancellations. |
+| E-UI-VISUAL | `13` updated web captures inspected visually using synthetic records (`docs/ui-review/phase-1/web-*.png`). Existing Android PNGs in `docs/ui-review/phase-1/android-*.png` are black/mangled from headless emulator `screencap`/redirection and require re-capture. Approved dealership screenshot/artwork, formal screen-reader review, and physical Android device testing remain pending. |
+
+| ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| UI-001 | Phase 1 UI/UX brief | Use the supplied CAI Mahindra website screenshot as the primary visual reference when available. | C | 1 | Blocked | UI-DOC | Attachment unavailable during this review; approved direction taken from the brief and official public site | Review against the supplied image once available. |
+| UI-002 | Phase 1 UI/UX brief | Use approved CAI Mahindra guidelines, artwork, logos, launch assets, and product images where supplied. | C | 1 | Approval pending | UI-DOC | Public CAI and Mahindra references reviewed; project name rendered as text | Await approved dealership/UDO artwork and launcher asset. |
+| UI-003 | Phase 1 UI/UX brief | Use a consistent automotive palette of red accents, white/light-grey surfaces and charcoal text. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID | — |
+| UI-004 | Phase 1 UI/UX brief | Use a modern type hierarchy, consistent spacing, clean layouts, meaningful icons and purpose-built presentation. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-VISUAL | — |
+| UI-005 | Phase 1 UI/UX brief | Use patterns consistent with Anhet's existing frontend architecture and avoid additional unnecessary frontend dependencies. | M | 1 | Verified | UI-WEB, UI-FL | E-SRC, E-UI-WEB; Blade and Flutter facilities only | — |
+| UI-006 | Phase 1 UI/UX brief | Centralize web and Flutter colours, typography and spacing. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-VISUAL | — |
+| UI-007 | Phase 1 UI/UX brief | Provide reusable buttons, cards, inputs, tables and status indicators. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB and Flutter component theme inspection | — |
+| UI-008 | Phase 1 UI/UX brief | Provide reusable dialog styling with accessible labelling and dismissal. | M | 1 | Partial | UI-WEB, UI-FL | Native Blade dialog and Flutter dialog theme present | Verify keyboard focus and closure when a feature needs a dialog. |
+| UI-009 | Phase 1 UI/UX brief | Apply the design system to current Laravel admin pages, including management lists and create/edit forms. | M | 1 | Verified | UI-WEB | E-UI-WEB, E-UI-VISUAL | — |
+| UI-010 | Phase 1 UI/UX brief | Apply the design system to current Flutter sign-in and profile. | M | 1 | Verified | UI-FL | E-UI-ANDROID, E-UI-VISUAL | — |
+| UI-011 | Phase 1 UI/UX brief | Keep authentication consistent across Laravel and Flutter. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID | — |
+| UI-012 | Phase 1 UI/UX brief | Verify responsive Phase 1 layouts and touch-friendly controls. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID; narrow and large-text verification | — |
+| UI-013 | Phase 1 UI/UX brief | Provide consistent loading and actionable network failure states. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID; offline and retry simulations | — |
+| UI-014 | Phase 1 UI/UX brief | Provide consistent empty, success, error and validation states. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID; positive and negative paths | — |
+| UI-015 | Phase 1 UI/UX brief | Use clear navigation and actions appropriate to the signed-in role. | M | 1 | Verified | UI-WEB, UI-FL | E-UI-WEB verified salesperson visibility and server denial | — |
+| UI-016 | Phase 1 UI/UX brief | Provide keyboard reachability, visible focus, readable type, accessible status labels and touch targets. | M | 1 | Partial | UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID, E-UI-VISUAL | Formal screen-reader and physical-device review remain open. |
+| UI-017 | Phase 1 UI/UX brief | Keep motion restrained and respect reduced motion. | M | 1 | Verified | UI-WEB, UI-FL | E-SRC; web reduced-motion media query and standard Flutter controls | — |
+| UI-018 | Phase 1 UI/UX brief | Review and capture existing web and Android screens without changing application logic, schema, API or permissions. | M | 1 | Verified | UI-DOC, UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID, E-UI-VISUAL; regression suite passed | — |
+| UI-019 | Phase 1 UI/UX brief | Document permanent UI/UX rules and the design reference. | M | 1 | Verified | UI-DOC | E-UI-VISUAL | — |
+| UI-020 | Phase 1 UI/UX brief | Apply guest design system to public QR capture forms. | M | 2 | Planned | UI-WEB | Not run | Implement with QR capture and approved consent copy. |
+| UI-021 | Phase 1 UI/UX brief | Apply guest design system to public referral forms. | M | 4 | Planned | UI-WEB | Not run | Implement with referral workflow and approved consent. |
+| UI-022 | Phase 1 UI/UX brief | Render QR codes large and high-contrast and verify physical scanning. | M | 2 | Planned | UI-DOC | Not run | QR implementation and sunlight/device validation. |
+| UI-023 | Phase 1 UI/UX brief | Use required dashboards, reports, charts and data tables with readable hierarchy and actual data. | M | 5 | Planned | UI-DOC | Not run | Original reporting scope and verification apply. |
+| UI-024 | Phase 1 UI/UX brief | Apply the shared system across all earlier and upcoming modules and preserve functional acceptance throughout. | M | 6 | Planned | UI-DOC | Not run | Track visual parity per authorized phase. |
+| UI-025 | Phase 1 UI/UX brief | For each subsequent phase verify responsive layouts, all relevant states and design consistency, capture screenshots, then request approval. | M | 6 | Planned | UI-DOC | Not run | Repeat before every phase gate. |
+

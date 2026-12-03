@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\StaffRole;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Laravel\Sanctum\HasApiTokens;
+
+class User extends Authenticatable
+{
+    use HasApiTokens;
+
+    public const SESSION_FIELDS = ['mobile', 'role', 'showroom_id', 'active', 'password'];
+
+    protected $fillable = ['name', 'mobile', 'role', 'showroom_id', 'active', 'password'];
+
+    protected $hidden = ['password'];
+
+    protected function casts(): array
+    {
+        return ['role' => StaffRole::class, 'active' => 'boolean', 'password' => 'hashed'];
+    }
+
+    public function showroom(): BelongsTo
+    {
+        return $this->belongsTo(Showroom::class);
+    }
+
+    public function auditLogs(): HasMany
+    {
+        return $this->hasMany(AuditLog::class, 'actor_id');
+    }
+
+    public function canSignIn(): bool
+    {
+        return $this->active && ($this->role !== StaffRole::ShowroomStaff
+            || (config('udo.showroom_staff_enabled') && $this->showroom?->active));
+    }
+
+    public function auditFields(): array
+    {
+        return [
+            'role' => $this->role->value,
+            'showroom_id' => $this->showroom_id,
+            'active' => $this->active,
+        ];
+    }
+}

@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+
+class AutoStand extends Model
+{
+    protected $fillable = ['name', 'locality', 'lat', 'lng', 'auto_count', 'notes', 'active'];
+
+    protected function casts(): array
+    {
+        return [
+            'active' => 'boolean',
+            'auto_count' => 'integer',
+            'lat' => 'float',
+            'lng' => 'float',
+        ];
+    }
+
+    public function scopeInCategory(Builder $query, string $category, ?StandThreshold $thresholds): Builder
+    {
+        if ($thresholds?->weak_max === null || $thresholds->hot_min === null
+            || ($category === 'warm' && (! config('udo.warm_category_enabled') || $thresholds->warm_max === null))) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return match ($category) {
+            'weak' => $query->where('auto_count', '<=', $thresholds->weak_max),
+            'hot' => $query->where('auto_count', '>=', $thresholds->hot_min),
+            'warm' => $query->whereBetween('auto_count', [$thresholds->weak_max + 1, $thresholds->warm_max]),
+        };
+    }
+
+    public function category(?StandThreshold $thresholds): ?string
+    {
+        return $thresholds?->categoryFor($this->auto_count);
+    }
+}

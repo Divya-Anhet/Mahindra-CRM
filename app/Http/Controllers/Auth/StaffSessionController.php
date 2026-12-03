@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StaffLoginRequest;
+use App\Services\StaffAuthentication;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\View\View;
+
+class StaffSessionController extends Controller
+{
+    public function create(): View
+    {
+        return view('auth.login', ['enabled' => StaffAuthentication::localPasswordsEnabled()]);
+    }
+
+    public function store(StaffLoginRequest $request, StaffAuthentication $authentication): RedirectResponse
+    {
+        Auth::guard('web')->login($authentication->verify($request->validated()));
+        $request->session()->regenerate();
+
+        return redirect()->intended(route('dashboard'));
+    }
+
+    public function destroy(Request $request): RedirectResponse
+    {
+        StaffAuthentication::endWebSession($request);
+
+        return redirect()->route('login');
+    }
+}

@@ -1,0 +1,60 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use App\Support\MobileNumber;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+
+class StaffAuthentication
+{
+    public static function localPasswordsEnabled(): bool
+    {
+        return app()->environment(['local', 'testing']) && config('udo.auth_mode') === 'local-password';
+    }
+
+    public function verify(array $credentials): User
+    {
+        if (! self::localPasswordsEnabled()) {
+            Log::warning('auth.login.blocked', ['reason' => 'local_passwords_disabled']);
+            abort(503, 'Staff sign-in is pending configuration.');
+        }
+
+        $mobile = MobileNumber::normalize($credentials['mobile'] ?? null);
+        $user = $mobile !== null ? User::where('mobile', $mobile)->first() : null;
+        $hash = $user?->password ?? '$2y$12$A6abNsdiwajPqNk5ZXM0c.mz43E4oPKztS/Z77tV5Sb8xB9QvWCBC';
+        $matches = Hash::check($credentials['password'], $hash);
+
+        if (! $matches || ! $user?->password || ! $user->canSignIn()) {
+            Log::warning('auth.login.failed', [
+                'mobile' => MobileNumber::mask($mobile),
+                'user_id' => $user?->id,
+            ]);
+
+            throw ValidationException::withMessages(['mobile' => 'The supplied credentials are invalid.']);
+        }
+
+        Log::info('auth.login.succeeded', [
+            'actor_id' => $user->id,
+            'role' => $user->role->value,
+        ]);
+
+        return $user;
+    }
+
+    public static function endWebSession(Request $request): void
+    {
+        $actorId = Auth::guard('web')->id();
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        if ($actorId !== null) {
+            Log::info('auth.logout', ['actor_id' => $actorId, 'channel' => 'web']);
+        }
+    }
+}

@@ -1,0 +1,54 @@
+# CAI Mahindra UDO
+
+Phase 1 establishes the standalone Laravel web and REST application, its MySQL schema, and the Android-first Flutter app in `mobile/`.
+
+## Local setup
+
+1. Use PHP 8.2+ with `pdo_mysql`, Composer, MySQL 8, and Flutter with its Android toolchain. Run `composer install` from the repository root.
+2. Create dedicated MySQL schemas `cai_mahindra_udo_dev` and `cai_mahindra_udo_test`. Grant `udo_dev` access to the development schema and `udo_test` access to the test schema. Give each account a distinct password and schema-scoped privileges only. This workspace's verification instance listens on loopback port 33317 and uses the ignored `.local/mysql` data directory.
+3. Copy `.env.example` to `.env` and `.env.testing.example` to `.env.testing`. Supply each schema's connection details. For local sign-in, set `APP_ENV=local` and `UDO_AUTH_MODE=local-password` in `.env`. Set `SESSION_SECURE_COOKIE=false` only when using plain HTTP locally.
+4. Generate separate keys with `php artisan key:generate` and `php artisan key:generate --env=testing`. Run `php artisan migrate --seed` against the dedicated development database. The seed creates an empty threshold record and leaves staff and operational master data to the operator.
+5. Run `php artisan udo:bootstrap-admin` and supply the local admin's name, E.164 mobile number, and a password of exactly 8 digits or at least 12 characters. Run `php artisan serve --host=127.0.0.1 --port=8000` and open `http://127.0.0.1:8000/login`.
+
+To restart the existing workspace-local MySQL on Windows from the repository root:
+
+```powershell
+$udoData = (Resolve-Path '.local/mysql').Path
+mysqld --no-defaults "--datadir=$udoData" --bind-address=127.0.0.1 --port=33317 --mysqlx=OFF --console
+```
+
+## Verification and Android
+
+```text
+composer test
+php vendor/bin/pint --test
+cd mobile
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug --dart-define=UDO_API_BASE_URL=http://10.0.2.2:8000
+```
+
+PHP tests refresh the dedicated test schema and check its identity before migrations. The Android emulator reaches a host-local Laravel server at `10.0.2.2`. The APK is written to `mobile/build/app/outputs/flutter-apk/app-debug.apk`. The mobile screen uses the Phase 1 local sign-in contract and keeps its bearer token in memory.
+
+## Phase 1 REST contracts
+
+Routes below use the `/api/v1` prefix. Send JSON bodies and use `Authorization: Bearer <token>` for authenticated requests. Responses wrap a record in `data`. List responses include `data`, `links`, and `meta`. Signed-out or invalid-token requests return 401, prohibited roles return 403, unavailable records return 404, and validation failures return 422 with field errors.
+
+| Method and path | Access and payload |
+| --- | --- |
+| `POST /auth/login` | Local/test only. Send `mobile` (10-digit Indian number normalized to `+91`, or E.164) and `password`. Returns a bearer token, expiry, and staff profile. Sign-in is rate-limited and returns 503 while production authentication is pending. |
+| `GET /me`, `POST /auth/logout` | Authenticated staff profile and token revocation. Logout returns 204. |
+| `GET /stands`, `GET /stands/{id}` | Administrators and salespeople can read active stands. The list supports `query` (`search` alias) by name/locality, `category` (`weak`, `hot`, plus `warm` when `UDO_WARM_CATEGORY_ENABLED=true`), and `page`. |
+| `GET /admin/users`, `GET /admin/users/{id}`, `POST /admin/users`, `PATCH /admin/users/{id}` | Admin only. Fields include `name`, `mobile` (normalized to E.164), `role`, optional `showroom_id`, and `active`. Local/test password provisioning also accepts `password` and `password_confirmation`. |
+| `GET /admin/showrooms`, `GET /admin/showrooms/{id}`, `POST /admin/showrooms`, `PATCH /admin/showrooms/{id}` | Admin only. Fields include `name`, `address`, optional `lat`/`lng`, optional `hours_json`, and `active`. |
+| `GET /admin/stands`, `GET /admin/stands/{id}`, `POST /admin/stands`, `PATCH /admin/stands/{id}` | Admin only. Fields include `name`, `locality`, optional `lat`/`lng`, `auto_count`, optional `notes`, and `active`. Returns calculated `category` or `null`. |
+| `GET /admin/settings/stand-thresholds`, `PATCH /admin/settings/stand-thresholds` | Admin only. Submit both `weak_max` and `hot_min` together; `warm_max` requires `UDO_WARM_CATEGORY_ENABLED=true`. Counts outside the configured ranges have a null category. |
+
+Successful creates return 201. To deactivate a master record, patch its `active` field. Deactivation preserves references and audit history. Thresholds recalculate on read. The application stores timestamps in UTC (`+00:00` MySQL session), displays operational timestamps in `Asia/Kolkata`, correlates requests via `X-Request-Id`, and emits structured redacted JSON logs. Showroom staff access is opt-in via `UDO_SHOWROOM_STAFF_ENABLED` and requires an assigned, active showroom. Booking and attendance permissions are future decisions.
+
+## Requirements traceability
+
+The [Requirement Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) is the canonical inventory, Phase 1 audit report, and roadmap reconciliation. It links each requirement to its source, phase, implementation, verification evidence, and open decisions. The original UDO requirements govern scope and acceptance. The MVP plan and roadmap govern sequencing.
+
+See the [shared UI design guidelines and Phase 1 screenshots](docs/UI_DESIGN_GUIDELINES.md) for the Laravel and Flutter presentation standards.

@@ -1,0 +1,239 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\StaffRole;
+use App\Models\AuditLog;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use Tests\TestCase;
+
+class StaffAuthenticationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const MOBILE = '+919000000001';
+
+    private const PASSWORD = 'phase-one-fixture';
+
+    public function test_staff_can_sign_in_read_profile_and_revoke_a_bearer_token(): void
+    {
+        $user = $this->staff();
+        $login = $this->postJson('/api/v1/auth/login', [
+            'mobile' => self::MOBILE,
+            'password' => self::PASSWORD,
+        ])->assertOk()
+            ->assertJsonPath('data.user.role', 'salesperson')
+            ->assertJsonMissingPath('data.user.password')
+            ->assertJsonPath('data.token_type', 'Bearer');
+
+        $token = $login->json('data.token');
+        $this->assertStringContainsString('no-store', $login->headers->get('Cache-Control'));
+        $this->assertNotSame($token, $user->tokens()->firstOrFail()->token);
+
+        $this->withToken($token)->getJson('/api/v1/me')
+            ->assertOk()->assertJsonPath('data.id', $user->id);
+        $this->postJson('/api/v1/auth/logout')->assertNoContent();
+        $this->assertFalse($user->tokens()->exists());
+
+        Auth::forgetGuards();
+        $this->get('/api/v1/me')->assertUnauthorized()->assertJson(['message' => 'Unauthenticated.']);
+    }
+
+    public function test_ten_digit_indian_mobile_normalizes_for_creation_login_throttling_and_cli(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919000000002');
+        $this->actingAs($admin);
+
+        $this->post('/admin/users', [
+            'name' => 'Normalized Field Staff',
+            'mobile' => '9876543210',
+            'role' => 'salesperson',
+            'active' => '1',
+            'password' => self::PASSWORD,
+            'password_confirmation' => self::PASSWORD,
+        ])->assertRedirect('/admin/users');
+
+        $created = User::where('mobile', '+919876543210')->firstOrFail();
+        $this->assertSame('+919876543210', $created->mobile);
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/admin/users', [
+                'name' => 'Duplicate Format',
+                'mobile' => '09876543210',
+                'role' => 'salesperson',
+                'active' => true,
+            ])->assertUnprocessable()->assertJsonValidationErrors('mobile');
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/admin/users', [
+                'name' => 'Invalid Indian Prefix',
+                'mobile' => '1234567890',
+                'role' => 'salesperson',
+                'active' => true,
+            ])->assertUnprocessable()->assertJsonValidationErrors('mobile');
+
+        $this->postJson('/api/v1/auth/login', [
+            'mobile' => '98765 43210',
+            'password' => self::PASSWORD,
+        ])->assertOk()->assertJsonPath('data.user.mobile', '+919876543210');
+
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $input = $attempt % 2 === 0 ? '9876543210' : '+919876543210';
+            $this->postJson('/api/v1/auth/login', ['mobile' => $input, 'password' => 'wrong'])->assertUnprocessable();
+        }
+        $this->postJson('/api/v1/auth/login', ['mobile' => '+919876543210', 'password' => 'wrong'])
+            ->assertTooManyRequests();
+    }
+
+    public function test_production_authentication_stays_pending_and_existing_local_tokens_are_denied(): void
+    {
+        $user = $this->staff();
+        $token = $user->createToken('fixture')->plainTextToken;
+        app()->instance('env', 'production');
+
+        $this->get('/login')->assertOk()->assertSee('Staff sign-in is pending configuration.');
+        $this->postJson('/api/v1/auth/login', [
+            'mobile' => self::MOBILE,
+            'password' => self::PASSWORD,
+        ])->assertStatus(503);
+        $this->withToken($token)->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_expired_tokens_and_inactive_staff_are_denied(): void
+    {
+        $user = $this->staff();
+        $expired = $user->createToken('expired', ['*'], now()->subMinute())->plainTextToken;
+        $this->withToken($expired)->getJson('/api/v1/me')->assertUnauthorized();
+
+        $valid = $user->createToken('valid', ['*'], now()->addMinute())->plainTextToken;
+        $user->update(['active' => false]);
+        $this->withToken($valid)->getJson('/api/v1/me')->assertUnauthorized();
+        $this->postJson('/api/v1/auth/login', [
+            'mobile' => self::MOBILE,
+            'password' => self::PASSWORD,
+        ])->assertUnprocessable()->assertJsonValidationErrors('mobile');
+    }
+
+    public function test_sign_in_is_throttled_by_account_across_api_and_web(): void
+    {
+        $this->staff();
+        $credentials = ['mobile' => self::MOBILE, 'password' => 'wrong'];
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $this->postJson('/api/v1/auth/login', $credentials)->assertUnprocessable();
+        }
+
+        $this->postJson('/login', $credentials)->assertTooManyRequests();
+    }
+
+    public function test_browser_sign_in_regenerates_the_session_and_sign_out_removes_access(): void
+    {
+        $this->staff(StaffRole::Admin);
+        $this->get('/admin/users')->assertRedirect('/login');
+        $this->get('/login')->assertOk()->assertSee('Staff mobile number');
+
+        $this->post('/login', [
+            'mobile' => self::MOBILE,
+            'password' => self::PASSWORD,
+        ])->assertRedirect('/admin/users');
+        $this->assertAuthenticated();
+        $this->get('/admin/users')->assertOk()->assertSee('Staff users');
+        $this->post('/logout')->assertRedirect('/login');
+        $this->assertGuest();
+    }
+
+    public function test_local_bootstrap_creates_one_administrator_with_no_seeded_password(): void
+    {
+        $password = '01234567';
+
+        $this->artisan('udo:bootstrap-admin', ['--name' => 'Local Admin', '--mobile' => '9000000001'])
+            ->expectsQuestion('Local password (8 digits or at least 12 characters)', $password)
+            ->assertSuccessful();
+        $this->artisan('udo:bootstrap-admin')->assertFailed();
+
+        $user = User::where('mobile', self::MOBILE)->firstOrFail();
+        $this->assertSame(StaffRole::Admin, $user->role);
+        $this->assertNotSame($password, $user->password);
+        $audit = AuditLog::where('record_type', 'users')->where('record_id', $user->id)->firstOrFail();
+        $this->assertNull($audit->ip);
+        $this->postJson('/api/v1/auth/login', ['mobile' => self::MOBILE, 'password' => $password])
+            ->assertOk()->assertJsonPath('data.user.role', 'admin');
+    }
+
+    public function test_requests_correlate_with_request_id_and_structured_logs_redact_secrets(): void
+    {
+        $logPath = storage_path('logs/test-structured-'.uniqid('', true).'.log');
+        config([
+            'logging.default' => 'single',
+            'logging.channels.single.path' => $logPath,
+            'logging.channels.single.level' => 'debug',
+        ]);
+        Log::forgetChannel('single');
+
+        $user = $this->staff();
+        $requestId = 'req-phase1-correlation-01';
+
+        $login = $this->withHeader('X-Request-Id', $requestId)
+            ->postJson('/api/v1/auth/login', [
+                'mobile' => self::MOBILE,
+                'password' => self::PASSWORD,
+            ])->assertOk();
+
+        $this->assertSame($requestId, $login->headers->get('X-Request-Id'));
+        $token = $login->json('data.token');
+
+        $invalidHeaderResponse = $this->withHeader('X-Request-Id', 'bad id!')
+            ->withToken($token)
+            ->getJson('/api/v1/me')
+            ->assertOk();
+        $generatedId = $invalidHeaderResponse->headers->get('X-Request-Id');
+        $this->assertNotSame('bad id!', $generatedId);
+        $this->assertMatchesRegularExpression('/\A[A-Za-z0-9._-]{8,64}\z/', (string) $generatedId);
+
+        $this->withHeader('X-Request-Id', $requestId)
+            ->postJson('/api/v1/auth/login', [
+                'mobile' => self::MOBILE,
+                'password' => 'wrong-secret-value',
+            ])->assertUnprocessable();
+
+        Log::info('redaction.probe', [
+            'password' => self::PASSWORD,
+            'token' => $token,
+            'mobile' => self::MOBILE,
+            'header' => 'Bearer '.$token,
+        ]);
+
+        try {
+            $this->assertFileExists($logPath);
+            $raw = (string) file_get_contents($logPath);
+            $lines = array_values(array_filter(explode("\n", trim($raw))));
+            $this->assertNotEmpty($lines);
+
+            $decoded = array_map(fn (string $line): array => json_decode($line, true, 512, JSON_THROW_ON_ERROR), $lines);
+            $this->assertTrue(collect($decoded)->contains(
+                fn (array $entry): bool => ($entry['context']['request_id'] ?? $entry['extra']['request_id'] ?? null) === $requestId
+            ));
+
+            $this->assertStringNotContainsString(self::PASSWORD, $raw);
+            $this->assertStringNotContainsString('wrong-secret-value', $raw);
+            $this->assertStringNotContainsString($token, $raw);
+            $this->assertStringNotContainsString(self::MOBILE, $raw);
+        } finally {
+            Log::forgetChannel('single');
+            @unlink($logPath);
+        }
+    }
+
+    private function staff(StaffRole $role = StaffRole::Salesperson, string $mobile = self::MOBILE): User
+    {
+        return User::create([
+            'name' => 'Test Staff',
+            'mobile' => $mobile,
+            'role' => $role,
+            'password' => self::PASSWORD,
+            'active' => true,
+        ]);
+    }
+}
