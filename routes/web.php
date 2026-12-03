@@ -5,7 +5,13 @@ use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\PublicQrLeadController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('p/q/{token}', [PublicQrLeadController::class, 'show'])->name('public.qr.show');
+Route::post('p/q/{token}/leads', [PublicQrLeadController::class, 'store'])
+    ->middleware('throttle:qr-lead-capture')
+    ->name('public.qr.store');
 
 Route::middleware('guest')->group(function () {
     Route::get('login', [StaffSessionController::class, 'create'])->name('login');

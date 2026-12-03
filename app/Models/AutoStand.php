@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AutoStand extends Model
 {
@@ -36,5 +37,20 @@ class AutoStand extends Model
     public function category(?StandThreshold $thresholds): ?string
     {
         return $thresholds?->categoryFor($this->auto_count);
+    }
+
+    public function visits(): HasMany
+    {
+        return $this->hasMany(Visit::class, 'stand_id');
+    }
+
+    public function qrCodes(): HasMany
+    {
+        return $this->hasMany(QrCode::class, 'stand_id');
+    }
+
+    public function leads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'stand_id');
     }
 }

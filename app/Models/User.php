@@ -33,6 +33,21 @@ class User extends Authenticatable
         return $this->hasMany(AuditLog::class, 'actor_id');
     }
 
+    public function visits(): HasMany
+    {
+        return $this->hasMany(Visit::class, 'salesperson_id');
+    }
+
+    public function qrCodes(): HasMany
+    {
+        return $this->hasMany(QrCode::class, 'salesperson_id');
+    }
+
+    public function leads(): HasMany
+    {
+        return $this->hasMany(Lead::class, 'salesperson_id');
+    }
+
     public function canSignIn(): bool
     {
         return $this->active && ($this->role !== StaffRole::ShowroomStaff

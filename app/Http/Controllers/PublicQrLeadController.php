@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\PublicQrLeadRequest;
+use App\Services\LeadCaptureService;
+use App\Services\QrTokenService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Response;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class PublicQrLeadController extends Controller
+{
+    public function show(string $token, QrTokenService $qrTokens, LeadCaptureService $capture): Response
+    {
+        $qrCode = $qrTokens->resolve($token);
+        if ($qrCode === null) {
+            return response()->view('public.qr-invalid', [], 410);
+        }
+
+        $consentText = $capture->activeConsentText();
+        if ($consentText === null) {
+            return response()->view('public.qr-unavailable', [], 503);
+        }
+
+        return response()->view('public.qr-form', [
+            'token' => $token,
+            'stand' => $qrCode->stand,
+            'consentText' => $consentText,
+            'submissionKey' => (string) Str::uuid(),
+        ]);
+    }
+
+    public function store(PublicQrLeadRequest $request, string $token, LeadCaptureService $capture): Response|JsonResponse
+    {
+        try {
+            $result = $capture->captureFromQr($token, $request->validated());
+        } catch (ValidationException $exception) {
+            if ($request->expectsJson()) {
+                throw $exception;
+            }
+
+            return response()->view('public.qr-error', [
+                'token' => $token,
+                'message' => $exception->validator->errors()->first() ?: 'The submission could not be processed.',
+            ], 422);
+        }
+
+        return match ($result['outcome']) {
+            'invalid_token' => $request->expectsJson()
+                ? response()->json(['message' => 'This QR link is no longer valid.'], 410)
+                : response()->view('public.qr-invalid', [], 410),
+            'consent_unavailable' => $request->expectsJson()
+                ? response()->json(['message' => 'Lead capture is temporarily unavailable.'], 503)
+                : response()->view('public.qr-unavailable', [], 503),
+            'duplicate_or_suppressed' => $request->expectsJson()
+                ? response()->json(['message' => 'This number is already registered with CAI Mahindra.'], 409)
+                : response()->view('public.qr-already-registered', [], 409),
+            'replay' => $request->expectsJson()
+                ? response()->json(['message' => 'Thank you. A WhatsApp message will arrive shortly.'], 200)
+                : response()->view('public.qr-success', [
+                    'standName' => $result['lead']->stand?->name,
+                ], 200),
+            'created' => $request->expectsJson()
+                ? response()->json(['message' => 'Thank you. A WhatsApp message will arrive shortly.'], 201)
+                : response()->view('public.qr-success', [
+                    'standName' => $result['lead']->stand?->name,
+                ], 201),
+        };
+    }
+}

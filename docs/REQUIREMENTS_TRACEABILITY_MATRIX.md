@@ -6,6 +6,10 @@
 - [CAI Mahindra UDO MVP Implementation Plan, rev. 2.0](<C:/Users/shaik/Downloads/CAI_Mahindra_UDO_MVP_Plan.pdf>)
 - Approved roadmap and Phase 1 scope in the project conversation. This file records the reconciled sequence and audit findings for review.
 
+## Phase 2 implementation and audit status
+
+**Phase 2 backend and web lead-capture modules implemented and verified on isolated MySQL; Flutter mobile UI and real Meta WhatsApp sending remain separate tracks.** Phase 2 adds stand visits (`open_key` virtual unique constraint), opaque SHA-256 QR token issuance/revocation/resolution, public QR driver intake (`/p/q/{token}`), immutable `consent_texts` + `consents` + `udo:consent-text:create`, E.164 normalization/dedupe, HMAC-SHA256 `suppressions` (`UDO_HASH_KEY`), `LeadStatus` + `LeadStateMachine`, `LeadCaptured` event (after commit), scoped `/api/v1` visits/QR/leads endpoints, and `docs/api/openapi.yaml`. Phase 3 has not started.
+
 ## Phase 1 audit and remediation report
 
 **Phase 1 remediation implemented; final post-CSS re-run and live Android profile/screenshot re-capture pending.** Phase 1 open technical findings (`DAT-002`, `DAT-005`, `DAT-017`, `DAT-024`, `DAT-025`, `DAT-032`, `DAT-096`–`DAT-098`, `DAT-151`, `API-013`, `WEB-025`, `ROL-004`, `SEC-017`, `SEC-021`, `SEC-022`, `SEC-038`, `SEC-039`, `SEC-041`, `DEC-001`) were remediated in code and verified against isolated MySQL before the final CSS alignment line. Production authentication (`DEC-002`) remains intentionally pending client confirmation. Phase 2 has not started.
@@ -36,6 +40,9 @@
 | E-ROUTES | [API routes](../routes/api.php), [web routes](../routes/web.php) | `routes/web.php` explicitly uses `auth:web`; Phase 1 web/API routes exercised by PHPUnit. |
 | E-IGNORE | [.gitignore](../.gitignore), [mobile .gitignore](../mobile/.gitignore), [environment template](../.env.example) | Verified standalone Git root (`develop`, no commits yet); `.env`, `.env.testing`, `.local/`, `vendor/`, and `mobile/build/` remain ignored. |
 | E-FL | [StaffScreen](../mobile/lib/screens/staff_screen.dart), [UdoApi](../mobile/lib/api/udo_api.dart), [widget tests](../mobile/test/widget_test.dart) | `dart format` clean, `flutter analyze --no-pub` clean, 5 widget tests passed (including `normalizeStaffMobile`), and `flutter build apk --debug --no-pub` succeeded. Live emulator verified error state against testing API; live profile/sign-out and physical device checks remain pending. |
+| E-VIS | [VisitAndQrTest](../tests/Feature/VisitAndQrTest.php) | Passed visit check-in, `open_key` virtual unique constraint + race recovery, `GET /stands` `last_visit_at`, `PATCH /visits/{id}` duration/notes & auto-revocation, salesperson vs admin scoping (`404`), `showroom_staff` denial (`403`), `GET /leads` masking & filters, and `LeadStateMachine` transitions + `lead.status` audit. |
+| E-QR | [VisitAndQrTest](../tests/Feature/VisitAndQrTest.php), [PublicQrLeadCaptureTest](../tests/Feature/PublicQrLeadCaptureTest.php) | Passed opaque base64url issuance, SHA-256 hash-only storage, reissue revocation, `GET /visits/{id}/qr` metadata-only (no `qr_url`), manual revoke, `end_of_day_ist` & `hours` expiry, raw token absent from DB/logs, and HTTP 410 on expired/revoked/tampered/inactive-staff/inactive-stand/ended-visit QRs. |
+| E-PUB | [PublicQrLeadCaptureTest](../tests/Feature/PublicQrLeadCaptureTest.php) | Passed public QR Blade form (`GET/POST /p/q/{token}`), no gov ID, consent required, `udo:consent-text:create`, `ConsentText` immutability, 503 block without active consent text, Indian mobile normalization/validation, 409 dedupe & `UDO_HASH_KEY` suppression, idempotent replay (`200`) vs key conflict (`422`), `LeadCaptured` event, per-IP/per-token 429 rate limits, and audit rows. |
 
 `composer test` passed **17 tests and 230 assertions** on isolated MySQL and `php vendor/bin/pint --test` passed after all PHP/Blade edits (one subsequent 1-line CSS grid alignment tweak `.field { align-content: start; }` in `public/css/app.css` was made without a final re-run due to `BypassSandbox` cancellation). No real Meta sends, production-host testing, CRM changes or client policy approvals were part of this remediation.
 
@@ -63,9 +70,11 @@
 
 | Scope | Rows | Verified | Partial | Missing | Deviation | Unverified | Blocked | Planned | Approval pending | Superseded |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| All phases | 670 | 106 | 19 | 0 | 0 | 1 | 3 | 434 | 103 | 4 |
+| All phases | 670 | 203 | 44 | 0 | 0 | 1 | 3 | 319 | 96 | 4 |
 | Phase 1 | 133 | 106 | 10 | 0 | 0 | 0 | 3 | 0 | 10 | 4 |
 | Phase 1 mandatory | 100 | 90 | 9 | 0 | 0 | 0 | 1 | 0 | 0 | 0 |
+| Phase 2 | 155 | 97 | 30 | 0 | 0 | 0 | 0 | 7 | 21 | 0 |
+| Phase 2 mandatory | 116 | 84 | 25 | 0 | 0 | 0 | 0 | 7 | 0 | 0 |
 
 Counts include each source claim and acceptance criterion separately. They measure traceability rows, not a feature completion percentage.
 
@@ -91,6 +100,13 @@ Counts include each source claim and acceptance criterion separately. They measu
 | UI-WEB | [web theme](../public/css/app.css), [web interaction script](../public/js/ui.js), [Blade UI components](../resources/views/components/ui), [staff views](../resources/views) |
 | UI-FL | [Flutter theme](../mobile/lib/ui/udo_theme.dart), [notice widget](../mobile/lib/ui/udo_notice.dart), [staff screen](../mobile/lib/screens/staff_screen.dart), [widget tests](../mobile/test/widget_test.dart) |
 | UI-DOC | [UI design guidelines](UI_DESIGN_GUIDELINES.md), [Phase 1 screenshots](ui-review/phase-1), [AGENTS.md](../AGENTS.md) |
+| VIS | [Visit.php](../app/Models/Visit.php), [VisitController.php](../app/Http/Controllers/Api/VisitController.php), [VisitService.php](../app/Services/VisitService.php), [StoreVisitRequest.php](../app/Http/Requests/StoreVisitRequest.php), [UpdateVisitRequest.php](../app/Http/Requests/UpdateVisitRequest.php), [VisitResource.php](../app/Http/Resources/VisitResource.php), [visits/qr migration](../database/migrations/2026_11_27_000100_create_visits_and_qr_codes_tables.php) |
+| QR | [QrCode.php](../app/Models/QrCode.php), [VisitQrController.php](../app/Http/Controllers/Api/VisitQrController.php), [QrTokenService.php](../app/Services/QrTokenService.php), [QrCodeMetadataResource.php](../app/Http/Resources/QrCodeMetadataResource.php), [visits/qr migration](../database/migrations/2026_11_27_000100_create_visits_and_qr_codes_tables.php) |
+| LD | [Lead.php](../app/Models/Lead.php), [LeadStatus.php](../app/Enums/LeadStatus.php), [LeadStateMachine.php](../app/Services/LeadStateMachine.php), [LeadCaptured.php](../app/Events/LeadCaptured.php), [LeadController.php](../app/Http/Controllers/Api/LeadController.php), [LeadResource.php](../app/Http/Resources/LeadResource.php), [leads/consents migration](../database/migrations/2026_11_27_000300_create_leads_and_consents_tables.php) |
+| CON | [Consent.php](../app/Models/Consent.php), [ConsentText.php](../app/Models/ConsentText.php), [CreateConsentText.php](../app/Console/Commands/CreateConsentText.php), [consent_texts migration](../database/migrations/2026_11_27_000200_create_consent_texts_table.php), [leads/consents migration](../database/migrations/2026_11_27_000300_create_leads_and_consents_tables.php) |
+| SUP | [Suppression.php](../app/Models/Suppression.php), [suppressions migration](../database/migrations/2026_11_27_000400_create_suppressions_table.php), [MobileNumber.php](../app/Support/MobileNumber.php) |
+| PUB-QR | [PublicQrLeadController.php](../app/Http/Controllers/PublicQrLeadController.php), [PublicQrLeadRequest.php](../app/Http/Requests/PublicQrLeadRequest.php), [LeadCaptureService.php](../app/Services/LeadCaptureService.php), [public views](../resources/views/public), [publicLayout.blade.php](../resources/views/layouts/publicLayout.blade.php) |
+| OPENAPI | [Phase 2 OpenAPI specification](api/openapi.yaml) |
 
 ## Scope and shared architecture
 
@@ -98,13 +114,13 @@ Counts include each source claim and acceptance criterion separately. They measu
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | SCP-001 | §01 / reading guide, pp. 1–2 | Apply the original requirements and preserve mandatory scope when sequencing phases. | M | 1 | Verified | DOC | E-DOC | Internal companion, p. 1; client proposal referenced there was unavailable. |
 | SCP-002 | §01 / reading guide, p. 2 | Keep unconfirmed amounts, showrooms, slot rules, prices and timelines pending or configurable. | M | 1 | Partial | ST, SH, SEED | E-STD, E-DB | Phase 1 seeds no values; extend to booking and payouts. |
-| SCP-003 | §02–03, pp. 2–3 | Capture prospective Mahindra UDO drivers at auto stands with an attributable QR workflow. | M | 2 | Planned | — | Not run | Visits and public capture. |
+| SCP-003 | §02–03, pp. 2–3 | Capture prospective Mahindra UDO drivers at auto stands with an attributable QR workflow. | M | 2 | Partial | VIS, QR, LD, PUB-QR | E-VIS, E-QR, E-PUB | Backend & public web verified; Flutter QR display & physical scan pending mobile dev. |
 | SCP-004 | §02–03, pp. 2–3 | Continue the lead journey on WhatsApp. | M | 3 | Planned | — | Not run | WA integration. |
 | SCP-005 | §02–03, pp. 2–3 | Support referral chains with distinct attendance and purchase rewards. | M | 4 | Planned | — | Not run | REF and PAY rules. |
 | SCP-006 | §02–03, pp. 2–3 | Use one shared backend for the authorized web and Flutter clients. | M | 1 | Verified | BE, API, WEB | E-AUTH, E-STD | Reverify as routes expand. |
 | SCP-007 | §02–03, pp. 2–3 | Serve privileged clients over HTTPS. | M | 6 | Partial | ENV, APP-HTTP | E-SRC; mobile checks URL scheme | Live HTTPS on the final deployment remains unverified. |
 | SCP-008 | §02–03, pp. 2–3 | Use MySQL as system of record for the backend's business records. | M | 1 | Verified | DB, MIG | E-DB; Phase 1 records only | Each later module must prove MySQL persistence. |
-| SCP-009 | §02–03, pp. 2–3 | Provide public mobile-friendly QR landing and submission without staff credentials. | M | 2 | Planned | — | Not run | QR token and mobile-browser verification. |
+| SCP-009 | §02–03, pp. 2–3 | Provide public mobile-friendly QR landing and submission without staff credentials. | M | 2 | Verified | PUB-QR, UI-WEB | E-PUB | Physical-device mobile-browser check remains part of Phase 6/UAT. |
 | SCP-010 | §02–03, pp. 2–3 | Provide public mobile-friendly referral entry without staff credentials. | M | 4 | Planned | — | Not run | Referral token and recipient consent. |
 | SCP-011 | §02–03, pp. 2–3 | Keep drivers on public forms and WhatsApp without a driver app. | M | 6 | Partial | FL | E-SRC; staff app only | Review delivered driver surfaces in release audit. |
 | SCP-012 | §02–03, pp. 2–3 | Launch with Mahindra UDO as the only active selectable model. | M | 3 | Planned | — | Not run | Approved content. |
@@ -121,8 +137,8 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ROL-002 | §04, pp. 3–4 | Salespeople sign in with an individual account and can view their own profile. | M | 1 | Partial | AUTH, FL | E-AUTH, E-UI-ANDROID; local emulator API path passes | Production sign-in and physical-device verification. |
 | ROL-003 | §04, pp. 3–4 | Admin/manager can sign in and view their own profile. | M | 1 | Partial | AUTH, WEB | E-AUTH; local passes | Production sign-in. |
 | ROL-004 | §04, pp. 3–4 | Give enabled showroom staff sign-in and own profile behind configuration. | C | 1 | Verified | AUTH, ACCESS, U, SH | E-ROLE covers enabling, assignment, active browser sign-in/dashboard, and inactive-showroom browser denial | Production auth method remains tracked under DEC-002. |
-| ROL-005 | §04, pp. 3–4 | Salespeople and admins may view stands, check in and show visit QR. Showroom staff may do none of these. | M | 2 | Partial | API, ACCESS, ST | E-ROLE verifies stand reads/denials only | Visit writes and visit QR, including admin permissions. |
-| ROL-006 | §04, pp. 3–4 | Salespeople see only leads from their own QR. Admins see all leads and showroom staff have no lead access. | M | 2 | Planned | — | Not run | Test cross-user guessed IDs and list scoping. |
+| ROL-005 | §04, pp. 3–4 | Salespeople and admins may view stands, check in and show visit QR. Showroom staff may do none of these. | M | 2 | Partial | API, ACCESS, ST, VIS, QR | E-ROLE, E-VIS, E-QR | Backend stand reads, visit check-in, QR issuance & showroom_staff 403 verified; Flutter UI pending mobile dev. |
+| ROL-006 | §04, pp. 3–4 | Salespeople see only leads from their own QR. Admins see all leads and showroom staff have no lead access. | M | 2 | Verified | API, ACCESS, LD | E-VIS | Verified salesperson list/detail 404 scoping, admin all-leads, and showroom_staff 403. |
 | ROL-007 | §04, pp. 3–4 | Reserve all-lead view, funnel and performance reporting for admins. | M | 5 | Planned | — | Not run | Negative role coverage for all reporting routes. |
 | ROL-008 | §04, pp. 3–4 | Admins can see all test drives. | M | 3 | Planned | — | Not run | Test-drive records and admin list. |
 | ROL-009 | §04, pp. 3–4 | Restrict enabled showroom staff to their own showroom test drives. | C | 3 | Approval pending | — | Not run | Confirm role; verify cross-showroom list and mutation denial. |
@@ -138,7 +154,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ROL-019 | §04, pp. 3–4 | Restrict catalog management to admins. | M | 3 | Planned | — | Not run | Catalog endpoints and permission tests. |
 | ROL-020 | §04, pp. 3–4 | Allow only admins to export personal data on request and audit the export. | M | 5 | Planned | — | Not run | Data rights and retention workflow. |
 | ROL-021 | §04, pp. 3–4 | Allow only admins to delete a lead on request and audit the action. | M | 5 | Planned | — | Not run | Retention and reward history preservation. |
-| ROL-022 | §04, pp. 3–4 | Accept only valid, unexpired QR tokens for unauthenticated public users. | M | 2 | Planned | — | Not run | Check GET and mutations. |
+| ROL-022 | §04, pp. 3–4 | Accept only valid, unexpired QR tokens for unauthenticated public users. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified GET and POST return 410 for expired, revoked, tampered, inactive staff/stand, and ended visit. |
 | ROL-023 | §04, pp. 3–4 | Accept only valid, unexpired referral tokens for unauthenticated public users. | M | 4 | Planned | — | Not run | Check GET and mutations. |
 
 ## End-to-end business flows
@@ -147,19 +163,19 @@ Counts include each source claim and acceptance criterion separately. They measu
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | FLW-001 | §05.1, p. 4 | Provide staff sign-in before field activity. | M | 1 | Partial | AUTH, FL | E-AUTH, E-FL | Confirm production sign-in. |
 | FLW-002 | §05.1, p. 4 | Support mobile plus OTP only if that sign-in method is approved. | C | 1 | Approval pending | — | Not run | Decision on method and provider. |
-| FLW-003 | §05.1, p. 4 | Open a stand from the field list before check-in. | M | 2 | Partial | ST, API | E-STD proves API detail only | Flutter stand list/detail wiring. |
-| FLW-004 | §05.1, p. 4 | Record visit check-in with salesperson, stand and server start time. | M | 2 | Planned | — | Not run | Check-in is scoped in approved phase 2 and §18. |
+| FLW-003 | §05.1, p. 4 | Open a stand from the field list before check-in. | M | 2 | Partial | ST, API, VIS | E-STD, E-VIS | API stand list/detail & visit start verified; Flutter stand list/detail wiring pending mobile dev. |
+| FLW-004 | §05.1, p. 4 | Record visit check-in with salesperson, stand and server start time. | M | 2 | Verified | VIS | E-VIS | Verified `open_key` uniqueness, race recovery, and server UTC timestamp. |
 | FLW-005 | §05.1, p. 4 | Record field GPS only if approved and permission is granted. | C | 2 | Approval pending | — | Not run | Mobile permissions and map policy. |
 | FLW-006 | §05.1, p. 4 | Allow the optional observed auto count when approved. | C | 2 | Approval pending | — | Not run | Confirm optional field. |
-| FLW-007 | §05.1, p. 4 | Obtain a visit QR and display a large high-contrast code. | M | 2 | Planned | — | Not run | QR issue and physical scan. |
-| FLW-008 | §05.1, p. 4 | Bind the displayed QR URL token to salesperson, stand and visit. | M | 2 | Planned | — | Not run | Token invariants in QR section. |
-| FLW-009 | §05.1, p. 4 | Scan the QR to load a public driver form for name and WhatsApp number. | M | 2 | Planned | — | Not run | Mobile-browser intake. |
-| FLW-010 | §05.1, p. 4 | Persist a new lead and its consent record after valid capture. | M | 2 | Planned | — | Not run | Effective consent wording and capture test. |
-| FLW-011 | §05.1, p. 4 | Record the explicit consent tick with client-approved wording. | C | 2 | Approval pending | — | Not run | The approved MVP plans explicit consent; production wording is pending. |
-| FLW-012 | §05.1, p. 4 | Normalize driver WhatsApp number and deduplicate before creation. | M | 2 | Planned | — | Not run | E.164 and concurrency checks. |
-| FLW-013 | §05.1, p. 4 | Set newly accepted lead status to new. | M | 2 | Planned | — | Not run | Lead status storage/audit. |
+| FLW-007 | §05.1, p. 4 | Obtain a visit QR and display a large high-contrast code. | M | 2 | Partial | QR, OPENAPI | E-QR | Backend QR issuance verified; Flutter high-contrast QR rendering & physical scan pending mobile dev. |
+| FLW-008 | §05.1, p. 4 | Bind the displayed QR URL token to salesperson, stand and visit. | M | 2 | Verified | QR | E-QR, E-PUB | Verified opaque token binding and lead attribution. |
+| FLW-009 | §05.1, p. 4 | Scan the QR to load a public driver form for name and WhatsApp number. | M | 2 | Verified | PUB-QR | E-PUB | Verified public GET/POST Blade intake without staff auth. |
+| FLW-010 | §05.1, p. 4 | Persist a new lead and its consent record after valid capture. | M | 2 | Verified | LD, CON, PUB-QR | E-PUB | Verified single-transaction lead + consent persistence, audits, and `LeadCaptured` event after commit. |
+| FLW-011 | §05.1, p. 4 | Record the explicit consent tick with client-approved wording. | C | 2 | Partial | CON, PUB-QR | E-PUB | Explicit checkbox, `udo:consent-text:create`, and 503 gate verified with synthetic text; production wording awaits `DEC-022`. |
+| FLW-012 | §05.1, p. 4 | Normalize driver WhatsApp number and deduplicate before creation. | M | 2 | Verified | LD, PUB-QR, SUP | E-PUB | Verified strict Indian E.164 normalization, DB uniqueness, 409 dedupe, and `UDO_HASH_KEY` suppression check. |
+| FLW-013 | §05.1, p. 4 | Set newly accepted lead status to new. | M | 2 | Verified | LD, PUB-QR | E-PUB | Verified `LeadStatus::New` persisted on capture. |
 | FLW-014 | §05.1, p. 4 | Send the approved first-contact template and update status after provider acceptance. | M | 3 | Planned | — | Not run | Consent gate and first template. |
-| FLW-015 | §05.1, p. 4 | Refresh My Leads automatically within short polling or approved push timing, without manual refresh. | M | 2 | Planned | — | Not run | Check capture-to-mobile visibility and timing. |
+| FLW-015 | §05.1, p. 4 | Refresh My Leads automatically within short polling or approved push timing, without manual refresh. | M | 2 | Partial | LD, API, OPENAPI | E-VIS verifies `GET /api/v1/leads?updated_since=` | Flutter polling/auto-refresh UI pending mobile dev. |
 | FLW-016 | §05.2, p. 5 | Offer an interactive model choice with Mahindra UDO as the launch option. | M | 3 | Planned | — | Not run | Confirm approved Meta message format; see reconciliation. |
 | FLW-017 | §05.2, p. 5 | On selection record the model before sending approved catalog media. | M | 3 | Planned | — | Not run | Catalog approval and status sequence. |
 | FLW-018 | §05.2, p. 5 | Ask Yes/No about a test drive only after catalog send. | M | 3 | Planned | — | Not run | Template/session rules. |
@@ -187,9 +203,9 @@ Counts include each source claim and acceptance criterion separately. They measu
 
 | ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| STA-001 | §06, pp. 5–6 / fig. 2 | Enforce exactly one primary status per lead. | M | 2 | Planned | — | Not run | — |
-| STA-002 | §06, pp. 5–6 / fig. 2 | Audit each transition with its timestamp; subsequent phases extend the events. | M | 2 | Planned | — | Not run | — |
-| STA-003 | §06, pp. 5–6 / fig. 2 | Set new on accepted QR capture; named next states are whatsapp_sent and lost. | M | 2 | Planned | — | Not run | Outbound and lost transitions added in Phase 3; referral entry in Phase 4. |
+| STA-001 | §06, pp. 5–6 / fig. 2 | Enforce exactly one primary status per lead. | M | 2 | Verified | LD | E-VIS, E-PUB | `leads.status` column + `LeadStatus` enum + `LeadStateMachine`. |
+| STA-002 | §06, pp. 5–6 / fig. 2 | Audit each transition with its timestamp; subsequent phases extend the events. | M | 2 | Verified | LD, AUD | E-VIS, E-PUB | `LeadStateMachine` writes `audit_logs` (`lead.status`) and updates `last_activity_at`; `lead.captured` audited on create. |
+| STA-003 | §06, pp. 5–6 / fig. 2 | Set new on accepted QR capture; named next states are whatsapp_sent and lost. | M | 2 | Verified | LD, PUB-QR | E-VIS, E-PUB | Verified `new` on capture and `LeadStateMachine` allowed transitions to `whatsapp_sent`/`lost`. |
 | STA-004 | §06, pp. 5–6 / fig. 2 | Set whatsapp_sent on Cloud API acceptance of first approved template; permit model_selected or lost. | M | 3 | Planned | — | Not run | — |
 | STA-005 | §06, pp. 5–6 / fig. 2 | Set model_selected on vehicle choice; permit catalog_sent or lost. | M | 3 | Planned | — | Not run | — |
 | STA-006 | §06, pp. 5–6 / fig. 2 | Set catalog_sent on provider acceptance of approved catalog; permit requested, declined or lost. | M | 3 | Planned | — | Not run | — |
@@ -211,32 +227,32 @@ Counts include each source claim and acceptance criterion separately. They measu
 | MOB-001 | §07.1, p. 7 | Sign-in shows the staff mobile field and individual credential flow. | M | 1 | Partial | FL, AUTH | E-UI-ANDROID, E-AUTH | Production method and physical-device checks pending. |
 | MOB-002 | §07.1, p. 7 | Support OTP field if approved. | C | 1 | Approval pending | — | Not run | DEC authentication decision. |
 | MOB-003 | §07.1, p. 7 | Use individual staff credentials with no shared sign-in identity. | M | 1 | Verified | U, AUTH, SEED | E-DB, E-AUTH | Local implementation; production method is a separate item. |
-| MOB-004 | §07.1, p. 7 | Today's stands shows name, locality and category. | M | 2 | Planned | ST | E-STD tests API, not Flutter | List UI. |
-| MOB-005 | §07.1, p. 7 | Today's stands shows last visit. | M | 2 | Planned | — | Not run | Visits and empty-history handling. |
-| MOB-006 | §07.1, p. 7 | Search stands and filter by hot/weak then open a selected stand. | M | 2 | Partial | ST, API | E-STD tests API filtering only | Wire Flutter list and detail. |
-| MOB-007 | §07.1, p. 7 | Show warm filter only after approval. | C | 2 | Approval pending | ST, ST-FORM | E-STD verifies warm filter and input stay hidden/rejected when `UDO_WARM_CATEGORY_ENABLED=false` | Flutter stand list/filter lands in Phase 2; warm remains disabled until approved. |
+| MOB-004 | §07.1, p. 7 | Today's stands shows name, locality and category. | M | 2 | Partial | ST, API | E-STD tests API, not Flutter | Flutter list UI pending mobile dev. |
+| MOB-005 | §07.1, p. 7 | Today's stands shows last visit. | M | 2 | Partial | ST, VIS, API | E-VIS verifies `last_visit_at` on `GET /stands` | Flutter list UI & empty-history display pending mobile dev. |
+| MOB-006 | §07.1, p. 7 | Search stands and filter by hot/weak then open a selected stand. | M | 2 | Partial | ST, API | E-STD tests API filtering only | Flutter list and detail pending mobile dev. |
+| MOB-007 | §07.1, p. 7 | Show warm filter only after approval. | C | 2 | Approval pending | ST, ST-FORM | E-STD verifies warm filter and input stay hidden/rejected when `UDO_WARM_CATEGORY_ENABLED=false` | Flutter stand list/filter pending mobile dev; warm remains disabled until approved. |
 | MOB-008 | §07.1, p. 7 | Offer stand map with category-colored pins and last visit dates. | S | 2 | Approval pending | — | Not run | Map approval; retain standard stand list. |
 | MOB-009 | §07.1, p. 7 | Show current device location only with approval and explicit permission. | C | 2 | Approval pending | — | Not run | GPS approval and permission denial path. |
-| MOB-010 | §07.1, p. 7 | Stand detail shows name, locality, auto count, category and notes. | M | 2 | Partial | ST, API | E-STD API only | Flutter detail UI. |
-| MOB-011 | §07.1, p. 7 | Stand detail shows visit history summary. | M | 2 | Planned | — | Not run | — |
-| MOB-012 | §07.1, p. 7 | Stand detail offers check-in and show-QR actions. | M | 2 | Planned | — | Not run | — |
-| MOB-013 | §07.1, p. 7 | Check-in shows stand identifier and server time. | M | 2 | Planned | — | Not run | — |
+| MOB-010 | §07.1, p. 7 | Stand detail shows name, locality, auto count, category and notes. | M | 2 | Partial | ST, API | E-STD API only | Flutter detail UI pending mobile dev. |
+| MOB-011 | §07.1, p. 7 | Stand detail shows visit history summary. | M | 2 | Partial | VIS, API | E-VIS verifies `GET /api/v1/visits` | Flutter detail visit history UI pending mobile dev. |
+| MOB-012 | §07.1, p. 7 | Stand detail offers check-in and show-QR actions. | M | 2 | Partial | VIS, QR, API | E-VIS, E-QR verify `POST /stands/{id}/visits` & `POST /visits/{id}/qr` | Flutter actions pending mobile dev. |
+| MOB-013 | §07.1, p. 7 | Check-in shows stand identifier and server time. | M | 2 | Partial | VIS, API | E-VIS verifies `stand_id`, `started_at`, `started_at_ist` | Flutter check-in UI pending mobile dev. |
 | MOB-014 | §07.1, p. 7 | Offer observed auto count on check-in when approved. | C | 2 | Approval pending | — | Not run | — |
 | MOB-015 | §07.1, p. 7 | Offer GPS on check-in only if approved. | C | 2 | Approval pending | — | Not run | — |
-| MOB-016 | §07.1, p. 7 | Allow visit notes on check-in. | M | 2 | Planned | — | Not run | — |
-| MOB-017 | §07.1, p. 7 | Show QR full-screen and display stand name, salesperson name, issued time and expiry. | M | 2 | Planned | — | Not run | — |
-| MOB-018 | §07.1, p. 7 | Offer QR refresh/reissue from the QR screen. | M | 2 | Planned | — | Not run | — |
-| MOB-019 | §07.1, p. 7 | My Leads shows name, status, source stand and last activity. | M | 2 | Planned | — | Not run | — |
-| MOB-020 | §07.1, p. 7 | Display masked or full lead number according to approved staff access policy. | C | 2 | Approval pending | — | Not run | — |
+| MOB-016 | §07.1, p. 7 | Allow visit notes on check-in. | M | 2 | Partial | VIS, API | E-VIS verifies `notes` on `POST /stands/{id}/visits` & `PATCH /visits/{id}` | Flutter notes UI pending mobile dev. |
+| MOB-017 | §07.1, p. 7 | Show QR full-screen and display stand name, salesperson name, issued time and expiry. | M | 2 | Partial | QR, API, OPENAPI | E-QR verifies `qr_url`, `issued_at_ist`, `expires_at_ist` | Flutter full-screen QR UI pending mobile dev. |
+| MOB-018 | §07.1, p. 7 | Offer QR refresh/reissue from the QR screen. | M | 2 | Partial | QR, API | E-QR verifies `POST /visits/{id}/qr` revokes prior token | Flutter reissue button pending mobile dev. |
+| MOB-019 | §07.1, p. 7 | My Leads shows name, status, source stand and last activity. | M | 2 | Partial | LD, API | E-VIS verifies `GET /api/v1/leads` payload | Flutter My Leads UI pending mobile dev. |
+| MOB-020 | §07.1, p. 7 | Display masked or full lead number according to approved staff access policy. | C | 2 | Partial | LD, API, ENV | E-VIS verifies `UDO_LEAD_NUMBER_VISIBILITY` (`masked` default / `full`) | Flutter UI & final client visibility policy pending (`DEC-026`). |
 | MOB-021 | §07.1, p. 7 | Show the test-drive slot in My Leads and lead details when available. | M | 3 | Planned | — | Not run | — |
-| MOB-022 | §07.1, p. 7 | Offer a call action from My Leads for the authorized number. | M | 2 | Planned | — | Not run | — |
-| MOB-023 | §07.1, p. 7 | Offer an open-WhatsApp action from My Leads according to contact policy. | M | 2 | Planned | — | Not run | — |
-| MOB-024 | §07.1, p. 7 | Open each scoped lead detail from the list. | M | 2 | Planned | — | Not run | — |
+| MOB-022 | §07.1, p. 7 | Offer a call action from My Leads for the authorized number. | M | 2 | Planned | — | Not run | Flutter action pending mobile dev & `MOB-020`. |
+| MOB-023 | §07.1, p. 7 | Offer an open-WhatsApp action from My Leads according to contact policy. | M | 2 | Planned | — | Not run | Flutter action pending mobile dev & `MOB-020`. |
+| MOB-024 | §07.1, p. 7 | Open each scoped lead detail from the list. | M | 2 | Partial | LD, API | E-VIS verifies `GET /api/v1/leads/{id}` & 404 scoping | Flutter detail UI pending mobile dev. |
 | MOB-025 | §07.1, p. 7 | Show direct referrer in lead detail when the referral exists and the viewer is authorized. | M | 4 | Planned | — | Not run | — |
 | MOB-026 | §07.1, p. 7 | Show model interest in lead detail. | M | 3 | Planned | — | Not run | — |
-| MOB-027 | §07.1, p. 7 | Show consent time in lead detail. | M | 2 | Planned | — | Not run | — |
+| MOB-027 | §07.1, p. 7 | Show consent time in lead detail. | M | 2 | Partial | LD, CON, API | E-PUB verifies `consent_granted_at` & `consent_granted_at_ist` | Flutter detail UI pending mobile dev. |
 | MOB-028 | §07.1, p. 7 | Show message status in lead detail. | M | 3 | Planned | — | Not run | — |
-| MOB-029 | §07.1, p. 7 | Visit history shows date, stand, duration and number of leads captured. | M | 2 | Planned | — | Not run | — |
+| MOB-029 | §07.1, p. 7 | Visit history shows date, stand, duration and number of leads captured. | M | 2 | Partial | VIS, API | E-VIS verifies `started_at_ist`, `stand`, `duration_seconds`, `leads_count` | Flutter history UI pending mobile dev. |
 | MOB-030 | §07.1, p. 7 | List the salesperson's own QR lead and booking notifications in the app. | M | 5 | Planned | — | Not run | — |
 | MOB-031 | §07.1, p. 7 | Allow a notification to open the related lead or visit under authorization. | M | 5 | Planned | — | Not run | — |
 | MOB-032 | §07.1, p. 7 | Profile shows name and role and supports sign-out. | M | 1 | Partial | FL, AUTH | E-UI-ANDROID confirms profile and API logout on emulator | Production and physical-device integration remain unverified. |
@@ -246,12 +262,12 @@ Counts include each source claim and acceptance criterion separately. They measu
 
 | ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PUB-001 | §07.2, p. 7 | QR landing shows CAI Mahindra identity and short collection purpose. | M | 2 | Planned | — | Not run | — |
-| PUB-002 | §07.2, p. 7 | QR landing requires driver name and WhatsApp number and supports form submission. | M | 2 | Planned | — | Not run | — |
-| PUB-003 | §07.2, p. 7 | QR landing shows approved consent text with an explicit consent control. | C | 2 | Approval pending | — | Not run | — |
-| PUB-004 | §07.2, p. 7 | Invalid/expired QR displays a user-friendly retry message without a stack trace. | M | 2 | Planned | — | Not run | — |
-| PUB-005 | §07.2, p. 7 | QR intake asks for no government ID. | M | 2 | Planned | — | Not run | — |
-| PUB-006 | §07.2, p. 7 | QR success thanks the driver for a valid submission. | M | 2 | Planned | — | Not run | — |
+| PUB-001 | §07.2, p. 7 | QR landing shows CAI Mahindra identity and short collection purpose. | M | 2 | Verified | PUB-QR, CON | E-PUB | Verified CAI Mahindra branding and `consentText.purpose` on `GET /p/q/{token}`. |
+| PUB-002 | §07.2, p. 7 | QR landing requires driver name and WhatsApp number and supports form submission. | M | 2 | Verified | PUB-QR | E-PUB | Verified validation and end-to-end form submission. |
+| PUB-003 | §07.2, p. 7 | QR landing shows approved consent text with an explicit consent control. | C | 2 | Partial | PUB-QR, CON | E-PUB | Consent display, explicit checkbox, and 503 block verified with synthetic text; live wording awaits `DEC-022`. |
+| PUB-004 | §07.2, p. 7 | Invalid/expired QR displays a user-friendly retry message without a stack trace. | M | 2 | Verified | PUB-QR | E-QR, E-PUB | Verified friendly HTTP 410 page on expired/revoked/tampered QR. |
+| PUB-005 | §07.2, p. 7 | QR intake asks for no government ID. | M | 2 | Verified | PUB-QR | E-PUB | Verified form fields exclude government identity fields. |
+| PUB-006 | §07.2, p. 7 | QR success thanks the driver for a valid submission. | M | 2 | Verified | PUB-QR | E-PUB | Verified thank-you page (`201` created, `200` idempotent replay). |
 | PUB-007 | §07.2, p. 7 | QR success signals that a WhatsApp message will arrive shortly when eligible to send. | M | 3 | Planned | — | Not run | Coordinate Phase 2 view with Phase 3 actual messaging readiness. |
 | PUB-008 | §07.2, p. 7 | Referral form shows referrer first name derived from the token and cannot edit/spoof that identity. | M | 4 | Planned | — | Not run | — |
 | PUB-009 | §07.2, p. 7 | Referral form accepts the referred WhatsApp number and submits the request. | M | 4 | Planned | — | Not run | — |
@@ -335,10 +351,10 @@ Counts include each source claim and acceptance criterion separately. They measu
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | DAT-001 | §09, p. 9 | Schema uses UUID primary keys unless the team standard permits another key. | S | 1 | Verified | MIG | E-SRC; existing Anhet numeric IDs and local migrations checked | Integer IDs are permitted by the explicit team-standard exception; public token URLs must hide them. |
 | DAT-002 | §09, p. 9 | Timestamps are stored in UTC. | M | 1 | Verified | ENV, DB, MIG, AUD | E-UTC PASSED (`@@session.time_zone === '+00:00'`, UTC epoch check) | Retained dev rows adjusted +19,800s during remediation. |
-| DAT-003 | §09, p. 9 | Timestamps display in Asia/Kolkata. | M | 2 | Partial | ST, MASTER-VIEWS | E-UTC verifies `DisplayTime::format()` IST rendering on Phase 1 views | Verify visit and QR display in Phase 2, booking in Phase 3 and report dates in Phase 5. |
+| DAT-003 | §09, p. 9 | Timestamps display in Asia/Kolkata. | M | 2 | Partial | ST, MASTER-VIEWS, VIS, QR, LD | E-UTC, E-VIS, E-QR, E-PUB | Phase 1 views + Phase 2 visit/QR/consent IST formatting verified; Phase 3 booking & Phase 5 reports remain. |
 | DAT-004 | §09, p. 9 | Staff mobile is stored in unique E.164 form. | M | 1 | Verified | U, MIG | E-MASTER, E-AUTH; duplicate and +91 fixture | — |
 | DAT-005 | §09, p. 9 | Staff mobile normalizes a valid 10-digit Indian input with +91. | M | 1 | Verified | U, AUTH, FL | E-AUTH, E-FL; normalizes across web, API, throttle, CLI and Flutter before uniqueness/auth | Driver intake normalization lands in Phase 2 (`DAT-006`). |
-| DAT-006 | §09, p. 9 | Driver mobile stores E.164 and adds +91 to a 10-digit Indian number. | M | 2 | Planned | — | Not run | Reuse normalization for QR, referral and suppression checks. |
+| DAT-006 | §09, p. 9 | Driver mobile stores E.164 and adds +91 to a 10-digit Indian number. | M | 2 | Verified | LD, PUB-QR, SUP | E-PUB | Verified `MobileNumber::normalizeDriver()` for QR capture & suppression; Phase 4 reuses for referrals. |
 | DAT-007 | §09, p. 9 | Staff and stands use active/deleted flag for soft deletion. | M | 1 | Verified | U, ST, MIG | E-STD, E-ROLE | — |
 | DAT-008 | §09, p. 9 | Lead records preserve history needed to explain bonuses. | M | 4 | Planned | — | Not run | Reconcile data rights and retention in P5. |
 | DAT-009 | §09, p. 9 | User name. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
@@ -348,7 +364,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DAT-013 | §09, p. 9 | User active. | M | 1 | Verified | U, MIG | E-MASTER, E-ROLE | — |
 | DAT-014 | §09, p. 9 | User created_at timestamp. | M | 1 | Verified | U, MIG | E-PROBE; field populated. UTC deviation tracked separately. | — |
 | DAT-015 | §09, p. 9 | User relationship belongs to an optional Showroom. | M | 1 | Verified | U, SH, MIG | E-MASTER; association persisted | — |
-| DAT-016 | §09, p. 9 | User relationship has many Visits. | M | 2 | Planned | — | Not run | — |
+| DAT-016 | §09, p. 9 | User relationship has many Visits. | M | 2 | Verified | U, VIS | E-VIS | `User::visits()` declared and exercised via visit queries. |
 | DAT-017 | §09, p. 9 | User relationship has many audit actions. | M | 1 | Verified | U, AUD, MIG | E-MASTER verifies `User::auditLogs()` across 7 actor mutations | — |
 | DAT-018 | §09, p. 10 | AutoStand name. | M | 1 | Verified | ST, MIG | E-STD | — |
 | DAT-019 | §09, p. 10 | AutoStand locality. | M | 1 | Verified | ST, MIG | E-STD | — |
@@ -360,8 +376,8 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DAT-025 | §09, p. 10 | AutoStand lng. | M | 1 | Verified | ST, MIG | E-MASTER, E-BLADE; persisted and validated | Map/GPS activation and client coordinates remain Phase 2 approval-dependent. |
 | DAT-026 | §09, p. 10 | AutoStand photo_url (optional). | S | 2 | Approval pending | — | Not run | Approve use before enabling. |
 | DAT-027 | §09, p. 10 | AutoStand closed_until (optional). | S | 2 | Approval pending | — | Not run | Approve use before enabling. |
-| DAT-028 | §09, p. 10 | AutoStand relationship has many Visits. | M | 2 | Planned | — | Not run | — |
-| DAT-029 | §09, p. 10 | AutoStand relationship has many Leads as their source stand. | M | 2 | Planned | — | Not run | — |
+| DAT-028 | §09, p. 10 | AutoStand relationship has many Visits. | M | 2 | Verified | ST, VIS | E-VIS | `AutoStand::visits()` declared and queried via `withMax`. |
+| DAT-029 | §09, p. 10 | AutoStand relationship has many Leads as their source stand. | M | 2 | Verified | ST, LD | E-PUB | `AutoStand::leads()` declared. |
 | DAT-030 | §09, p. 10 | StandThresholds weak_max. | M | 1 | Verified | ST, MIG | E-STD | — |
 | DAT-031 | §09, p. 10 | StandThresholds hot_min. | M | 1 | Verified | ST, MIG | E-STD | — |
 | DAT-032 | §09, p. 10 | StandThresholds warm_max is available only if approved. | C | 1 | Verified | ST, ST-FORM, ENV | E-STD rejects `warm_max` and hides warm UI unless `UDO_WARM_CATEGORY_ENABLED=true` | Client approval required before setting `UDO_WARM_CATEGORY_ENABLED=true`. |
@@ -369,45 +385,45 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DAT-034 | §09, p. 10 | StandThresholds updated_at records change time. | M | 1 | Verified | ST, MIG | E-PROBE; timestamp populated. UTC deviation tracked separately. | — |
 | DAT-035 | §09, p. 10 | StandThresholds singleton or per-territory storage. | M | 1 | Verified | ST, MIG, SEED | E-DB; single row and constant key inspected | Per-territory alternative stays optional. |
 | DAT-036 | §09, p. 10 | StandThresholds computes category from auto_count on read. | M | 1 | Verified | ST | E-STD | — |
-| DAT-037 | §09, p. 10 | Visit stand_id (belongs to AutoStand). | M | 2 | Planned | — | Not run | — |
-| DAT-038 | §09, p. 10 | Visit salesperson_id (belongs to User). | M | 2 | Planned | — | Not run | — |
-| DAT-039 | §09, p. 10 | Visit started_at. | M | 2 | Planned | — | Not run | — |
-| DAT-040 | §09, p. 10 | Visit ended_at. | M | 2 | Planned | — | Not run | — |
-| DAT-041 | §09, p. 10 | Visit notes. | M | 2 | Planned | — | Not run | — |
+| DAT-037 | §09, p. 10 | Visit stand_id (belongs to AutoStand). | M | 2 | Verified | VIS | E-VIS | Persisted with `restrictOnDelete` FK & `Visit::stand()`. |
+| DAT-038 | §09, p. 10 | Visit salesperson_id (belongs to User). | M | 2 | Verified | VIS | E-VIS | Persisted with `restrictOnDelete` FK & `Visit::salesperson()`. |
+| DAT-039 | §09, p. 10 | Visit started_at. | M | 2 | Verified | VIS | E-VIS | Server UTC timestamp stored and indexed. |
+| DAT-040 | §09, p. 10 | Visit ended_at. | M | 2 | Verified | VIS | E-VIS | Nullable UTC timestamp; drives `open_key` virtual column. |
+| DAT-041 | §09, p. 10 | Visit notes. | M | 2 | Verified | VIS | E-VIS | Persisted and updatable via `PATCH /visits/{id}`. |
 | DAT-042 | §09, p. 10 | Visit observed_count. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
 | DAT-043 | §09, p. 10 | Visit lat. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
 | DAT-044 | §09, p. 10 | Visit lng. | C | 2 | Approval pending | — | Not run | Client to confirm observed counts and GPS. |
-| DAT-045 | §09, p. 10 | Visit relationship has many QrCodes. | M | 2 | Planned | — | Not run | — |
-| DAT-046 | §09, p. 10 | Visit relationship has many Leads. | M | 2 | Planned | — | Not run | — |
-| DAT-047 | §09, p. 10 | QrCode token_hash with no raw secret retained. | M | 2 | Planned | — | Not run | — |
-| DAT-048 | §09, p. 10 | QrCode public identifier. | M | 2 | Planned | — | Not run | — |
-| DAT-049 | §09, p. 10 | QrCode salesperson_id. | M | 2 | Planned | — | Not run | — |
-| DAT-050 | §09, p. 10 | QrCode stand_id. | M | 2 | Planned | — | Not run | — |
-| DAT-051 | §09, p. 10 | QrCode visit_id (belongs to Visit). | M | 2 | Planned | — | Not run | — |
-| DAT-052 | §09, p. 10 | QrCode issued_at. | M | 2 | Planned | — | Not run | — |
-| DAT-053 | §09, p. 10 | QrCode expires_at. | M | 2 | Planned | — | Not run | — |
-| DAT-054 | §09, p. 10 | QrCode revoked_at. | M | 2 | Planned | — | Not run | — |
-| DAT-055 | §09, p. 10 | Lead name. | M | 2 | Planned | — | Not run | — |
-| DAT-056 | §09, p. 10 | Lead wa_number unique among active leads. | M | 2 | Planned | — | Not run | — |
-| DAT-057 | §09, p. 10 | Lead language. | M | 2 | Planned | — | Not run | — |
-| DAT-058 | §09, p. 10 | Lead source (qr/referral). | M | 2 | Planned | — | Not run | — |
-| DAT-059 | §09, p. 10 | Lead stand_id (belongs to stand). | M | 2 | Planned | — | Not run | — |
-| DAT-060 | §09, p. 10 | Lead salesperson_id (belongs to user). | M | 2 | Planned | — | Not run | — |
-| DAT-061 | §09, p. 10 | Lead visit_id (belongs to visit). | M | 2 | Planned | — | Not run | — |
-| DAT-062 | §09, p. 10 | Lead status. | M | 2 | Planned | — | Not run | — |
-| DAT-063 | §09, p. 10 | Lead created_at. | M | 2 | Planned | — | Not run | — |
-| DAT-064 | §09, p. 10 | Lead last_activity_at. | M | 2 | Planned | — | Not run | — |
+| DAT-045 | §09, p. 10 | Visit relationship has many QrCodes. | M | 2 | Verified | VIS, QR | E-QR | `Visit::qrCodes()` & `latestQrCode()` verified. |
+| DAT-046 | §09, p. 10 | Visit relationship has many Leads. | M | 2 | Verified | VIS, LD | E-VIS | `Visit::leads()` & `withCount('leads')` verified. |
+| DAT-047 | §09, p. 10 | QrCode token_hash with no raw secret retained. | M | 2 | Verified | QR | E-QR | Verified SHA-256 `token_hash` only; raw token hidden and never stored. |
+| DAT-048 | §09, p. 10 | QrCode public identifier. | M | 2 | Verified | QR | E-QR | 26-char ULID `public_id` unique column verified. |
+| DAT-049 | §09, p. 10 | QrCode salesperson_id. | M | 2 | Verified | QR | E-QR | Persisted with `restrictOnDelete` FK & `QrCode::salesperson()`. |
+| DAT-050 | §09, p. 10 | QrCode stand_id. | M | 2 | Verified | QR | E-QR | Persisted with `restrictOnDelete` FK & `QrCode::stand()`. |
+| DAT-051 | §09, p. 10 | QrCode visit_id (belongs to Visit). | M | 2 | Verified | QR | E-QR | Persisted with `restrictOnDelete` FK & `QrCode::visit()`. |
+| DAT-052 | §09, p. 10 | QrCode issued_at. | M | 2 | Verified | QR | E-QR | UTC timestamp stored and formatted in IST. |
+| DAT-053 | §09, p. 10 | QrCode expires_at. | M | 2 | Verified | QR | E-QR | UTC timestamp computed via `end_of_day_ist` or `hours` mode. |
+| DAT-054 | §09, p. 10 | QrCode revoked_at. | M | 2 | Verified | QR | E-QR | Set on reissue, manual revoke, and visit end. |
+| DAT-055 | §09, p. 10 | Lead name. | M | 2 | Verified | LD | E-PUB | Persisted (`string(150)`). |
+| DAT-056 | §09, p. 10 | Lead wa_number unique among active leads. | M | 2 | Verified | LD | E-PUB | Unique constraint on `leads.wa_number` + `suppressions` check verified. |
+| DAT-057 | §09, p. 10 | Lead language. | M | 2 | Verified | LD | E-PUB | Defaults to `'en'`. |
+| DAT-058 | §09, p. 10 | Lead source (qr/referral). | M | 2 | Verified | LD | E-PUB | Stored as `'qr'` on QR capture. |
+| DAT-059 | §09, p. 10 | Lead stand_id (belongs to stand). | M | 2 | Verified | LD | E-PUB | Persisted from QR token & `Lead::stand()`. |
+| DAT-060 | §09, p. 10 | Lead salesperson_id (belongs to user). | M | 2 | Verified | LD | E-PUB | Persisted from QR token & `Lead::salesperson()`. |
+| DAT-061 | §09, p. 10 | Lead visit_id (belongs to visit). | M | 2 | Verified | LD | E-PUB | Persisted from QR token & `Lead::visit()`. |
+| DAT-062 | §09, p. 10 | Lead status. | M | 2 | Verified | LD | E-VIS, E-PUB | Cast to `LeadStatus` enum; defaults to `new`. |
+| DAT-063 | §09, p. 10 | Lead created_at. | M | 2 | Verified | LD | E-PUB | UTC timestamp persisted. |
+| DAT-064 | §09, p. 10 | Lead last_activity_at. | M | 2 | Verified | LD | E-VIS, E-PUB | Set on capture and updated by `LeadStateMachine`. |
 | DAT-065 | §09, p. 10 | Lead model_id (belongs to VehicleModel) and model relationship. | M | 3 | Planned | — | Not run | — |
 | DAT-066 | §09, p. 10 | Lead referrer_lead_id (self relationship) and direct-referrer attribution. | M | 4 | Planned | — | Not run | — |
-| DAT-067 | §09, p. 10 | Lead relationship has Consent. | M | 2 | Planned | — | Not run | — |
+| DAT-067 | §09, p. 10 | Lead relationship has Consent. | M | 2 | Verified | LD, CON | E-PUB | `Lead::consents()` & `latestConsent()` verified. |
 | DAT-068 | §09, p. 10 | Lead relationship has TestDrives. | M | 3 | Planned | — | Not run | — |
 | DAT-069 | §09, p. 10 | Lead relationship has MessageLogs. | M | 3 | Planned | — | Not run | — |
 | DAT-070 | §09, p. 10 | Lead relationship has Referrals. | M | 4 | Planned | — | Not run | — |
-| DAT-071 | §09, p. 10 | Consent lead_id (belongs to Lead). | M | 2 | Planned | — | Not run | — |
-| DAT-072 | §09, p. 10 | Consent purpose. | M | 2 | Planned | — | Not run | — |
-| DAT-073 | §09, p. 10 | Consent text_version. | M | 2 | Planned | — | Not run | — |
-| DAT-074 | §09, p. 10 | Consent channel (qr_form/referral_form/whatsapp). | M | 2 | Planned | — | Not run | — |
-| DAT-075 | §09, p. 10 | Consent granted_at. | M | 2 | Planned | — | Not run | — |
+| DAT-071 | §09, p. 10 | Consent lead_id (belongs to Lead). | M | 2 | Verified | CON | E-PUB | Persisted with `restrictOnDelete` FK & `Consent::lead()`. |
+| DAT-072 | §09, p. 10 | Consent purpose. | M | 2 | Verified | CON | E-PUB | Copied from active `ConsentText` at capture. |
+| DAT-073 | §09, p. 10 | Consent text_version. | M | 2 | Verified | CON | E-PUB | Copied from active `ConsentText`; referenced versions immutable. |
+| DAT-074 | §09, p. 10 | Consent channel (qr_form/referral_form/whatsapp). | M | 2 | Verified | CON | E-PUB | Stored as `'qr_form'` on QR capture. |
+| DAT-075 | §09, p. 10 | Consent granted_at. | M | 2 | Verified | CON | E-PUB | UTC timestamp persisted and exposed on lead API. |
 | DAT-076 | §09, p. 10 | Consent ip (optional). | S | 2 | Approval pending | — | Not run | Collect only with approved need and retention. |
 | DAT-077 | §09, p. 10 | Consent user_agent (optional). | S | 2 | Approval pending | — | Not run | Collect only with approved need and retention. |
 | DAT-078 | §09, p. 10 | Consent withdrawn_at. | M | 3 | Planned | — | Not run | — |
@@ -485,7 +501,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DAT-150 | §09, p. 10 | AuditLog created_at. | M | 1 | Verified | AUD, MIG | E-PROBE; field populated. UTC deviation tracked separately. | — |
 | DAT-151 | §09, p. 10 | AuditLog ip for applicable privileged actions. | M | 1 | Verified | AUD, MIG, APP-HTTP | E-MASTER asserts `ip` on 7 HTTP mutations; E-AUTH asserts `null` on CLI bootstrap | Trusted proxies configurable via `TRUSTED_PROXIES`. |
 | DAT-152 | §09, p. 10 | AuditLog records user administration. | M | 1 | Verified | AUD, U | E-MASTER, E-ROLE | — |
-| DAT-153 | §09, p. 10 | AuditLog records lead status transitions. | M | 2 | Planned | — | Not run | — |
+| DAT-153 | §09, p. 10 | AuditLog records lead status transitions. | M | 2 | Verified | LD, AUD | E-VIS, E-PUB | `lead.captured` and `lead.status` audit entries verified. |
 | DAT-154 | §09, p. 10 | AuditLog records attendance. | M | 3 | Planned | — | Not run | — |
 | DAT-155 | §09, p. 10 | AuditLog records verified purchase. | M | 3 | Planned | — | Not run | — |
 | DAT-156 | §09, p. 10 | AuditLog records consent withdrawal. | M | 3 | Planned | — | Not run | — |
@@ -505,10 +521,10 @@ Counts include each source claim and acceptance criterion separately. They measu
 | API-001 | §10, p. 11 | Expose versioned JSON API under /api/v1. | M | 1 | Verified | API, APP-HTTP | E-ROUTES, E-AUTH, E-STD | — |
 | API-002 | §10, p. 11 | Use bearer tokens for mobile and HttpOnly web session cookies; issuance after OTP is conditional. | S | 1 | Partial | AUTH, ENV, API | E-AUTH; local issuance and cookie configuration | Production method and deployed cookie checks. |
 | API-003 | §10, p. 11 | Apply a server role/record check on protected routes and declare actual public routes. | M | 1 | Verified | API, ACCESS | E-ROLE, E-ROUTES; Phase 1 only | Repeat when token-gated routes appear. |
-| API-004 | §10, p. 11 | Return 409 for lead deduplication conflict. | M | 2 | Planned | — | Not run | Check referral duplicates in Phase 4 too; public errors must not disclose prior state. |
+| API-004 | §10, p. 11 | Return 409 for lead deduplication conflict. | M | 2 | Verified | PUB-QR, LD, SUP | E-PUB | Verified HTTP 409 generic "already registered" for duplicate and suppressed numbers; Phase 4 extends to referrals. |
 | API-005 | §10, p. 11 | Return 403 on role authorization failure. | M | 1 | Verified | API, ACCESS | E-ROLE; existing and guessed admin targets. | — |
 | API-006 | §10, p. 11 | Return 422 on failed API validation. | M | 1 | Verified | API, APP-HTTP | E-AUTH, E-STD, E-MASTER | — |
-| API-007 | §10, p. 11 | Accept idempotency keys on lead creation and verify replay behavior. | M | 2 | Planned | — | Not run | — |
+| API-007 | §10, p. 11 | Accept idempotency keys on lead creation and verify replay behavior. | M | 2 | Verified | PUB-QR, LD | E-PUB | Verified `submission_key` UUID: same payload replays success (`200`), different payload returns `422`. |
 | API-008 | §10, p. 11 | Accept idempotency keys on bonus creation or its initiating action. Preserve intrinsic uniqueness independently. | M | 4 | Planned | — | Not run | — |
 | API-009 | §10, p. 11 | POST /api/v1/auth/otp/request accepts mobile. | C | 1 | Approval pending | — | Not run | Approved auth method and provider. |
 | API-010 | §10, p. 11 | POST /api/v1/auth/otp/verify accepts mobile and otp, returns token and user. | C | 1 | Approval pending | — | Not run | Approved auth method and provider. |
@@ -516,17 +532,17 @@ Counts include each source claim and acceptance criterion separately. They measu
 | API-012 | §10, p. 11 | GET /api/v1/me returns the authenticated user's profile. | M | 1 | Verified | API, AUTH | E-AUTH | — |
 | API-013 | §10, p. 11 | GET /api/v1/stands with query and category search, plus lat/lng if approved. | S | 1 | Verified | API, ST | E-STD verifies `query` (canonical) and `search` (alias) plus category | Geo `lat`/`lng` filtering applies only if map/GPS is approved in Phase 2. |
 | API-014 | §10, p. 11 | GET /api/v1/stands/:id returns active stand detail to authorized staff. | S | 1 | Verified | API, ST | E-STD, E-ROLE | — |
-| API-015 | §10, p. 11 | POST /api/v1/stands/:id/visits accepts notes and optional approved observed_count, lat, lng. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-016 | §10, p. 11 | PATCH /api/v1/visits/:id accepts ended_at, notes and approved observed_count. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-017 | §10, p. 11 | POST /api/v1/visits/:id/qr issues QR URL and expiry. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-018 | §10, p. 11 | GET /api/v1/visits/:id/qr retrieves existing QR details for authorized user. | S | 2 | Planned | — | Not run | Define how GET works with a hash-only secret; see reconciliation. |
-| API-019 | §10, p. 11 | GET /api/v1/visits lists scoped visit history. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-020 | §10, p. 11 | GET /api/v1/leads lists caller-scoped leads unless admin. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-021 | §10, p. 11 | GET /api/v1/leads/:id enforces record-level access. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-015 | §10, p. 11 | POST /api/v1/stands/:id/visits accepts notes and optional approved observed_count, lat, lng. | S | 2 | Verified | VIS, API, OPENAPI | E-VIS | `notes` implemented and verified (`201` new / `200` existing open); optional GPS/`observed_count` excluded per Phase 2 scope (`DEC-028`). |
+| API-016 | §10, p. 11 | PATCH /api/v1/visits/:id accepts ended_at, notes and approved observed_count. | S | 2 | Verified | VIS, API, OPENAPI | E-VIS | Verified `ended_at` + `notes` updates and auto-revocation of active QRs. |
+| API-017 | §10, p. 11 | POST /api/v1/visits/:id/qr issues QR URL and expiry. | S | 2 | Verified | QR, API, OPENAPI | E-QR | Verified issuance (`qr_url`, `public_id`, `issued_at`, `expires_at`) and prior-QR revocation. |
+| API-018 | §10, p. 11 | GET /api/v1/visits/:id/qr retrieves existing QR details for authorized user. | S | 2 | Verified | QR, API, OPENAPI | E-QR | Frozen as metadata-only (`public_id`, `issued_at`, `expires_at`, `revoked`); `qr_url` never stored or returned (`DEC-031`). |
+| API-019 | §10, p. 11 | GET /api/v1/visits lists scoped visit history. | S | 2 | Verified | VIS, API, OPENAPI | E-VIS | Verified salesperson-scoped list and admin all-visits with duration and `leads_count`. |
+| API-020 | §10, p. 11 | GET /api/v1/leads lists caller-scoped leads unless admin. | S | 2 | Verified | LD, API, OPENAPI | E-VIS | Verified salesperson scoping, admin all-leads, `status`/`updated_since` filters, and number masking. |
+| API-021 | §10, p. 11 | GET /api/v1/leads/:id enforces record-level access. | S | 2 | Verified | LD, API, OPENAPI | E-VIS, E-PUB | Verified 404 on another salesperson's lead and consent timestamp exposure. |
 | API-022 | §10, p. 11 | GET /api/v1/notifications returns authorized notification inbox. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
 | API-023 | §10, p. 11 | POST /api/v1/notifications/:id/read marks only the caller's notification as read. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-024 | §10, p. 11 | GET /p/q/:token serves the QR landing or its supporting API. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-025 | §10, p. 11 | POST /p/q/:token/leads accepts name, wa_number and consent true under the approved flow. | S | 2 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-024 | §10, p. 11 | GET /p/q/:token serves the QR landing or its supporting API. | S | 2 | Verified | PUB-QR, WEB | E-PUB | Verified public mobile-first Blade form, 410 invalid/expired, 503 missing consent text. |
+| API-025 | §10, p. 11 | POST /p/q/:token/leads accepts name, wa_number and consent true under the approved flow. | S | 2 | Verified | PUB-QR, WEB | E-PUB | Verified transactional capture, dedupe/suppression 409, idempotency, and rate limits. |
 | API-026 | §10, p. 11 | GET /p/r/:token serves the referral landing. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
 | API-027 | §10, p. 11 | POST /p/r/:token accepts wa_number and preserves referral authorization and consent gates. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
 | API-028 | §10, p. 12 | GET /api/v1/admin/leads lists all authorized lead records and filters. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
@@ -568,19 +584,19 @@ Counts include each source claim and acceptance criterion separately. They measu
 
 | ID | Original source | Requirement | Class | Phase | Status | Implementation paths (refs above) | Verification and result | Pending dependencies / decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| QR-001 | §11, pp. 12–13 | Every QR capture attributes the original salesperson and stand. Do not use an unattributed static poster. | M | 2 | Planned | — | Not run | — |
-| QR-002 | §11, pp. 12–13 | Bind QR to the visit when check-in is used. | M | 2 | Planned | — | Not run | — |
-| QR-003 | §11, pp. 12–13 | Encode only an HTTPS URL with an opaque or signed token. Exclude raw database IDs and personal data. | M | 2 | Planned | — | Not run | — |
-| QR-004 | §11, pp. 12–13 | Use https://{public-host}/p/q/{token} as the QR URL shape. | S | 2 | Planned | — | Not run | — |
-| QR-005 | §11, pp. 12–13 | Resolve public host via configuration. Avoid an invented marketing domain. | M | 2 | Planned | — | Not run | Approved deployment host in Phase 6; controlled HTTPS host for testing. |
-| QR-006 | §11, pp. 12–13 | Prefer server-issued opaque tokens whose secrets are stored only as hashes. | S | 2 | Planned | — | Not run | Approved roadmap selected opaque hashes; validate storage and lookup. |
-| QR-007 | §11, pp. 12–13 | Check the token against salesperson, stand and visit before accepting the lead. | M | 2 | Planned | — | Not run | — |
-| QR-008 | §11, pp. 12–13 | Check token issue time, expiry and revocation. | M | 2 | Planned | — | Not run | — |
-| QR-009 | §11, pp. 12–13 | Support revocation when a device or code is compromised. | M | 2 | Planned | — | Not run | — |
+| QR-001 | §11, pp. 12–13 | Every QR capture attributes the original salesperson and stand. Do not use an unattributed static poster. | M | 2 | Verified | QR, LD | E-QR, E-PUB | Verified salesperson & stand attribution bound on QR and stored on lead. |
+| QR-002 | §11, pp. 12–13 | Bind QR to the visit when check-in is used. | M | 2 | Verified | QR, VIS | E-QR, E-PUB | Verified `qr_codes.visit_id` & `leads.visit_id` binding. |
+| QR-003 | §11, pp. 12–13 | Encode only an HTTPS URL with an opaque or signed token. Exclude raw database IDs and personal data. | M | 2 | Verified | QR | E-QR | Verified `random_bytes(32)` base64url opaque token with zero IDs or PII. |
+| QR-004 | §11, pp. 12–13 | Use https://{public-host}/p/q/{token} as the QR URL shape. | S | 2 | Verified | QR, ENV | E-QR | Verified `UDO_PUBLIC_URL` + `/p/q/{token}` generation. |
+| QR-005 | §11, pp. 12–13 | Resolve public host via configuration. Avoid an invented marketing domain. | M | 2 | Verified | QR, ENV | E-QR | Configurable via `UDO_PUBLIC_URL` (`config('udo.public_url')`); Phase 6 confirms production host. |
+| QR-006 | §11, pp. 12–13 | Prefer server-issued opaque tokens whose secrets are stored only as hashes. | S | 2 | Verified | QR | E-QR | Verified SHA-256 `token_hash` only; raw token excluded from DB & logs. |
+| QR-007 | §11, pp. 12–13 | Check the token against salesperson, stand and visit before accepting the lead. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified active salesperson, active stand, and open visit invariants. |
+| QR-008 | §11, pp. 12–13 | Check token issue time, expiry and revocation. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified expiry and revocation checks on GET and POST. |
+| QR-009 | §11, pp. 12–13 | Support revocation when a device or code is compromised. | M | 2 | Verified | QR, API | E-QR | Verified `POST /api/v1/visits/{id}/qr/revoke` and audit logging. |
 | QR-010 | §11, pp. 12–13 | If switching to signed parameters, use canonical HMAC-SHA256 or equivalent with typ, salesperson ID, stand ID, visit ID, iat and exp. | S | 2 | Approval pending | — | Not applicable to selected opaque design | Conditional alternative only; G/T ownership and expiry protections still apply. |
 | QR-011 | §11, pp. 12–13 | For signed parameters reject bad signatures, future iat, expired exp, visit mismatch, inactive salesperson or unsigned IDs alone. | S | 2 | Approval pending | — | Not applicable to selected opaque design | Conditional alternative only. Opaque solution still tests tampering, expiry, binding and inactive staff. |
-| QR-012 | §11, pp. 12–13 | Issue fresh token per check-in, with approval/configuration for cutoff such as India end-of-day or a shorter interval. | S | 2 | Approval pending | — | Not run | — |
-| QR-013 | §11, pp. 12–13 | Reissuing QR for the same open visit revokes previous tokens. | M | 2 | Planned | — | Not run | — |
+| QR-012 | §11, pp. 12–13 | Issue fresh token per check-in, with approval/configuration for cutoff such as India end-of-day or a shorter interval. | S | 2 | Verified | QR, ENV | E-QR | Configurable via `UDO_QR_EXPIRY_MODE` (`end_of_day_ist` default, `hours` + `UDO_QR_EXPIRY_HOURS`). |
+| QR-013 | §11, pp. 12–13 | Reissuing QR for the same open visit revokes previous tokens. | M | 2 | Verified | QR | E-QR | Verified prior active tokens receive `revoked_at` (`reissued`) and fail resolution. |
 | QR-014 | §11, pp. 12–13 | Render a large high-contrast code with a quiet zone. | M | 2 | Planned | — | Not run | — |
 | QR-015 | §11, pp. 12–13 | Caption the QR with stand name and CAI Mahindra. | M | 2 | Planned | — | Not run | — |
 | QR-016 | §11, pp. 12–13 | Test physical QR scanning in sunlight. | M | 2 | Planned | — | Not run | — |
@@ -593,10 +609,10 @@ Counts include each source claim and acceptance criterion separately. They measu
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | REF-001 | §12, p. 13 | The first valid referral creating a new lead wins. | M | 4 | Planned | — | Not run | — |
 | REF-002 | §12, p. 13 | Reject later submissions for that number without overwriting attribution. | M | 4 | Planned | — | Not run | — |
-| REF-003 | §12, p. 13 | Enforce one active lead per normalized WhatsApp number, including simultaneous submissions. | M | 2 | Planned | — | Not run | — |
-| REF-004 | §12, p. 13 | Repeat QR intake for an existing number creates no second lead. | M | 2 | Planned | — | Not run | — |
-| REF-005 | §12, p. 13 | Confirm whether a duplicate QR adds a visit note or only returns an already-registered message. | C | 2 | Approval pending | — | Not run | — |
-| REF-006 | §12, p. 13 | Never silently replace original salesperson attribution. | M | 2 | Planned | — | Not run | — |
+| REF-003 | §12, p. 13 | Enforce one active lead per normalized WhatsApp number, including simultaneous submissions. | M | 2 | Verified | LD, PUB-QR | E-PUB | Verified transaction check + MySQL `leads.wa_number` unique constraint. |
+| REF-004 | §12, p. 13 | Repeat QR intake for an existing number creates no second lead. | M | 2 | Verified | PUB-QR, LD | E-PUB | Verified 409 generic already-registered response and single lead row. |
+| REF-005 | §12, p. 13 | Confirm whether a duplicate QR adds a visit note or only returns an already-registered message. | C | 2 | Approval pending | PUB-QR | E-PUB verifies already-registered-only default | Client decision pending if duplicate visit notes should be added later. |
+| REF-006 | §12, p. 13 | Never silently replace original salesperson attribution. | M | 2 | Verified | PUB-QR, LD | E-PUB | Verified repeat scan by another salesperson retains original `salesperson_id`. |
 | REF-007 | §12, p. 13 | Reject self-referral after normalization, regardless of number formatting. | M | 4 | Planned | — | Not run | — |
 | REF-008 | §12, p. 13 | Reject referral if the number already represents a scheduled, completed, purchased or lost prior customer. | M | 4 | Planned | — | Not run | — |
 | REF-009 | §12, p. 13 | Pay direct referrer only and keep multilevel commissions outside release scope. | M | 4 | Planned | — | Not run | — |
@@ -662,10 +678,10 @@ Counts include each source claim and acceptance criterion separately. They measu
 | SEC-005 | §15, pp. 14–15 | Restrict catalog storage and disallow public listing. | M | 3 | Planned | STORAGE | E-SRC covers private disk only | Storage policy and unauthenticated object checks. |
 | SEC-006 | §15, pp. 14–15 | Keep Phase 1 secrets in environment, outside client source and tracked files. | M | 1 | Verified | ENV, FL | E-SRC, E-IGNORE | Repeat scans after later provider integrations and for release artifacts. |
 | SEC-007 | §15, pp. 14–15 | Store Meta credentials in protected runtime config, never client or source. | M | 3 | Planned | — | Not run | WABA/operational access. |
-| SEC-008 | §15, pp. 14–15 | Keep QR/referral signing secrets server-side if the chosen design uses HMAC. | M | 2 | Planned | — | Not run | Opaque token selected; audit absence of exposed secrets. |
+| SEC-008 | §15, pp. 14–15 | Keep QR/referral signing secrets server-side if the chosen design uses HMAC. | M | 2 | Verified | QR, SUP, ENV | E-QR, E-PUB | Opaque SHA-256 QR tokens store no secret; `UDO_HASH_KEY` stays server-side in env. |
 | SEC-009 | §15, pp. 14–15 | Keep OTP provider keys server-side if OTP is approved. | C | 1 | Approval pending | — | Not run | Authentication/provider decision. |
 | SEC-010 | §15, pp. 14–15 | Rate-limit OTP request and verification and lock repeated OTP requests to one mobile number. | C | 1 | Approval pending | AUTH | E-AUTH verifies local password throttles only | Production OTP approval and implementation. |
-| SEC-011 | §15, pp. 14–15 | Rate-limit QR public form posts. | M | 2 | Planned | — | Not run | — |
+| SEC-011 | §15, pp. 14–15 | Rate-limit QR public form posts. | M | 2 | Verified | PUB-QR, APP-HTTP | E-PUB | Verified per-IP (30/min) and per-token-hash (20/min) `429` limits. |
 | SEC-012 | §15, pp. 14–15 | Rate-limit referral public form posts. | M | 4 | Planned | — | Not run | — |
 | SEC-013 | §15, pp. 14–15 | Rate-limit webhook handling without losing authorized provider retries. | M | 3 | Planned | — | Not run | — |
 | SEC-014 | §15, pp. 14–15 | Enforce API token expiration. | M | 1 | Verified | AUTH, API | E-AUTH; expired bearer rejected | Production sign-in separately blocked. |
@@ -677,13 +693,13 @@ Counts include each source claim and acceptance criterion separately. They measu
 | SEC-020 | §15, pp. 14–15 | Exclude raw OTP from logs if OTP is approved. | C | 1 | Approval pending | — | Not run | Provider/error path and diagnostic checks. |
 | SEC-021 | §15, pp. 14–15 | Exclude complete access tokens from all logs. | M | 1 | Verified | AUTH, ENV, LOG | E-AUTH verifies `RedactSensitiveLogProcessor` scrubs bearer/Sanctum tokens and passwords | Production reverse-proxy log rules remain Phase 6 verification. |
 | SEC-022 | §15, pp. 14–15 | Prefer masked/hashed mobile numbers in operating logs. | S | 1 | Verified | AUTH, U, LOG | E-AUTH verifies masked mobiles in logs; E-MASTER confirms audit omission; rate limiter hashes normalized key | — |
-| SEC-023 | §15, pp. 14–15 | Collect only name and WhatsApp number at QR capture, with required purpose/consent metadata. | M | 2 | Planned | — | Not run | — |
-| SEC-024 | §15, pp. 14–15 | Collect no government identity document in QR form. | M | 2 | Planned | — | Not run | — |
+| SEC-023 | §15, pp. 14–15 | Collect only name and WhatsApp number at QR capture, with required purpose/consent metadata. | M | 2 | Verified | PUB-QR, LD, CON | E-PUB | Verified only `name`, `wa_number`, `consent`, and `submission_key` are collected. |
+| SEC-024 | §15, pp. 14–15 | Collect no government identity document in QR form. | M | 2 | Verified | PUB-QR | E-PUB | Verified form renders no government ID inputs. |
 | SEC-025 | §15, pp. 14–15 | Collect attendance and purchase facts later with authorized access. | M | 3 | Planned | — | Not run | — |
-| SEC-026 | §15, pp. 14–15 | Show the responsible data collector before first WhatsApp message. | M | 2 | Planned | — | Not run | Confirm CAI Mahindra or approved alternate controller. |
-| SEC-027 | §15, pp. 14–15 | Show catalog, test drive and referral purposes before first message. | M | 2 | Planned | — | Not run | Approved purpose text. |
-| SEC-028 | §15, pp. 14–15 | Show how to withdraw consent before the first message. | M | 2 | Planned | — | Not run | Approved wording and STOP behavior. |
-| SEC-029 | §15, pp. 14–15 | Store consent text version, granted timestamp and channel. | M | 2 | Planned | — | Not run | — |
+| SEC-026 | §15, pp. 14–15 | Show the responsible data collector before first WhatsApp message. | M | 2 | Partial | PUB-QR, CON | E-PUB | Displays `consent_texts.controller_name`; production wording awaits `DEC-022`. |
+| SEC-027 | §15, pp. 14–15 | Show catalog, test drive and referral purposes before first message. | M | 2 | Partial | PUB-QR, CON | E-PUB | Displays `consent_texts.purpose`; production wording awaits `DEC-022`. |
+| SEC-028 | §15, pp. 14–15 | Show how to withdraw consent before the first message. | M | 2 | Partial | PUB-QR, CON | E-PUB | Displays `consent_texts.body`; live STOP wording and Phase 3 handling await `DEC-022` & Phase 3. |
+| SEC-029 | §15, pp. 14–15 | Store consent text version, granted timestamp and channel. | M | 2 | Verified | CON | E-PUB | Verified `text_version`, `granted_at` (UTC), `channel` (`qr_form`), and immutability. |
 | SEC-030 | §15, pp. 14–15 | Store withdrawal timestamp and reason. | M | 3 | Planned | — | Not run | — |
 | SEC-031 | §15, pp. 14–15 | Do not use phone numbers for unrelated campaigns without fresh consent. | M | 3 | Planned | — | Not run | — |
 | SEC-032 | §15, pp. 14–15 | Honor STOP promptly and block later promotional sends. | M | 3 | Planned | — | Not run | — |
@@ -697,8 +713,8 @@ Counts include each source claim and acceptance criterion separately. They measu
 | SEC-040 | §15, pp. 14–15 | Maintain a redacted MessageLog table with delivery events. | M | 3 | Planned | — | Not run | — |
 | SEC-041 | §15, pp. 14–15 | Maintain AuditLog table with audit evidence for foundation records. | M | 1 | Verified | AUD, MIG | E-MASTER, E-DB | IP and all Phase 1 master mutations verified. |
 | SEC-042 | §15, pp. 14–15 | Target provider acceptance of first thank-you within one minute under normal conditions. | S | 3 | Approval pending | — | Not run | Optional benchmark; measure separately from acceptance and delivery status. |
-| SEC-043 | §15, pp. 14–15 | Design public and QR screens for modest Android devices with patchy networks. | S | 2 | Approval pending | — | Not run | — |
-| SEC-044 | §15, pp. 14–15 | Ensure QR UI can render without waiting for map tiles. | M | 2 | Planned | — | Not run | Map optional; test independent QR path. |
+| SEC-043 | §15, pp. 14–15 | Design public and QR screens for modest Android devices with patchy networks. | S | 2 | Partial | PUB-QR, UI-WEB | E-PUB, E-SRC | Lightweight plain Blade/CSS/vanilla JS form with zero third-party bundles; Flutter & field network tests pending. |
+| SEC-044 | §15, pp. 14–15 | Ensure QR UI can render without waiting for map tiles. | M | 2 | Verified | PUB-QR, UI-WEB | E-PUB | Zero map dependencies on public QR pages or QR API. |
 | SEC-045 | §15, pp. 14–15 | Support a launch city with hundreds of stands under realistic traffic. | M | 6 | Planned | — | Not run | Capacity verification and agreed staging inputs. |
 | SEC-046 | §15, pp. 14–15 | Avoid hard-coding the city or preventing later territory expansion. | M | 6 | Unverified | ST, SEED | E-SRC; no city seed; singleton thresholds are allowed | Review data isolation and extension once all modules exist. |
 | SEC-047 | §15, pp. 14–15 | Make webhook handlers safe under concurrent workers and retries. | M | 3 | Planned | — | Not run | — |
@@ -715,7 +731,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | TEC-004 | §16, pp. 15–16 | S3-compatible storage as suggested substrate. | S | 3 | Approval pending | — | Not run | Choose hosting-compatible private storage; no provider preselected. |
 | TEC-005 | §16, pp. 15–16 | Keep object storage private with authorized short-lived staff download and Meta-compliant media transfer. | M | 3 | Planned | — | Not run | — |
 | TEC-006 | §16, pp. 15–16 | React/Next.js as original web/dashboard/public-form suggestions. | S | 1 | Superseded | BE, WEB | Stack decision recorded | PHP/Laravel Blade approved. |
-| TEC-007 | §16, pp. 15–16 | Public forms are mobile-fast and usable without login. | M | 2 | Planned | — | Not run | — |
+| TEC-007 | §16, pp. 15–16 | Public forms are mobile-fast and usable without login. | M | 2 | Verified | PUB-QR, UI-WEB | E-PUB | Guest route without staff auth; single-column CSS layout. |
 | TEC-008 | §16, pp. 15–16 | Use Flutter/Dart for Android-first staff app; React Native was the original alternative. | M | 1 | Verified | FL | E-FL | Physical-device end-to-end verification remains open. |
 | TEC-009 | §16, pp. 15–16 | Prioritize reliable QR experience over a heavy offline map. | S | 2 | Approval pending | — | Not run | — |
 | TEC-010 | §16, pp. 15–16 | Use an Indian SMS OTP provider only if approved. JWT is a suggestion; expiring Laravel sessions/tokens underpin local auth. | C | 1 | Approval pending | — | Not run | Decide production staff credentials/method. |
@@ -748,7 +764,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DEC-019 | §17, p. 16 | Confirm the initial stand service area and approved stand seed data. | C | 2 | Approval pending | SEED | E-DB; no client rows seeded | Use no hard-coded city. |
 | DEC-020 | §17, p. 16 | Confirm hot/weak thresholds and optional warm eligibility. | C | 1 | Approval pending | ST | E-DB; values unset | Production values and separate warm flag remain pending. |
 | DEC-021 | §17, p. 16 | Confirm the legal owner of the WhatsApp Business account and Meta onboarding contacts. | C | 3 | Approval pending | — | Not run | — |
-| DEC-022 | §17, p. 16 | Confirm controller/data ownership and consent wording before live capture. | C | 2 | Approval pending | — | Not run | Identify purpose, withdrawal, processor responsibilities and versioned wording. |
+| DEC-022 | §17, p. 16 | Confirm controller/data ownership and consent wording before live capture. | C | 2 | Approval pending | CON, PUB-QR | E-PUB verifies mechanism with synthetic text | No wording seeded; live wording loaded via `udo:consent-text:create` once approved. |
 | DEC-023 | §17, p. 16 | Confirm how each referred recipient independently opts in and supplies any required name. | C | 4 | Approval pending | — | Not run | Sections 05.3/07.2 accept number-only at referral; §09 has lead name; never invent a name or treat referrer submit as consent. |
 | DEC-024 | §17, p. 16 | Resolve STOP for already-purchased leads and administrative reopening without restoring consent. | C | 3 | Approval pending | — | Not run | Suppress immediately in all states; reconcile §06 terminal purchase with §18 STOP at any point and preserve audit. |
 | DEC-025 | §17, p. 16 | Confirm if the referral link appears after a Yes booking and feature-flag if approved. | C | 4 | Approval pending | — | Not run | — |
@@ -757,7 +773,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | DEC-028 | §17, p. 16 | Confirm maps, GPS, observed counts and optional stand metadata. | C | 2 | Approval pending | — | Not run | No collection of optional data without approval. |
 | DEC-029 | §17, p. 16 | Confirm cap and fraud workflow, including review authority. | C | 4 | Approval pending | — | Not run | — |
 | DEC-030 | §17, p. 16 | Confirm push, email reminders and any additional channels. | C | 5 | Approval pending | — | Not run | — |
-| DEC-031 | §17, p. 16 | Freeze list query name and existing-QR read contract. | C | 2 | Approval pending | API, ST | E-STD verifies `query` canonical parameter and `search` alias | Existing-QR GET contract remains pending Phase 2 freeze; GET must remain compatible with hash-only storage. |
+| DEC-031 | §17, p. 16 | Freeze list query name and existing-QR read contract. | C | 2 | Verified | API, ST, QR, OPENAPI | E-STD, E-QR | Frozen `query` (with `search` alias) and metadata-only `GET /api/v1/visits/{id}/qr` (no `qr_url`) in `docs/api/openapi.yaml`. |
 | DEC-032 | §17, p. 16 | Confirm a Meta-supported format for the initial interactive vehicle choice. | C | 3 | Approval pending | — | Not run | Validate approved template then supported list or one UDO quick reply, retaining same flow and draft-copy approval. |
 | DEC-033 | §17, p. 16 | Confirm payout status recovery from hold/reject and what counts as a lost prior customer. | C | 4 | Approval pending | — | Not run | Keep original valid transitions and generic public errors while awaiting clarification. |
 
@@ -769,19 +785,19 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ACC-002 | §18, pp. 17–18 | Test decision-dependent outcomes against approved configuration. | M | 6 | Planned | — | Not run | Collect decisions and UAT evidence. |
 | ACC-003 | §18, pp. 17–18 | Admin can create stand with name, locality and auto count. | M | 1 | Verified | ST, ST-FORM | E-STD, E-BLADE | — |
 | ACC-004 | §18, pp. 17–18 | Category follows configured thresholds on a created stand. | M | 1 | Verified | ST, ST-FORM | E-STD, E-BLADE | — |
-| ACC-005 | §18, pp. 17–18 | Salesperson can open a stand and create a visit. | M | 2 | Planned | ST | E-STD API read only | Flutter, write and owner assertions. |
-| ACC-006 | §18, pp. 17–18 | Visit is in the history and attributed to the creating salesperson. | M | 2 | Planned | — | Not run | — |
+| ACC-005 | §18, pp. 17–18 | Salesperson can open a stand and create a visit. | M | 2 | Partial | ST, VIS, API | E-STD, E-VIS | Backend stand read and visit start verified; Flutter UI pending mobile dev. |
+| ACC-006 | §18, pp. 17–18 | Visit is in the history and attributed to the creating salesperson. | M | 2 | Verified | VIS, API | E-VIS | Verified `GET /api/v1/visits` attribution & scoping. |
 | ACC-007 | §18, pp. 17–18 | Changing thresholds recategorizes stands without code changes. | M | 1 | Verified | ST | E-STD; warm/hot/weak cases | — |
-| ACC-008 | §18, pp. 17–18 | QR URL binds salesperson, stand and enabled visit. | M | 2 | Planned | — | Not run | — |
-| ACC-009 | §18, pp. 17–18 | Lead created from QR stores the same attribution. | M | 2 | Planned | — | Not run | — |
-| ACC-010 | §18, pp. 17–18 | Expired QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
-| ACC-011 | §18, pp. 17–18 | Revoked QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
-| ACC-012 | §18, pp. 17–18 | Tampered QR cannot create a lead. | M | 2 | Planned | — | Not run | — |
-| ACC-013 | §18, pp. 17–18 | QR form requires name. | M | 2 | Planned | — | Not run | — |
-| ACC-014 | §18, pp. 17–18 | QR form requires a valid Indian mobile. | M | 2 | Planned | — | Not run | — |
-| ACC-015 | §18, pp. 17–18 | QR form requires consent tick when enabled. | C | 2 | Approval pending | — | Not run | The approved MVP plans consent gating; wording pending. |
-| ACC-016 | §18, pp. 17–18 | QR form does not ask for government ID. | M | 2 | Planned | — | Not run | — |
-| ACC-017 | §18, pp. 17–18 | Submitting the same number again creates no second active lead. | M | 2 | Planned | — | Not run | — |
+| ACC-008 | §18, pp. 17–18 | QR URL binds salesperson, stand and enabled visit. | M | 2 | Verified | QR | E-QR | Verified issuance binding and invariant checks. |
+| ACC-009 | §18, pp. 17–18 | Lead created from QR stores the same attribution. | M | 2 | Verified | LD, PUB-QR | E-PUB | Verified lead stores `salesperson_id`, `stand_id`, `visit_id`, and `qr_code_id`. |
+| ACC-010 | §18, pp. 17–18 | Expired QR cannot create a lead. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified HTTP 410 on GET & POST for expired QR. |
+| ACC-011 | §18, pp. 17–18 | Revoked QR cannot create a lead. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified HTTP 410 on GET & POST for revoked/reissued/visit-ended QR. |
+| ACC-012 | §18, pp. 17–18 | Tampered QR cannot create a lead. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified HTTP 410 on GET & POST for tampered token. |
+| ACC-013 | §18, pp. 17–18 | QR form requires name. | M | 2 | Verified | PUB-QR | E-PUB | Validated `required|string|max:150` on `PublicQrLeadRequest`. |
+| ACC-014 | §18, pp. 17–18 | QR form requires a valid Indian mobile. | M | 2 | Verified | PUB-QR, LD | E-PUB | Verified invalid formats rejected & valid 10-digit/+91 normalized. |
+| ACC-015 | §18, pp. 17–18 | QR form requires consent tick when enabled. | C | 2 | Partial | PUB-QR, CON | E-PUB | Verified unchecked consent fails validation; live wording awaits `DEC-022`. |
+| ACC-016 | §18, pp. 17–18 | QR form does not ask for government ID. | M | 2 | Verified | PUB-QR | E-PUB | Verified public form excludes government ID inputs. |
+| ACC-017 | §18, pp. 17–18 | Submitting the same number again creates no second active lead. | M | 2 | Verified | PUB-QR, LD | E-PUB | Verified duplicate & concurrent checks keep single lead and return 409. |
 | ACC-018 | §18, pp. 17–18 | Successful capture results in thank-you/vehicle-selection template and whatsapp_sent after provider acceptance. | M | 3 | Planned | — | Not run | — |
 | ACC-019 | §18, pp. 17–18 | Selecting UDO delivers only approved catalog and then the Yes/No question. | M | 3 | Planned | — | Not run | — |
 | ACC-020 | §18, pp. 17–18 | Yes creates a test-drive record. | M | 3 | Planned | — | Not run | — |
@@ -801,7 +817,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ACC-034 | §18, pp. 17–18 | Admin can transition authorized bonuses through pending, approved, paid, on hold and rejected. | M | 4 | Planned | — | Not run | — |
 | ACC-035 | §18, pp. 17–18 | Require a reason for holding or rejecting. | M | 4 | Planned | — | Not run | — |
 | ACC-036 | §18, pp. 17–18 | Capture payment reference on paid per §18 requirement. | M | 4 | Planned | — | Not run | Resolve tension with §05.4 and the suggested API before closing acceptance. |
-| ACC-037 | §18, pp. 17–18 | A salesperson cannot read another salesperson's leads via API. | M | 2 | Planned | — | Not run | — |
+| ACC-037 | §18, pp. 17–18 | A salesperson cannot read another salesperson's leads via API. | M | 2 | Verified | LD, API | E-VIS | Verified `404` on other salesperson's lead & scoped list. |
 | ACC-038 | §18, pp. 17–18 | Admin can filter leads. | M | 5 | Planned | — | Not run | — |
 | ACC-039 | §18, pp. 17–18 | Funnel counts match underlying records. | M | 5 | Planned | — | Not run | — |
 | ACC-040 | §18, pp. 17–18 | Admin can upload or approve a catalog. | M | 3 | Planned | — | Not run | — |
@@ -863,7 +879,7 @@ The UI review extended the original baseline with the user's permanent UI/UX req
 | UI-017 | Phase 1 UI/UX brief | Keep motion restrained and respect reduced motion. | M | 1 | Verified | UI-WEB, UI-FL | E-SRC; web reduced-motion media query and standard Flutter controls | — |
 | UI-018 | Phase 1 UI/UX brief | Review and capture existing web and Android screens without changing application logic, schema, API or permissions. | M | 1 | Verified | UI-DOC, UI-WEB, UI-FL | E-UI-WEB, E-UI-ANDROID, E-UI-VISUAL; regression suite passed | — |
 | UI-019 | Phase 1 UI/UX brief | Document permanent UI/UX rules and the design reference. | M | 1 | Verified | UI-DOC | E-UI-VISUAL | — |
-| UI-020 | Phase 1 UI/UX brief | Apply guest design system to public QR capture forms. | M | 2 | Planned | UI-WEB | Not run | Implement with QR capture and approved consent copy. |
+| UI-020 | Phase 1 UI/UX brief | Apply guest design system to public QR capture forms. | M | 2 | Partial | PUB-QR, UI-WEB | E-PUB | Applied `publicLayout.blade.php` + shared CSS tokens/inputs/feedback; browser viewport screenshot review pending. |
 | UI-021 | Phase 1 UI/UX brief | Apply guest design system to public referral forms. | M | 4 | Planned | UI-WEB | Not run | Implement with referral workflow and approved consent. |
 | UI-022 | Phase 1 UI/UX brief | Render QR codes large and high-contrast and verify physical scanning. | M | 2 | Planned | UI-DOC | Not run | QR implementation and sunlight/device validation. |
 | UI-023 | Phase 1 UI/UX brief | Use required dashboards, reports, charts and data tables with readable hierarchy and actual data. | M | 5 | Planned | UI-DOC | Not run | Original reporting scope and verification apply. |

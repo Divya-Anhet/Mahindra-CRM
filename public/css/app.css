@@ -181,6 +181,12 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
 .error-page { max-width: 38rem; margin-inline: auto; }
 .error-page h1 { margin-bottom: var(--s3); }
 .error-page p { margin-bottom: var(--s5); color: var(--muted); }
+.public-card { max-width: 34rem; margin-inline: auto; }
+.public-card > p { color: var(--muted); margin-top: var(--s2); margin-bottom: var(--s5); }
+.consent-box { border: 1px solid var(--line); border-radius: .55rem; background: var(--canvas); padding: var(--s4); margin-block-end: var(--s4); display: grid; gap: var(--s3); }
+.consent-meta { font-size: .875rem; color: var(--muted); }
+.checkbox-row { display: flex; align-items: flex-start; gap: var(--s3); min-height: 2.75rem; padding-block: .2rem; cursor: pointer; font-weight: 600; }
+.checkbox-row input[type="checkbox"] { flex: 0 0 auto; width: 1.375rem; height: 1.375rem; min-height: 0; margin: .15rem 0 0; accent-color: var(--accent); cursor: pointer; }
 
 @media (max-width: 58rem) {
     .app-shell { grid-template-columns: minmax(0, 1fr); }

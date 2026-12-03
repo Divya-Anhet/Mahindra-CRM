@@ -21,9 +21,9 @@ class AuditLog extends Model
         return $this->belongsTo(User::class, 'actor_id');
     }
 
-    public static function record(?User $actor, Model $record, ?array $before, array $after, ?string $ip = null): void
+    public static function record(?User $actor, Model $record, ?array $before, array $after, ?string $ip = null, ?string $action = null): void
     {
-        if ($before === $after) {
+        if ($before === $after && $action === null) {
             return;
         }
 
@@ -33,7 +33,7 @@ class AuditLog extends Model
 
         self::create([
             'actor_id' => $actor?->id,
-            'action' => $before === null ? 'created' : 'updated',
+            'action' => $action ?? ($before === null ? 'created' : 'updated'),
             'record_type' => $record->getTable(),
             'record_id' => $record->getKey(),
             'before_json' => $before,

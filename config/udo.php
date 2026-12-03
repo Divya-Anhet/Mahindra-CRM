@@ -7,4 +7,9 @@ return [
     'display_timezone' => env('UDO_DISPLAY_TIMEZONE', 'Asia/Kolkata'),
     'trusted_proxies' => env('TRUSTED_PROXIES'),
     'token_lifetime_minutes' => 480,
+    'hash_key' => env('UDO_HASH_KEY'),
+    'public_url' => env('UDO_PUBLIC_URL'),
+    'qr_expiry_mode' => env('UDO_QR_EXPIRY_MODE', 'end_of_day_ist'),
+    'qr_expiry_hours' => is_numeric(env('UDO_QR_EXPIRY_HOURS')) ? (int) env('UDO_QR_EXPIRY_HOURS') : null,
+    'lead_number_visibility' => env('UDO_LEAD_NUMBER_VISIBILITY', 'masked'),
 ];

@@ -1,0 +1,712 @@
+openapi: 3.0.3
+info:
+  title: CAI Mahindra UDO API — Phase 2 (Lead Capture)
+  version: 1.0.0
+  description: >
+    Versioned REST API for CAI Mahindra UDO field visits, QR token issuance,
+    stand lookup, and scoped lead retrieval. All timestamps in JSON responses are
+    stored/serialized in UTC ISO-8601, with formatted Asia/Kolkata (`*_ist`)
+    display fields provided alongside operational timestamps.
+    Important: `qr_url` is ONLY returned by `POST /api/v1/visits/{id}/qr` at
+    issuance time because QR secrets are stored exclusively as SHA-256 hashes.
+    Mobile clients must retain the returned `qr_url` securely in memory/session
+    for display; `GET /api/v1/visits/{id}/qr` returns metadata only.
+
+servers:
+  - url: /api/v1
+    description: Version 1 REST API
+
+security:
+  - bearerAuth: []
+
+paths:
+  /stands:
+    get:
+      summary: List active auto stands
+      description: Accessible to active `salesperson` and `admin` users (`showroom_staff` denied with 403). Includes `last_visit_at` across any salesperson's visits.
+      parameters:
+        - name: query
+          in: query
+          schema:
+            type: string
+            maxLength: 150
+          description: Filter stands by name or locality (canonical parameter; `search` is also accepted as an alias).
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [weak, hot, warm]
+          description: Filter by calculated category (`warm` requires `UDO_WARM_CATEGORY_ENABLED=true`).
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Paginated list of active auto stands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoStandCollection'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /stands/{id}:
+    get:
+      summary: Get active auto stand detail
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Active stand detail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AutoStand'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /stands/{id}/visits:
+    post:
+      summary: Start a stand visit or return existing open visit
+      description: >
+        Starts a visit for the authenticated staff user on the active stand.
+        If the caller already has an open visit (`ended_at` is null) on this stand,
+        returns that existing visit (HTTP 200) instead of creating a duplicate.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+      responses:
+        '201':
+          description: Visit started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+        '200':
+          description: Existing open visit returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /visits:
+    get:
+      summary: List scoped visit history
+      description: Salespeople receive only their own visits; admins receive all visits.
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Paginated visits with duration and leads_count
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitCollection'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /visits/{id}:
+    get:
+      summary: Get scoped visit detail
+      description: Returns 404 when a salesperson requests another salesperson's visit.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Visit detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      summary: Update visit notes or end an open visit
+      description: Setting `ended_at` closes the visit and automatically revokes all active QR tokens on that visit.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ended_at:
+                  type: string
+                  format: date-time
+                  nullable: true
+                notes:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Visit updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /visits/{id}/qr:
+    post:
+      summary: Issue a visit QR token (revokes any earlier active QRs on this visit)
+      description: >
+        Returns the full `qr_url` (`https://{UDO_PUBLIC_URL}/p/q/{token}`) once at issuance time.
+        The raw token is NOT persisted; only its SHA-256 hash is stored. Mobile clients must store
+        the returned `qr_url` securely in memory for display.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '201':
+          description: QR token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QrIssued'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      summary: Get latest QR metadata for a visit (never returns qr_url)
+      description: >
+        Returns metadata only (`public_id`, `issued_at`, `expires_at`, `revoked`, `revoked_at`, `revoked_reason`).
+        Because raw QR tokens are never stored (hash-only storage), `qr_url` is NEVER returned by this endpoint.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Latest QR metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QrMetadata'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /visits/{id}/qr/revoke:
+    post:
+      summary: Revoke active QR tokens for a visit
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  nullable: true
+                  maxLength: 150
+      responses:
+        '200':
+          description: Revocation completed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [revoked_count]
+                    properties:
+                      revoked_count:
+                        type: integer
+                        minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /leads:
+    get:
+      summary: List scoped leads
+      description: >
+        Salespeople see only leads attributed to them; admins see all leads.
+        `wa_number` is masked unless `UDO_LEAD_NUMBER_VISIBILITY=full`.
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/LeadStatus'
+        - name: updated_since
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Return leads updated at or after this ISO-8601 timestamp.
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Paginated leads list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadCollection'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /leads/{id}:
+    get:
+      summary: Get scoped lead detail
+      description: Returns 404 when a salesperson requests another salesperson's lead.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Lead detail including consent timestamp
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Lead'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    Unauthenticated:
+      description: Missing, expired, or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageError'
+    Forbidden:
+      description: Role is not authorized for this resource
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageError'
+    NotFound:
+      description: Record not found or outside caller scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageError'
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+
+  schemas:
+    LeadStatus:
+      type: string
+      enum:
+        - new
+        - whatsapp_sent
+        - model_selected
+        - catalog_sent
+        - test_drive_declined
+        - test_drive_requested
+        - test_drive_scheduled
+        - test_drive_completed
+        - no_show
+        - purchased
+        - lost
+
+    StandSummary:
+      type: object
+      required: [id, name, locality]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        locality:
+          type: string
+
+    AutoStand:
+      type: object
+      required: [id, name, locality, auto_count, active, category, last_visit_at]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        locality:
+          type: string
+        lat:
+          type: number
+          format: float
+          nullable: true
+        lng:
+          type: number
+          format: float
+          nullable: true
+        auto_count:
+          type: integer
+        notes:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+        category:
+          type: string
+          nullable: true
+          enum: [weak, warm, hot, null]
+        last_visit_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    AutoStandCollection:
+      type: object
+      required: [data, links, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutoStand'
+        links:
+          $ref: '#/components/schemas/PaginationLinks'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    Visit:
+      type: object
+      required:
+        - id
+        - salesperson_id
+        - stand_id
+        - started_at
+        - ended_at
+        - started_at_ist
+        - ended_at_ist
+        - duration_seconds
+        - duration_minutes
+        - leads_count
+        - notes
+      properties:
+        id:
+          type: integer
+        salesperson_id:
+          type: integer
+        stand_id:
+          type: integer
+        stand:
+          $ref: '#/components/schemas/StandSummary'
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        started_at_ist:
+          type: string
+        ended_at_ist:
+          type: string
+          nullable: true
+        duration_seconds:
+          type: integer
+          minimum: 0
+        duration_minutes:
+          type: integer
+          minimum: 0
+        leads_count:
+          type: integer
+          minimum: 0
+        notes:
+          type: string
+          nullable: true
+
+    VisitResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Visit'
+
+    VisitCollection:
+      type: object
+      required: [data, links, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Visit'
+        links:
+          $ref: '#/components/schemas/PaginationLinks'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    QrIssued:
+      type: object
+      required: [qr_url, public_id, issued_at, expires_at, issued_at_ist, expires_at_ist]
+      properties:
+        qr_url:
+          type: string
+          format: uri
+          description: Returned ONLY on issuance; store securely on client for rendering.
+        public_id:
+          type: string
+          minLength: 26
+          maxLength: 26
+        issued_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        issued_at_ist:
+          type: string
+        expires_at_ist:
+          type: string
+
+    QrMetadata:
+      type: object
+      required: [public_id, issued_at, expires_at, issued_at_ist, expires_at_ist, revoked, revoked_at, revoked_reason]
+      properties:
+        public_id:
+          type: string
+          minLength: 26
+          maxLength: 26
+        issued_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        issued_at_ist:
+          type: string
+        expires_at_ist:
+          type: string
+        revoked:
+          type: boolean
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_reason:
+          type: string
+          nullable: true
+
+    Lead:
+      type: object
+      required:
+        - id
+        - name
+        - wa_number
+        - language
+        - source
+        - status
+        - stand_id
+        - salesperson_id
+        - visit_id
+        - consent_granted_at
+        - consent_granted_at_ist
+        - last_activity_at
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        wa_number:
+          type: string
+          description: Masked unless `UDO_LEAD_NUMBER_VISIBILITY=full`.
+        language:
+          type: string
+        source:
+          type: string
+        status:
+          $ref: '#/components/schemas/LeadStatus'
+        stand_id:
+          type: integer
+          nullable: true
+        stand:
+          $ref: '#/components/schemas/StandSummary'
+          nullable: true
+        salesperson_id:
+          type: integer
+          nullable: true
+        visit_id:
+          type: integer
+          nullable: true
+        consent_granted_at:
+          type: string
+          format: date-time
+          nullable: true
+        consent_granted_at_ist:
+          type: string
+          nullable: true
+        last_activity_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    LeadCollection:
+      type: object
+      required: [data, links, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Lead'
+        links:
+          $ref: '#/components/schemas/PaginationLinks'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginationLinks:
+      type: object
+      properties:
+        first:
+          type: string
+          nullable: true
+        last:
+          type: string
+          nullable: true
+        prev:
+          type: string
+          nullable: true
+        next:
+          type: string
+          nullable: true
+
+    PaginationMeta:
+      type: object
+      properties:
+        current_page:
+          type: integer
+        from:
+          type: integer
+          nullable: true
+        last_page:
+          type: integer
+        per_page:
+          type: integer
+        to:
+          type: integer
+          nullable: true
+        total:
+          type: integer
+
+    MessageError:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+
+    ValidationError:
+      type: object
+      required: [message, errors]
+      properties:
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
