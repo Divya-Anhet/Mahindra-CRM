@@ -14,6 +14,8 @@ class LeadResource extends JsonResource
         $showFull = config('udo.lead_number_visibility') === 'full';
         $consent = $this->whenLoaded('latestConsent', fn () => $this->latestConsent);
         $consentGrantedAt = $consent?->granted_at;
+        $latestDrive = $this->whenLoaded('latestTestDrive', fn () => $this->latestTestDrive);
+        $latestOutbound = $this->whenLoaded('latestOutboundMessage', fn () => $this->latestOutboundMessage);
 
         return [
             'id' => $this->id,
@@ -30,6 +32,27 @@ class LeadResource extends JsonResource
             ] : null),
             'salesperson_id' => $this->salesperson_id,
             'visit_id' => $this->visit_id,
+            'model_id' => $this->model_id,
+            'model' => $this->whenLoaded('model', fn (): ?array => $this->model ? [
+                'id' => $this->model->id,
+                'code' => $this->model->code,
+                'display_name' => $this->model->display_name,
+            ] : null),
+            'test_drive' => $latestDrive ? [
+                'id' => $latestDrive->id,
+                'showroom_id' => $latestDrive->showroom_id,
+                'showroom' => $latestDrive->relationLoaded('showroom') && $latestDrive->showroom ? [
+                    'id' => $latestDrive->showroom->id,
+                    'name' => $latestDrive->showroom->name,
+                    'address' => $latestDrive->showroom->address,
+                ] : null,
+                'date' => $latestDrive->date?->format('Y-m-d'),
+                'time_slot' => $latestDrive->time_slot,
+                'attendance' => $latestDrive->attendance,
+                'booked_at' => $latestDrive->booked_at?->toIso8601String(),
+                'attended_at' => $latestDrive->attended_at?->toIso8601String(),
+            ] : null,
+            'message_status' => $latestOutbound?->status,
             'consent_granted_at' => $consentGrantedAt?->toIso8601String(),
             'consent_granted_at_ist' => DisplayTime::format($consentGrantedAt),
             'last_activity_at' => $this->last_activity_at?->toIso8601String(),

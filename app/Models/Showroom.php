@@ -23,4 +23,9 @@ class Showroom extends Model
     {
         return $this->hasMany(User::class);
     }
+
+    public function testDrives(): HasMany
+    {
+        return $this->hasMany(TestDrive::class, 'showroom_id');
+    }
 }

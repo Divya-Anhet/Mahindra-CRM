@@ -12,4 +12,9 @@ return [
     'qr_expiry_mode' => env('UDO_QR_EXPIRY_MODE', 'end_of_day_ist'),
     'qr_expiry_hours' => is_numeric(env('UDO_QR_EXPIRY_HOURS')) ? (int) env('UDO_QR_EXPIRY_HOURS') : null,
     'lead_number_visibility' => env('UDO_LEAD_NUMBER_VISIBILITY', 'masked'),
+    'whatsapp_driver' => env('UDO_WHATSAPP_DRIVER', 'fake'),
+    'whatsapp_app_secret' => env('UDO_WHATSAPP_APP_SECRET'),
+    'whatsapp_verify_token' => env('UDO_WHATSAPP_VERIFY_TOKEN'),
+    'slot_strategy' => env('UDO_SLOT_STRATEGY', 'staff_assigned'),
+    'catalog_disk' => env('UDO_CATALOG_DISK', 'local'),
 ];

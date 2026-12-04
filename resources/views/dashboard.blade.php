@@ -30,9 +30,19 @@
                         ['admin.showrooms.index', 'Showrooms', 'building'],
                         ['admin.users.index', 'Staff users', 'users'],
                         ['admin.stand-thresholds.show', 'Stand thresholds', 'tune'],
+                        ['admin.models.index', 'Models & catalog', 'check'],
+                        ['admin.settings.show', 'WhatsApp settings', 'tune'],
+                        ['admin.test-drives.index', 'Test drives', 'stand'],
                     ] as [$route, $label, $icon])
                         <li><a href="{{ route($route) }}"><x-ui.icon :name="$icon" /><span>{{ $label }}</span><x-ui.icon name="right" /></a></li>
                     @endforeach
+                </ul>
+            </section>
+        @elsecan('manage-test-drives')
+            <section class="card" aria-labelledby="showroom-workspace-heading">
+                <h2 id="showroom-workspace-heading">Showroom operations</h2>
+                <ul class="workspace-links">
+                    <li><a href="{{ route('admin.test-drives.index') }}"><x-ui.icon name="stand" /><span>Test drives</span><x-ui.icon name="right" /></a></li>
                 </ul>
             </section>
         @endcan

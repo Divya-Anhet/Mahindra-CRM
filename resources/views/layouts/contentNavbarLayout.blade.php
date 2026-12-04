@@ -30,6 +30,17 @@
                         <a href="{{ route('admin.stand-thresholds.show') }}" @if(request()->routeIs('admin.stand-thresholds.*')) aria-current="page" @endif>
                             <x-ui.icon name="tune" /> Thresholds
                         </a>
+                        <a href="{{ route('admin.models.index') }}" @if(request()->routeIs('admin.models.*')) aria-current="page" @endif>
+                            <x-ui.icon name="check" /> Models &amp; catalog
+                        </a>
+                        <a href="{{ route('admin.settings.show') }}" @if(request()->routeIs('admin.settings.*')) aria-current="page" @endif>
+                            <x-ui.icon name="tune" /> WhatsApp settings
+                        </a>
+                    @endcan
+                    @can('manage-test-drives')
+                        <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*', 'admin.leads.*')) aria-current="page" @endif>
+                            <x-ui.icon name="stand" /> Test drives
+                        </a>
                     @endcan
                 </nav>
             </aside>

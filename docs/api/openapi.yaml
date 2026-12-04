@@ -350,6 +350,408 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /webhooks/whatsapp:
+    get:
+      summary: Verify Meta WhatsApp webhook subscription challenge
+      security: []
+      parameters:
+        - name: hub.mode
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [subscribe]
+        - name: hub.verify_token
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: hub.challenge
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Plain-text challenge echo
+          content:
+            text/plain:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      summary: Receive WhatsApp inbound replies and delivery statuses
+      description: Verified via `X-Hub-Signature-256` HMAC-SHA256 using `UDO_WHATSAPP_APP_SECRET`. No auth token or CSRF required.
+      security: []
+      parameters:
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Webhook processed
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          description: Webhook rate limit exceeded
+
+  /admin/models:
+    get:
+      summary: List vehicle models and catalog assets (admin only)
+      responses:
+        '200':
+          description: Vehicle models list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VehicleModel'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      summary: Create a vehicle model (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, display_name, active]
+              properties:
+                code:
+                  type: string
+                  maxLength: 64
+                display_name:
+                  type: string
+                  maxLength: 150
+                active:
+                  type: boolean
+                sort_order:
+                  type: integer
+                  minimum: 0
+      responses:
+        '201':
+          description: Vehicle model created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/VehicleModel'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/models/{id}/assets:
+    post:
+      summary: Upload a private versioned catalog asset (admin only)
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file_type, language, version, file]
+              properties:
+                file_type:
+                  type: string
+                  enum: [pdf, image]
+                language:
+                  type: string
+                  example: en
+                version:
+                  type: string
+                  example: v1
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Asset uploaded (defaults to `approved=false`)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CatalogAsset'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/assets/{id}:
+    patch:
+      summary: Approve or unapprove a catalog asset (admin only)
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved:
+                  type: boolean
+      responses:
+        '200':
+          description: Approval updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CatalogAsset'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/test-drives:
+    get:
+      summary: List test drives (admin all; enabled showroom_staff own showroom only)
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Paginated test drives
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestDriveCollection'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/test-drives/{id}:
+    patch:
+      summary: Assign/confirm slot or reschedule a no-show test drive
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [showroom_id, date, time_slot]
+              properties:
+                showroom_id:
+                  type: integer
+                date:
+                  type: string
+                  format: date
+                time_slot:
+                  type: string
+                  maxLength: 64
+                notes:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Test drive scheduled/confirmed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TestDrive'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/test-drives/{id}/attendance:
+    post:
+      summary: Explicitly record attended or no_show for a scheduled test drive
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [attendance]
+              properties:
+                attendance:
+                  type: string
+                  enum: [attended, no_show]
+                notes:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Attendance recorded and lead status updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TestDrive'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/leads/{id}/purchase:
+    post:
+      summary: Record verified purchase for a lead (only from test_drive_completed)
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+      responses:
+        '201':
+          description: Verified purchase recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Purchase'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Purchase already recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/settings:
+    get:
+      summary: Read WhatsApp WABA IDs and template mapping settings (admin only)
+      responses:
+        '200':
+          description: Operational settings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AppSetting'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      summary: Update WhatsApp WABA IDs and template mapping (admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                whatsapp_waba_ids:
+                  type: array
+                  nullable: true
+                  items:
+                    type: string
+                template_map:
+                  type: object
+                  nullable: true
+                  additionalProperties:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+                      language:
+                        type: string
+      responses:
+        '200':
+          description: Settings updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AppSetting'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -627,6 +1029,19 @@ components:
         visit_id:
           type: integer
           nullable: true
+        model_id:
+          type: integer
+          nullable: true
+        model:
+          $ref: '#/components/schemas/VehicleModelSummary'
+          nullable: true
+        test_drive:
+          $ref: '#/components/schemas/LeadTestDriveSlot'
+          nullable: true
+        message_status:
+          type: string
+          nullable: true
+          enum: [queued, sent, delivered, read, failed, null]
         consent_granted_at:
           type: string
           format: date-time
@@ -656,6 +1071,239 @@ components:
           $ref: '#/components/schemas/PaginationLinks'
         meta:
           $ref: '#/components/schemas/PaginationMeta'
+
+    VehicleModelSummary:
+      type: object
+      required: [id, code, display_name]
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        display_name:
+          type: string
+
+    VehicleModel:
+      type: object
+      required: [id, code, display_name, active, sort_order]
+      properties:
+        id:
+          type: integer
+        code:
+          type: string
+        display_name:
+          type: string
+        active:
+          type: boolean
+        sort_order:
+          type: integer
+        assets:
+          type: array
+          items:
+            $ref: '#/components/schemas/CatalogAsset'
+
+    CatalogAsset:
+      type: object
+      required: [id, model_id, file_type, language, version, approved, original_name, mime, size]
+      properties:
+        id:
+          type: integer
+        model_id:
+          type: integer
+        file_type:
+          type: string
+          enum: [pdf, image]
+        language:
+          type: string
+        version:
+          type: string
+        approved:
+          type: boolean
+        approved_by:
+          type: integer
+          nullable: true
+        approved_at:
+          type: string
+          format: date-time
+          nullable: true
+        approved_at_ist:
+          type: string
+          nullable: true
+        original_name:
+          type: string
+        mime:
+          type: string
+        size:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    LeadTestDriveSlot:
+      type: object
+      required: [id, booked_at]
+      properties:
+        id:
+          type: integer
+        showroom_id:
+          type: integer
+          nullable: true
+        showroom:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            address:
+              type: string
+        date:
+          type: string
+          format: date
+          nullable: true
+        time_slot:
+          type: string
+          nullable: true
+        attendance:
+          type: string
+          nullable: true
+          enum: [attended, no_show, null]
+        booked_at:
+          type: string
+          format: date-time
+        attended_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    TestDrive:
+      type: object
+      required: [id, lead_id, booked_at, booked_at_ist]
+      properties:
+        id:
+          type: integer
+        lead_id:
+          type: integer
+        lead:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            wa_number:
+              type: string
+            status:
+              $ref: '#/components/schemas/LeadStatus'
+        showroom_id:
+          type: integer
+          nullable: true
+        showroom:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+            address:
+              type: string
+        date:
+          type: string
+          format: date
+          nullable: true
+        time_slot:
+          type: string
+          nullable: true
+        booked_at:
+          type: string
+          format: date-time
+        booked_at_ist:
+          type: string
+        attendance:
+          type: string
+          nullable: true
+          enum: [attended, no_show, null]
+        attended_at:
+          type: string
+          format: date-time
+          nullable: true
+        attended_at_ist:
+          type: string
+          nullable: true
+        recorded_by:
+          type: integer
+          nullable: true
+        recorder:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        notes:
+          type: string
+          nullable: true
+
+    TestDriveCollection:
+      type: object
+      required: [data, links, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TestDrive'
+        links:
+          $ref: '#/components/schemas/PaginationLinks'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    Purchase:
+      type: object
+      required: [id, lead_id, verified_by, verified_at, verified_at_ist]
+      properties:
+        id:
+          type: integer
+        lead_id:
+          type: integer
+        verified_by:
+          type: integer
+        verified_at:
+          type: string
+          format: date-time
+        verified_at_ist:
+          type: string
+        notes:
+          type: string
+          nullable: true
+
+    AppSetting:
+      type: object
+      required: [whatsapp_waba_ids, template_map]
+      properties:
+        whatsapp_waba_ids:
+          type: array
+          items:
+            type: string
+        template_map:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              name:
+                type: string
+              language:
+                type: string
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at_ist:
+          type: string
+          nullable: true
 
     PaginationLinks:
       type: object

@@ -1,0 +1,45 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class TestDrive extends Model
+{
+    protected $fillable = [
+        'lead_id',
+        'showroom_id',
+        'date',
+        'time_slot',
+        'booked_at',
+        'attendance',
+        'attended_at',
+        'recorded_by',
+        'notes',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'date' => 'date',
+            'booked_at' => 'datetime',
+            'attended_at' => 'datetime',
+        ];
+    }
+
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class, 'lead_id');
+    }
+
+    public function showroom(): BelongsTo
+    {
+        return $this->belongsTo(Showroom::class, 'showroom_id');
+    }
+
+    public function recordedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'recorded_by');
+    }
+}

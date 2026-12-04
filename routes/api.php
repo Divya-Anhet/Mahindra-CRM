@@ -4,14 +4,25 @@ use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\StaffTokenController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
+use App\Http\Controllers\Api\WhatsAppWebhookController;
+use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
+use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\LeadPurchaseController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\Master\TestDriveController;
+use App\Http\Controllers\Master\VehicleModelController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('auth/login', [StaffTokenController::class, 'store'])->middleware('throttle:staff-sign-in')->name('auth.login');
+
+    Route::get('webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])->name('webhooks.whatsapp.verify');
+    Route::post('webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
+        ->middleware('throttle:whatsapp-webhook')
+        ->name('webhooks.whatsapp.handle');
 
     Route::middleware(['auth:sanctum', 'staff.active'])->group(function () {
         Route::post('auth/logout', [StaffTokenController::class, 'destroy'])->name('auth.logout');
@@ -36,6 +47,19 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::apiResource('stands', AutoStandController::class)->except('destroy');
             Route::get('settings/stand-thresholds', [StandThresholdController::class, 'show'])->name('stand-thresholds.show');
             Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
+            Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
+            Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
+            Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
+            Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
+            Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
+            Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
+        });
+
+        Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
+            Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
+            Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
+            Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])->name('test-drives.attendance');
+            Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])->name('leads.purchase');
         });
     });
 });
