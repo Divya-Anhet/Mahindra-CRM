@@ -4,29 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-class StaffSession {
-  const StaffSession({
-    required this.token,
-    required this.name,
-    required this.mobile,
-    required this.role,
-  });
+import '../models/udo_models.dart';
 
-  factory StaffSession.fromJson(Map<String, dynamic> data) {
-    final user = data['user'] as Map<String, dynamic>;
-    return StaffSession(
-      token: data['token'] as String,
-      name: user['name'] as String,
-      mobile: user['mobile'] as String,
-      role: user['role'] as String,
-    );
-  }
-
-  final String token;
-  final String name;
-  final String mobile;
-  final String role;
-}
+export '../models/udo_models.dart';
 
 class UdoApiException implements Exception {
   const UdoApiException(this.message, [this.status]);
@@ -77,13 +57,14 @@ class UdoApi {
   }
 
   Future<StaffSession> signIn(String mobile, String password) async {
-    final data = await _post(
+    final payload = await _request(
+      'POST',
       'auth/login',
       body: {'mobile': mobile, 'password': password},
     );
 
     try {
-      return StaffSession.fromJson(data!);
+      return StaffSession.fromJson(payload!['data'] as Map<String, dynamic>);
     } on TypeError {
       throw const UdoApiException('The server returned an invalid response.');
     }
@@ -91,16 +72,172 @@ class UdoApi {
 
   Future<void> signOut(String token) async {
     try {
-      await _post('auth/logout', token: token);
+      await _request('POST', 'auth/logout', token: token);
     } on UdoApiException catch (error) {
       if (error.status != HttpStatus.unauthorized) rethrow;
     }
   }
 
-  Future<Map<String, dynamic>?> _post(
+  Future<PaginatedResult<AutoStand>> fetchStands(
+    String token, {
+    String? query,
+    String? category,
+    int page = 1,
+  }) async {
+    final params = <String, String>{'page': '$page'};
+    if (query != null && query.trim().isNotEmpty) {
+      params['query'] = query.trim();
+    }
+    if (category != null && category.trim().isNotEmpty) {
+      params['category'] = category.trim();
+    }
+
+    final payload = await _request(
+      'GET',
+      'stands',
+      token: token,
+      query: params,
+    );
+    return _parsePaginated(payload!, AutoStand.fromJson);
+  }
+
+  Future<AutoStand> fetchStand(String token, int standId) async {
+    final payload = await _request('GET', 'stands/$standId', token: token);
+    return AutoStand.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<VisitRecord> startOrGetVisit(
+    String token,
+    int standId, {
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{};
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    final payload = await _request(
+      'POST',
+      'stands/$standId/visits',
+      token: token,
+      body: body,
+      allowedStatuses: const {HttpStatus.ok, HttpStatus.created},
+    );
+
+    return VisitRecord.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<PaginatedResult<VisitRecord>> fetchVisits(
+    String token, {
+    int page = 1,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'visits',
+      token: token,
+      query: {'page': '$page'},
+    );
+    return _parsePaginated(payload!, VisitRecord.fromJson);
+  }
+
+  Future<VisitRecord> endVisit(
+    String token,
+    int visitId, {
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      'ended_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (notes != null && notes.trim().isNotEmpty) {
+      body['notes'] = notes.trim();
+    }
+
+    final payload = await _request(
+      'PATCH',
+      'visits/$visitId',
+      token: token,
+      body: body,
+    );
+    return VisitRecord.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<QrTokenIssue> issueVisitQr(String token, int visitId) async {
+    final payload = await _request(
+      'POST',
+      'visits/$visitId/qr',
+      token: token,
+      allowedStatuses: const {HttpStatus.created},
+    );
+    return QrTokenIssue.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<QrCodeMetadata> fetchVisitQrMetadata(String token, int visitId) async {
+    final payload = await _request('GET', 'visits/$visitId/qr', token: token);
+    return QrCodeMetadata.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<int> revokeVisitQr(
+    String token,
+    int visitId, {
+    String reason = 'manual_revoke',
+  }) async {
+    final payload = await _request(
+      'POST',
+      'visits/$visitId/qr/revoke',
+      token: token,
+      body: {'reason': reason},
+    );
+    final data = payload!['data'] as Map<String, dynamic>;
+    return (data['revoked_count'] as num).toInt();
+  }
+
+  Future<PaginatedResult<LeadRecord>> fetchLeads(
+    String token, {
+    int page = 1,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'leads',
+      token: token,
+      query: {'page': '$page'},
+    );
+    return _parsePaginated(payload!, LeadRecord.fromJson);
+  }
+
+  Future<LeadRecord> fetchLead(String token, int leadId) async {
+    final payload = await _request('GET', 'leads/$leadId', token: token);
+    return LeadRecord.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  PaginatedResult<T> _parsePaginated<T>(
+    Map<String, dynamic> payload,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    try {
+      final rawList = payload['data'] as List<dynamic>;
+      final meta = payload['meta'] as Map<String, dynamic>? ?? const {};
+      final items = rawList
+          .map((item) => fromJson(item as Map<String, dynamic>))
+          .toList(growable: false);
+
+      return PaginatedResult<T>(
+        items: items,
+        currentPage: (meta['current_page'] as num?)?.toInt() ?? 1,
+        lastPage: (meta['last_page'] as num?)?.toInt() ?? 1,
+        total: (meta['total'] as num?)?.toInt() ?? items.length,
+      );
+    } on TypeError {
+      throw const UdoApiException('The server returned an invalid response.');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _request(
+    String method,
     String path, {
-    Map<String, String>? body,
     String? token,
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    Set<int> allowedStatuses = const {HttpStatus.ok},
   }) async {
     if (!isConfigured) {
       throw const UdoApiException(
@@ -109,10 +246,15 @@ class UdoApi {
     }
 
     final root = baseUrl.replaceFirst(RegExp(r'/+$'), '');
+    final baseUri = Uri.parse('$root/api/v1/$path');
+    final uri = query == null || query.isEmpty
+        ? baseUri
+        : baseUri.replace(queryParameters: query);
+
     final client = HttpClient()..connectionTimeout = _timeout;
 
     try {
-      final request = await client.postUrl(Uri.parse('$root/api/v1/$path'));
+      final request = await client.openUrl(method, uri);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
 
@@ -132,27 +274,18 @@ class UdoApi {
 
       if (response.statusCode == HttpStatus.noContent) return null;
 
-      final message = switch (response.statusCode) {
-        HttpStatus.unprocessableEntity =>
-          'Check the mobile number and password.',
-        HttpStatus.tooManyRequests =>
-          'Too many attempts. Try again in a minute.',
-        HttpStatus.serviceUnavailable =>
-          'Staff sign-in is pending configuration.',
-        HttpStatus.forbidden =>
-          'This account cannot sign in to the mobile app.',
-        _ => 'The request could not be completed.',
-      };
-
-      if (response.statusCode != HttpStatus.ok) {
-        throw UdoApiException(message, response.statusCode);
+      if (!allowedStatuses.contains(response.statusCode)) {
+        throw UdoApiException(
+          _resolveErrorMessage(response.statusCode, responseBody),
+          response.statusCode,
+        );
       }
 
       final payload = jsonDecode(responseBody);
-      if (payload is! Map || payload['data'] is! Map<String, dynamic>) {
+      if (payload is! Map<String, dynamic> || !payload.containsKey('data')) {
         throw const UdoApiException('The server returned an invalid response.');
       }
-      return payload['data'] as Map<String, dynamic>;
+      return payload;
     } on FormatException {
       throw const UdoApiException('The server returned an invalid response.');
     } on IOException {
@@ -162,5 +295,37 @@ class UdoApi {
     } finally {
       client.close(force: true);
     }
+  }
+
+  String _resolveErrorMessage(int statusCode, String responseBody) {
+    String? serverMessage;
+    try {
+      final decoded = jsonDecode(responseBody);
+      if (decoded is Map<String, dynamic>) {
+        final errors = decoded['errors'];
+        if (errors is Map<String, dynamic> && errors.isNotEmpty) {
+          final first = errors.values.first;
+          if (first is List && first.isNotEmpty && first.first is String) {
+            serverMessage = first.first as String;
+          }
+        }
+        serverMessage ??= decoded['message'] as String?;
+      }
+    } on FormatException {
+      // Ignore non-JSON error bodies and fall back to status messages.
+    }
+
+    return switch (statusCode) {
+      HttpStatus.unauthorized =>
+        'Your session has expired. Please sign in again.',
+      HttpStatus.unprocessableEntity =>
+        serverMessage ?? 'Check the submitted details and try again.',
+      HttpStatus.tooManyRequests => 'Too many attempts. Try again in a minute.',
+      HttpStatus.serviceUnavailable =>
+        'Staff sign-in is pending configuration.',
+      HttpStatus.forbidden => 'This account cannot access this action.',
+      HttpStatus.notFound => 'The requested record could not be found.',
+      _ => serverMessage ?? 'The request could not be completed.',
+    };
   }
 }

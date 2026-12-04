@@ -3,11 +3,17 @@ import 'package:flutter/material.dart';
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
+import 'home_shell.dart';
 
 class StaffScreen extends StatefulWidget {
-  const StaffScreen({super.key, required this.api});
+  const StaffScreen({
+    super.key,
+    required this.api,
+    this.leadsPollInterval = const Duration(seconds: 15),
+  });
 
   final UdoApi api;
+  final Duration? leadsPollInterval;
 
   @override
   State<StaffScreen> createState() => _StaffScreenState();
@@ -33,42 +39,45 @@ class _StaffScreenState extends State<StaffScreen> {
     if (_working || !_formKey.currentState!.validate()) return;
 
     final normalized = UdoApi.normalizeStaffMobile(_mobile.text)!;
-    await _submit(() async {
-      final session = await widget.api.signIn(normalized, _password.text);
-      if (!mounted) return;
-      _password.clear();
-      _showPassword = false;
-      _session = session;
-    });
-  }
-
-  Future<void> _signOut(StaffSession session) async {
-    await _submit(() async {
-      await widget.api.signOut(session.token);
-      if (!mounted) return;
-      _mobile.clear();
-      _session = null;
-    });
-  }
-
-  Future<void> _submit(Future<void> Function() action) async {
     setState(() {
       _working = true;
       _error = null;
     });
 
     try {
-      await action();
+      final session = await widget.api.signIn(normalized, _password.text);
+      if (!mounted) return;
+      _password.clear();
+      _showPassword = false;
+      setState(() => _session = session);
     } on UdoApiException catch (error) {
-      if (mounted) _error = error.message;
+      if (mounted) setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _working = false);
     }
   }
 
+  void _handleSignedOut(String? reason) {
+    setState(() {
+      _session = null;
+      _error = reason;
+      if (reason == null) {
+        _mobile.clear();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = _session;
+    if (session != null) {
+      return HomeShell(
+        api: widget.api,
+        session: session,
+        onSignedOut: _handleSignedOut,
+        leadsPollInterval: widget.leadsPollInterval,
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -96,26 +105,24 @@ class _StaffScreenState extends State<StaffScreen> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
-            child: ListView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(UdoTheme.space4),
-              children: [
-                _WorkspaceBanner(signedIn: session != null),
-                const SizedBox(height: UdoTheme.space4),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(UdoTheme.space5),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (session == null)
-                          ..._signInContent(context)
-                        else
-                          ..._profileContent(context, session),
-                      ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _WorkspaceBanner(),
+                  const SizedBox(height: UdoTheme.space4),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(UdoTheme.space5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: _signInContent(context),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -149,40 +156,6 @@ class _StaffScreenState extends State<StaffScreen> {
     ];
   }
 
-  List<Widget> _profileContent(BuildContext context, StaffSession session) {
-    return [
-      Semantics(
-        header: true,
-        child: Text(
-          session.name,
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-      ),
-      const SizedBox(height: UdoTheme.space4),
-      _ProfileField(
-        icon: Icons.badge_outlined,
-        label: 'Role',
-        value: session.role == 'admin' ? 'Admin / manager' : 'Salesperson',
-      ),
-      const Divider(color: UdoTheme.line),
-      _ProfileField(
-        icon: Icons.phone_outlined,
-        label: 'Mobile number',
-        value: session.mobile,
-      ),
-      const SizedBox(height: UdoTheme.space5),
-      if (_error != null) ...[
-        UdoNotice(_error!, isError: true),
-        const SizedBox(height: UdoTheme.space4),
-      ],
-      OutlinedButton.icon(
-        onPressed: _working ? null : () => _signOut(session),
-        icon: _working ? const _BusyIndicator() : const Icon(Icons.logout),
-        label: Text(_working ? 'Signing out…' : 'Sign out'),
-      ),
-    ];
-  }
-
   Widget _signInForm() {
     return AutofillGroup(
       onDisposeAction: AutofillContextAction.cancel,
@@ -198,126 +171,58 @@ class _StaffScreenState extends State<StaffScreen> {
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
                 labelText: 'Staff mobile number',
-                helperText: 'Enter 10-digit Indian mobile or +91 E.164 format.',
+                hintText: '10-digit number or +91…',
+                prefixIcon: Icon(Icons.phone_outlined),
               ),
-              validator: (value) =>
-                  UdoApi.normalizeStaffMobile(value ?? '') != null ? null : 'Enter a 10-digit Indian mobile number or include the country code.',
+              validator: (value) {
+                if (UdoApi.normalizeStaffMobile(value ?? '') == null) {
+                  return 'Enter a 10-digit Indian mobile number or include the country code.';
+                }
+                return null;
+              },
             ),
             const SizedBox(height: UdoTheme.space4),
             TextFormField(
               controller: _password,
               obscureText: !_showPassword,
               autofillHints: const [AutofillHints.password],
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _signIn(),
               decoration: InputDecoration(
                 labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline),
                 suffixIcon: IconButton(
                   tooltip: _showPassword ? 'Hide password' : 'Show password',
                   onPressed: () =>
                       setState(() => _showPassword = !_showPassword),
                   icon: Icon(
-                    _showPassword
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
+                    _showPassword ? Icons.visibility_off : Icons.visibility,
                   ),
                 ),
               ),
-              validator: (value) =>
-                  (value ?? '').isEmpty ? 'Enter your password.' : null,
-              onFieldSubmitted: (_) => _signIn(),
+              validator: (value) {
+                if ((value ?? '').isEmpty) {
+                  return 'Enter your password.';
+                }
+                return null;
+              },
             ),
             const SizedBox(height: UdoTheme.space5),
-            FilledButton.icon(
+            FilledButton(
               onPressed: _working ? null : _signIn,
-              icon: _working
-                  ? const _BusyIndicator()
-                  : const Icon(Icons.arrow_forward),
-              label: Text(_working ? 'Signing in…' : 'Sign in'),
+              child: _working
+                  ? const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _BusyIndicator(),
+                        SizedBox(width: UdoTheme.space3),
+                        Text('Signing in…'),
+                      ],
+                    )
+                  : const Text('Sign in'),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _WorkspaceBanner extends StatelessWidget {
-  const _WorkspaceBanner({required this.signedIn});
-
-  final bool signedIn;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(UdoTheme.space5),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(UdoTheme.radius),
-        gradient: const LinearGradient(
-          begin: Alignment.bottomLeft,
-          end: Alignment.topRight,
-          colors: [UdoTheme.frame, Color(0xff4b2933)],
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(
-            width: 40,
-            height: 3,
-            child: ColoredBox(color: Color(0xfff04c62)),
-          ),
-          const SizedBox(height: UdoTheme.space3),
-          Semantics(
-            header: signedIn,
-            child: Text(
-              signedIn ? 'Profile' : 'UDO lead management',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 27,
-                height: 1.12,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -.7,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfileField extends StatelessWidget {
-  const _ProfileField({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: UdoTheme.space2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ExcludeSemantics(child: Icon(icon, color: UdoTheme.accent)),
-          const SizedBox(width: UdoTheme.space3),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(color: UdoTheme.muted)),
-                Text(
-                  value,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -328,9 +233,53 @@ class _BusyIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox.square(
-      dimension: 16,
-      child: CircularProgressIndicator(strokeWidth: 2),
+    return const SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2.2),
+    );
+  }
+}
+
+class _WorkspaceBanner extends StatelessWidget {
+  const _WorkspaceBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(UdoTheme.space5),
+      decoration: BoxDecoration(
+        color: UdoTheme.frame,
+        borderRadius: BorderRadius.circular(UdoTheme.radius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SALESPERSON WORKSPACE',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: UdoTheme.space2),
+          const Text(
+            'Mahindra UDO Field Capture',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Sign in to manage stand visits, display QR codes, and track your leads.',
+            style: TextStyle(color: Colors.white70),
+          ),
+        ],
+      ),
     );
   }
 }
