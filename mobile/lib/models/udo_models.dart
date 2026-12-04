@@ -1,0 +1,295 @@
+class StaffSession {
+  const StaffSession({
+    required this.token,
+    required this.name,
+    required this.mobile,
+    required this.role,
+  });
+
+  factory StaffSession.fromJson(Map<String, dynamic> data) {
+    final user = data['user'] as Map<String, dynamic>;
+    return StaffSession(
+      token: data['token'] as String,
+      name: user['name'] as String,
+      mobile: user['mobile'] as String,
+      role: user['role'] as String,
+    );
+  }
+
+  final String token;
+  final String name;
+  final String mobile;
+  final String role;
+}
+
+class AutoStand {
+  const AutoStand({
+    required this.id,
+    required this.name,
+    required this.locality,
+    required this.autoCount,
+    required this.active,
+    this.lat,
+    this.lng,
+    this.notes,
+    this.category,
+    this.lastVisitAt,
+  });
+
+  factory AutoStand.fromJson(Map<String, dynamic> json) {
+    return AutoStand(
+      id: (json['id'] as num).toInt(),
+      name: json['name'] as String,
+      locality: json['locality'] as String,
+      autoCount: (json['auto_count'] as num).toInt(),
+      active: json['active'] as bool? ?? true,
+      lat: (json['lat'] as num?)?.toDouble(),
+      lng: (json['lng'] as num?)?.toDouble(),
+      notes: json['notes'] as String?,
+      category: json['category'] as String?,
+      lastVisitAt: json['last_visit_at'] as String?,
+    );
+  }
+
+  final int id;
+  final String name;
+  final String locality;
+  final int autoCount;
+  final bool active;
+  final double? lat;
+  final double? lng;
+  final String? notes;
+  final String? category;
+  final String? lastVisitAt;
+}
+
+class VisitRecord {
+  const VisitRecord({
+    required this.id,
+    required this.salespersonId,
+    required this.standId,
+    required this.durationSeconds,
+    required this.durationMinutes,
+    required this.leadsCount,
+    this.standName,
+    this.standLocality,
+    this.startedAt,
+    this.endedAt,
+    this.startedAtIst,
+    this.endedAtIst,
+    this.notes,
+  });
+
+  factory VisitRecord.fromJson(Map<String, dynamic> json) {
+    final stand = json['stand'] as Map<String, dynamic>?;
+    return VisitRecord(
+      id: (json['id'] as num).toInt(),
+      salespersonId: (json['salesperson_id'] as num).toInt(),
+      standId: (json['stand_id'] as num).toInt(),
+      standName: stand?['name'] as String?,
+      standLocality: stand?['locality'] as String?,
+      startedAt: json['started_at'] as String?,
+      endedAt: json['ended_at'] as String?,
+      startedAtIst: json['started_at_ist'] as String?,
+      endedAtIst: json['ended_at_ist'] as String?,
+      durationSeconds: (json['duration_seconds'] as num?)?.toInt() ?? 0,
+      durationMinutes: (json['duration_minutes'] as num?)?.toInt() ?? 0,
+      leadsCount: (json['leads_count'] as num?)?.toInt() ?? 0,
+      notes: json['notes'] as String?,
+    );
+  }
+
+  final int id;
+  final int salespersonId;
+  final int standId;
+  final String? standName;
+  final String? standLocality;
+  final String? startedAt;
+  final String? endedAt;
+  final String? startedAtIst;
+  final String? endedAtIst;
+  final int durationSeconds;
+  final int durationMinutes;
+  final int leadsCount;
+  final String? notes;
+
+  bool get isOpen => endedAt == null;
+}
+
+class QrTokenIssue {
+  const QrTokenIssue({
+    required this.qrUrl,
+    required this.publicId,
+    required this.issuedAt,
+    required this.expiresAt,
+    this.issuedAtIst,
+    this.expiresAtIst,
+  });
+
+  factory QrTokenIssue.fromJson(Map<String, dynamic> json) {
+    return QrTokenIssue(
+      qrUrl: json['qr_url'] as String,
+      publicId: json['public_id'] as String,
+      issuedAt: json['issued_at'] as String,
+      expiresAt: json['expires_at'] as String,
+      issuedAtIst: json['issued_at_ist'] as String?,
+      expiresAtIst: json['expires_at_ist'] as String?,
+    );
+  }
+
+  final String qrUrl;
+  final String publicId;
+  final String issuedAt;
+  final String expiresAt;
+  final String? issuedAtIst;
+  final String? expiresAtIst;
+}
+
+class QrCodeMetadata {
+  const QrCodeMetadata({
+    required this.publicId,
+    required this.revoked,
+    this.issuedAt,
+    this.expiresAt,
+    this.issuedAtIst,
+    this.expiresAtIst,
+    this.revokedAt,
+    this.revokedReason,
+  });
+
+  factory QrCodeMetadata.fromJson(Map<String, dynamic> json) {
+    return QrCodeMetadata(
+      publicId: json['public_id'] as String,
+      revoked: json['revoked'] as bool? ?? false,
+      issuedAt: json['issued_at'] as String?,
+      expiresAt: json['expires_at'] as String?,
+      issuedAtIst: json['issued_at_ist'] as String?,
+      expiresAtIst: json['expires_at_ist'] as String?,
+      revokedAt: json['revoked_at'] as String?,
+      revokedReason: json['revoked_reason'] as String?,
+    );
+  }
+
+  final String publicId;
+  final bool revoked;
+  final String? issuedAt;
+  final String? expiresAt;
+  final String? issuedAtIst;
+  final String? expiresAtIst;
+  final String? revokedAt;
+  final String? revokedReason;
+}
+
+class TestDriveInfo {
+  const TestDriveInfo({
+    required this.id,
+    this.showroomName,
+    this.showroomAddress,
+    this.date,
+    this.timeSlot,
+    this.attendance,
+    this.bookedAt,
+    this.attendedAt,
+  });
+
+  factory TestDriveInfo.fromJson(Map<String, dynamic> json) {
+    final showroom = json['showroom'] as Map<String, dynamic>?;
+    return TestDriveInfo(
+      id: (json['id'] as num).toInt(),
+      showroomName: showroom?['name'] as String?,
+      showroomAddress: showroom?['address'] as String?,
+      date: json['date'] as String?,
+      timeSlot: json['time_slot'] as String?,
+      attendance: json['attendance'] as String?,
+      bookedAt: json['booked_at'] as String?,
+      attendedAt: json['attended_at'] as String?,
+    );
+  }
+
+  final int id;
+  final String? showroomName;
+  final String? showroomAddress;
+  final String? date;
+  final String? timeSlot;
+  final String? attendance;
+  final String? bookedAt;
+  final String? attendedAt;
+}
+
+class LeadRecord {
+  const LeadRecord({
+    required this.id,
+    required this.name,
+    required this.waNumber,
+    required this.language,
+    required this.source,
+    required this.status,
+    this.standId,
+    this.standName,
+    this.standLocality,
+    this.visitId,
+    this.modelName,
+    this.testDrive,
+    this.messageStatus,
+    this.consentGrantedAtIst,
+    this.lastActivityAt,
+    this.createdAt,
+  });
+
+  factory LeadRecord.fromJson(Map<String, dynamic> json) {
+    final stand = json['stand'] as Map<String, dynamic>?;
+    final model = json['model'] as Map<String, dynamic>?;
+    final drive = json['test_drive'] as Map<String, dynamic>?;
+    return LeadRecord(
+      id: (json['id'] as num).toInt(),
+      name: json['name'] as String,
+      waNumber: json['wa_number'] as String,
+      language: json['language'] as String? ?? 'en',
+      source: json['source'] as String? ?? 'qr',
+      status: json['status'] as String? ?? 'new',
+      standId: (json['stand_id'] as num?)?.toInt(),
+      standName: stand?['name'] as String?,
+      standLocality: stand?['locality'] as String?,
+      visitId: (json['visit_id'] as num?)?.toInt(),
+      modelName: model?['display_name'] as String?,
+      testDrive: drive != null ? TestDriveInfo.fromJson(drive) : null,
+      messageStatus: json['message_status'] as String?,
+      consentGrantedAtIst: json['consent_granted_at_ist'] as String?,
+      lastActivityAt: json['last_activity_at'] as String?,
+      createdAt: json['created_at'] as String?,
+    );
+  }
+
+  final int id;
+  final String name;
+  final String waNumber;
+  final String language;
+  final String source;
+  final String status;
+  final int? standId;
+  final String? standName;
+  final String? standLocality;
+  final int? visitId;
+  final String? modelName;
+  final TestDriveInfo? testDrive;
+  final String? messageStatus;
+  final String? consentGrantedAtIst;
+  final String? lastActivityAt;
+  final String? createdAt;
+}
+
+class PaginatedResult<T> {
+  const PaginatedResult({
+    required this.items,
+    required this.currentPage,
+    required this.lastPage,
+    required this.total,
+  });
+
+  final List<T> items;
+  final int currentPage;
+  final int lastPage;
+  final int total;
+
+  bool get hasMore => currentPage < lastPage;
+}
