@@ -19,6 +19,7 @@ class Lead extends Model
         'salesperson_id',
         'visit_id',
         'qr_code_id',
+        'model_id',
         'status',
         'submission_key',
         'last_activity_at',
@@ -60,5 +61,43 @@ class Lead extends Model
     public function latestConsent(): HasOne
     {
         return $this->hasOne(Consent::class, 'lead_id')->latestOfMany('granted_at');
+    }
+
+    public function model(): BelongsTo
+    {
+        return $this->belongsTo(VehicleModel::class, 'model_id');
+    }
+
+    public function testDrives(): HasMany
+    {
+        return $this->hasMany(TestDrive::class, 'lead_id');
+    }
+
+    public function latestTestDrive(): HasOne
+    {
+        return $this->hasOne(TestDrive::class, 'lead_id')->latestOfMany('id');
+    }
+
+    public function messageLogs(): HasMany
+    {
+        return $this->hasMany(MessageLog::class, 'lead_id');
+    }
+
+    public function latestOutboundMessage(): HasOne
+    {
+        return $this->hasOne(MessageLog::class, 'lead_id')->where('direction', 'out')->latestOfMany('id');
+    }
+
+    public function purchase(): HasOne
+    {
+        return $this->hasOne(Purchase::class, 'lead_id');
+    }
+
+    public function statusHistory(): HasMany
+    {
+        return $this->hasMany(AuditLog::class, 'record_id')
+            ->where('record_type', 'leads')
+            ->where('action', 'lead.status')
+            ->orderBy('id');
     }
 }

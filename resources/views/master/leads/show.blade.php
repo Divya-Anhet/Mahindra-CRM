@@ -1,0 +1,114 @@
+@extends('layouts.contentNavbarLayout')
+
+@section('title', $lead->name)
+
+@section('content')
+    <a class="back-link" href="{{ route('admin.test-drives.index') }}"><x-ui.icon name="left" /> Back to test drives</a>
+    <div class="page-heading">
+        <div>
+            <h1>{{ $lead->name }}</h1>
+            <p>
+                Status: <x-ui.badge :tone="$lead->status->value === 'purchased' ? 'positive' : ($lead->status->value === 'lost' ? 'hot' : 'neutral')">{{ $lead->status->label() }}</x-ui.badge>
+                · Model: {{ $lead->model?->display_name ?? 'Unselected' }}
+            </p>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+        <section class="card" aria-labelledby="lead-details-heading">
+            <h2 id="lead-details-heading">Lead &amp; consent</h2>
+            <dl class="profile">
+                <div><dt>WhatsApp number</dt><dd>{{ config('udo.lead_number_visibility') === 'full' ? $lead->wa_number : \App\Support\MobileNumber::mask($lead->wa_number) }}</dd></div>
+                <div><dt>Source stand</dt><dd>{{ $lead->stand?->name ?? '—' }}</dd></div>
+                <div><dt>Salesperson</dt><dd>{{ $lead->salesperson?->name ?? '—' }}</dd></div>
+                <div><dt>Last activity</dt><dd>{{ \App\Support\DisplayTime::format($lead->last_activity_at) }}</dd></div>
+                @foreach($lead->consents as $consent)
+                    <div>
+                        <dt>Consent ({{ $consent->text_version }} · {{ $consent->channel }})</dt>
+                        <dd>
+                            Granted {{ \App\Support\DisplayTime::format($consent->granted_at) }}
+                            @if($consent->withdrawn_at)
+                                <br>Withdrawn {{ \App\Support\DisplayTime::format($consent->withdrawn_at) }} ({{ $consent->withdraw_reason }})
+                            @endif
+                        </dd>
+                    </div>
+                @endforeach
+            </dl>
+
+            @if($lead->purchase)
+                <x-ui.feedback type="success" style="margin-top: var(--s4);">
+                    <strong>Verified purchase recorded</strong> on {{ \App\Support\DisplayTime::format($lead->purchase->verified_at) }}
+                    by {{ $lead->purchase->verifiedBy?->name ?? 'Staff' }}.
+                </x-ui.feedback>
+            @elseif($lead->status === \App\Enums\LeadStatus::TestDriveCompleted)
+                <form method="POST" action="{{ route('admin.leads.purchase', $lead) }}" style="margin-top: var(--s4);" data-busy-label="Recording…">
+                    @csrf
+                    <x-ui.input name="notes" label="Purchase verification notes (optional)" maxlength="2000" />
+                    <button class="btn" type="submit">Record verified purchase</button>
+                </form>
+            @endif
+
+            @can('manage-master-data')
+                @if($lead->consents->whereNull('withdrawn_at')->isNotEmpty())
+                    <form method="POST" action="{{ route('admin.leads.withdraw-consent', $lead) }}" style="margin-top: var(--s5);" data-busy-label="Withdrawing…">
+                        @csrf
+                        <x-ui.input name="reason" label="Consent withdrawal reason" placeholder="admin_opt_out" maxlength="150" required />
+                        <button class="btn btn-outline" type="submit">Withdraw consent &amp; suppress</button>
+                    </form>
+                @endif
+            @endcan
+        </section>
+
+        <section class="card" aria-labelledby="history-heading">
+            <h2 id="history-heading">Status transition history</h2>
+            <div class="table-responsive" style="margin-top: var(--s3);">
+                <table class="resource-table" role="table" aria-label="Status transition history">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col">Time (IST)</th>
+                            <th scope="col">Transition</th>
+                            <th scope="col">Actor</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup">
+                        @forelse($lead->statusHistory as $entry)
+                            <tr role="row">
+                                <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($entry->created_at) }}</td>
+                                <td data-label="Transition">{{ $entry->before_json['status'] ?? '—' }} → {{ $entry->after_json['status'] ?? '—' }}</td>
+                                <td data-label="Actor">{{ $entry->actor?->name ?? 'System' }}</td>
+                            </tr>
+                        @empty
+                            <tr role="row"><td colspan="3" class="empty-cell"><x-ui.empty-state>No status transitions recorded yet.</x-ui.empty-state></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            <h2 style="margin-block: var(--s5) var(--s3);">Message log</h2>
+            <div class="table-responsive">
+                <table class="resource-table" role="table" aria-label="WhatsApp message logs">
+                    <thead role="rowgroup">
+                        <tr role="row">
+                            <th scope="col">Direction</th>
+                            <th scope="col">Template / type</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Time (IST)</th>
+                        </tr>
+                    </thead>
+                    <tbody role="rowgroup">
+                        @forelse($lead->messageLogs as $msg)
+                            <tr role="row">
+                                <td data-label="Direction">{{ strtoupper($msg->direction) }}</td>
+                                <td data-label="Template / type">{{ $msg->template_name ?? $msg->message_type }}</td>
+                                <td data-label="Status">{{ $msg->status }}@if($msg->error_code) ({{ $msg->error_code }})@endif</td>
+                                <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($msg->sent_at ?? $msg->created_at) }}</td>
+                            </tr>
+                        @empty
+                            <tr role="row"><td colspan="4" class="empty-cell"><x-ui.empty-state>No messages logged yet.</x-ui.empty-state></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+@endsection

@@ -1,0 +1,86 @@
+<?php
+
+namespace App\Http\Requests;
+
+use App\Services\TemplateRegistry;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
+
+class AppSettingsRequest extends FormRequest
+{
+    private bool $invalidWabaJson = false;
+
+    protected function prepareForValidation(): void
+    {
+        $updates = [];
+
+        if ($this->has('whatsapp_waba_ids') && is_string($this->input('whatsapp_waba_ids'))) {
+            $raw = trim($this->input('whatsapp_waba_ids'));
+            if ($raw === '') {
+                $updates['whatsapp_waba_ids'] = null;
+            } else {
+                $decoded = json_decode($raw, true);
+                if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                    $updates['whatsapp_waba_ids'] = array_values($decoded);
+                } elseif (! str_starts_with($raw, '[') && ! str_starts_with($raw, '{')) {
+                    $updates['whatsapp_waba_ids'] = array_values(array_filter(array_map('trim', explode(',', $raw)), fn (string $v): bool => $v !== ''));
+                } else {
+                    $this->invalidWabaJson = true;
+                }
+            }
+        }
+
+        if ($this->has('templates') && is_array($this->input('templates')) && ! $this->has('template_map')) {
+            $map = [];
+            foreach ($this->input('templates') as $logical => $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $name = isset($entry['name']) && is_string($entry['name']) ? trim($entry['name']) : '';
+                $language = isset($entry['language']) && is_string($entry['language']) && trim($entry['language']) !== ''
+                    ? trim($entry['language'])
+                    : 'en';
+                if ($name !== '') {
+                    $map[$logical] = ['name' => $name, 'language' => $language];
+                }
+            }
+            $updates['template_map'] = $map;
+        }
+
+        if ($updates !== []) {
+            $this->merge($updates);
+        }
+    }
+
+    public function rules(): array
+    {
+        return [
+            'whatsapp_waba_ids' => ['nullable', 'array'],
+            'whatsapp_waba_ids.*' => ['required', 'string', 'max:64'],
+            'template_map' => ['nullable', 'array'],
+            'template_map.*.name' => ['required', 'string', 'max:120'],
+            'template_map.*.language' => ['nullable', 'string', 'max:16'],
+        ];
+    }
+
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if ($this->invalidWabaJson) {
+                    $validator->errors()->add('whatsapp_waba_ids', 'Enter valid JSON array or comma-separated WABA IDs.');
+                }
+
+                $map = $this->input('template_map');
+                if (is_array($map)) {
+                    $allowed = TemplateRegistry::logicalNames();
+                    foreach (array_keys($map) as $key) {
+                        if (! in_array((string) $key, $allowed, true)) {
+                            $validator->errors()->add('template_map', "Unknown logical template key: {$key}.");
+                        }
+                    }
+                }
+            },
+        ];
+    }
+}
