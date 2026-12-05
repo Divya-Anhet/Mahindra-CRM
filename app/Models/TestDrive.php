@@ -38,6 +38,11 @@ class TestDrive extends Model
         return $this->belongsTo(Showroom::class, 'showroom_id');
     }
 
+    public function confirmationMessage(): BelongsTo
+    {
+        return $this->belongsTo(MessageLog::class, 'confirmation_message_id');
+    }
+
     public function recordedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recorded_by');

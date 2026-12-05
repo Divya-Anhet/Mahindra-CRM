@@ -1,0 +1,207 @@
+<?php
+
+namespace App\Services\WhatsApp;
+
+use App\Contracts\WhatsAppGateway;
+use Closure;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use League\Flysystem\FilesystemException;
+
+class CloudWhatsAppGateway implements WhatsAppGateway
+{
+    public function sendTemplate(
+        string $to,
+        string $templateName,
+        string $language,
+        array $placeholders = [],
+        ?array $media = null,
+        array $quickReplies = [],
+        bool $namedParameters = false,
+    ): WhatsAppSendResult {
+        $components = [];
+
+        if ($placeholders !== []) {
+            $parameters = [];
+            foreach ($placeholders as $name => $value) {
+                $parameter = ['type' => 'text', 'text' => (string) $value];
+                if ($namedParameters) {
+                    $parameter['parameter_name'] = $name;
+                }
+                $parameters[] = $parameter;
+            }
+
+            $components[] = ['type' => 'body', 'parameters' => $parameters];
+        }
+
+        foreach ($quickReplies as $index => $payload) {
+            $components[] = [
+                'type' => 'button',
+                'sub_type' => 'quick_reply',
+                'index' => (string) $index,
+                'parameters' => [['type' => 'payload', 'payload' => $payload]],
+            ];
+        }
+
+        $send = function (?string $mediaId = null) use ($to, $templateName, $language, $components, $media): WhatsAppSendResult {
+            if ($mediaId !== null && $media !== null) {
+                $type = $media['file_type'] === 'pdf' ? 'document' : 'image';
+                $attachment = ['id' => $mediaId];
+                if ($type === 'document') {
+                    $attachment['filename'] = $media['filename'];
+                }
+
+                array_unshift($components, [
+                    'type' => 'header',
+                    'parameters' => [['type' => $type, $type => $attachment]],
+                ]);
+            }
+
+            return $this->sendMessage($to, 'template', [
+                'name' => $templateName,
+                'language' => ['code' => $language],
+                ...($components === [] ? [] : ['components' => $components]),
+            ]);
+        };
+
+        return $media === null
+            ? $send()
+            : $this->withMedia($media['disk'], $media['storage_key'], $media['filename'], $media['file_type'], $send);
+    }
+
+    public function sendInteractiveList(string $to, string $body, string $buttonText, array $sections): WhatsAppSendResult
+    {
+        return $this->sendMessage($to, 'interactive', [
+            'type' => 'list',
+            'body' => ['text' => $body],
+            'action' => ['button' => $buttonText, 'sections' => $sections],
+        ]);
+    }
+
+    public function sendReplyButtons(string $to, string $body, array $buttons): WhatsAppSendResult
+    {
+        return $this->sendMessage($to, 'interactive', [
+            'type' => 'button',
+            'body' => ['text' => $body],
+            'action' => [
+                'buttons' => array_map(fn (array $button): array => ['type' => 'reply', 'reply' => $button], $buttons),
+            ],
+        ]);
+    }
+
+    public function sendText(string $to, string $body): WhatsAppSendResult
+    {
+        return $this->sendMessage($to, 'text', ['body' => $body]);
+    }
+
+    public function sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null): WhatsAppSendResult
+    {
+        return $this->withMedia($disk, $storageKey, $filename, 'pdf', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'document', array_filter([
+            'id' => $id,
+            'filename' => $filename,
+            'caption' => $caption,
+        ], fn ($value): bool => $value !== null)));
+    }
+
+    public function sendImage(string $to, string $disk, string $storageKey, ?string $caption = null): WhatsAppSendResult
+    {
+        return $this->withMedia($disk, $storageKey, basename($storageKey), 'image', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'image', array_filter([
+            'id' => $id,
+            'caption' => $caption,
+        ], fn ($value): bool => $value !== null)));
+    }
+
+    private function withMedia(string $disk, string $storageKey, string $filename, string $fileType, Closure $send): WhatsAppSendResult
+    {
+        $filesystem = Storage::disk($disk);
+        try {
+            $mimeType = $filesystem->mimeType($storageKey);
+            $allowedTypes = match ($fileType) {
+                'pdf' => ['application/pdf'],
+                'image' => ['image/jpeg', 'image/png'],
+                default => [],
+            };
+            if (! in_array($mimeType, $allowedTypes, true)) {
+                return WhatsAppSendResult::permanentFailure('media_type_unsupported', 'The approved catalog file has an unsupported media type.');
+            }
+
+            $stream = $filesystem->readStream($storageKey);
+        } catch (FilesystemException) {
+            $stream = null;
+        }
+
+        if (! is_resource($stream)) {
+            return WhatsAppSendResult::permanentFailure('media_unavailable', 'The approved catalog file could not be read.');
+        }
+
+        try {
+            $upload = $this->request(fn (PendingRequest $request): Response => $request
+                ->attach('file', $stream, $filename, ['Content-Type' => $mimeType])
+                ->post('media', ['messaging_product' => 'whatsapp', 'type' => $mimeType]), 'id');
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+
+        return $upload->accepted ? $send($upload->providerId) : $upload;
+    }
+
+    private function sendMessage(string $to, string $type, array $message): WhatsAppSendResult
+    {
+        return $this->request(fn (PendingRequest $request): Response => $request->post('messages', [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => ltrim($to, '+'),
+            'type' => $type,
+            $type => $message,
+        ]), 'messages.0.id');
+    }
+
+    private function request(Closure $send, string $idPath): WhatsAppSendResult
+    {
+        $version = (string) config('udo.whatsapp_graph_version');
+        $phoneNumberId = (string) config('udo.whatsapp_phone_number_id');
+        $token = (string) config('udo.whatsapp_access_token');
+
+        if (! preg_match('/\Av[1-9]\d*\.\d+\z/', $version) || ! ctype_digit($phoneNumberId) || trim($token) === '') {
+            return WhatsAppSendResult::permanentFailure('cloud_not_configured', 'WhatsApp Cloud API credentials or Graph API version are missing or invalid.');
+        }
+
+        try {
+            $response = $send(Http::baseUrl("https://graph.facebook.com/{$version}/{$phoneNumberId}/")
+                ->withToken($token)
+                ->acceptJson()
+                ->withoutRedirecting()
+                ->connectTimeout(5)
+                ->timeout(12));
+        } catch (ConnectionException) {
+            return WhatsAppSendResult::transientFailure('cloud_connection_failed', 'Could not reach the WhatsApp Cloud API.');
+        }
+
+        $id = $response->json($idPath);
+        if ($response->successful() && is_string($id) && trim($id) !== '') {
+            return WhatsAppSendResult::accepted($id);
+        }
+
+        $providerCode = $response->json('error.code');
+        $numericCode = is_numeric($providerCode) ? (int) $providerCode : null;
+        $code = $numericCode === null ? 'cloud_http_'.$response->status() : (string) $numericCode;
+
+        if ($response->successful()) {
+            return WhatsAppSendResult::permanentFailure('cloud_receipt_missing', 'WhatsApp returned a successful HTTP response without a receipt ID.');
+        }
+
+        if ($response->serverError()
+            || in_array($response->status(), [408, 429], true)
+            || $response->json('error.is_transient') === true
+            || in_array($numericCode, [4, 80007, 130429, 131000, 131016, 131056], true)) {
+            return WhatsAppSendResult::transientFailure($code, 'WhatsApp Cloud API returned a temporary error.');
+        }
+
+        return WhatsAppSendResult::permanentFailure($code, 'WhatsApp Cloud API rejected the request.');
+    }
+}

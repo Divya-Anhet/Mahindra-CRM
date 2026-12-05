@@ -1217,6 +1217,10 @@ components:
         time_slot:
           type: string
           nullable: true
+        confirmation_status:
+          type: string
+          nullable: true
+          enum: [queued, sent, delivered, read, failed, null]
         booked_at:
           type: string
           format: date-time

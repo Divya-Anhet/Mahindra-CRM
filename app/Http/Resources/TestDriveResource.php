@@ -30,6 +30,7 @@ class TestDriveResource extends JsonResource
             ] : null),
             'date' => $this->date?->format('Y-m-d'),
             'time_slot' => $this->time_slot,
+            'confirmation_status' => $this->whenLoaded('confirmationMessage', fn () => $this->confirmationMessage?->status, null),
             'booked_at' => $this->booked_at?->toIso8601String(),
             'booked_at_ist' => DisplayTime::format($this->booked_at),
             'attendance' => $this->attendance,

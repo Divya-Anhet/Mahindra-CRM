@@ -19,7 +19,7 @@ class TestDriveController extends Controller
         $user = $request->user();
 
         $drives = TestDrive::query()
-            ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'recordedBy:id,name'])
+            ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'recordedBy:id,name', 'confirmationMessage:id,status'])
             ->when($user->role === StaffRole::ShowroomStaff, fn ($query) => $query->where('showroom_id', $user->showroom_id))
             ->orderByDesc('booked_at')
             ->orderByDesc('id')
@@ -58,11 +58,11 @@ class TestDriveController extends Controller
             notes: $validated['notes'] ?? null,
         );
 
-        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name']);
+        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name', 'confirmationMessage:id,status']);
 
         return $request->routeIs('api.*')
             ? (new TestDriveResource($updated))->response()->setStatusCode(200)
-            : redirect()->route('admin.test-drives.index')->with('success', 'Test drive slot confirmed.');
+            : redirect()->route('admin.test-drives.index')->with('success', 'Test drive slot saved.');
     }
 
     public function attendance(TestDriveAttendanceRequest $request, TestDrive $testDrive, TestDriveService $service)
@@ -80,7 +80,7 @@ class TestDriveController extends Controller
             notes: $validated['notes'] ?? null,
         );
 
-        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name']);
+        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name', 'confirmationMessage:id,status']);
 
         return $request->routeIs('api.*')
             ? new TestDriveResource($updated)

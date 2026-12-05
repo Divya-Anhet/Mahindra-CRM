@@ -1,66 +1,62 @@
-# CAI Mahindra UDO — WhatsApp Cloud API Integration Contract (Phase 3)
+# WhatsApp Cloud API integration
 
-This document defines the boundary between the CAI Mahindra UDO Laravel backend and the Meta WhatsApp Business Cloud API driver to be implemented by the WhatsApp integration developer.
+Laravel runs the Phase 3 QR, catalog, and test-drive journey through `WhatsAppGateway`. The default `fake` driver records test sends locally. The `cloud` driver uses Meta's Graph API for messages and private catalog uploads.
 
-## 1. Driver Binding & Configuration
+## Staging setup
 
-- `App\Contracts\WhatsAppGateway` is bound as a singleton in [AppServiceProvider.php](../app/Providers/AppServiceProvider.php) based on `config('udo.whatsapp_driver')` (`UDO_WHATSAPP_DRIVER`):
-  - `fake` (default): binds `App\Services\WhatsApp\FakeWhatsAppGateway`.
-  - `cloud`: currently binds `App\Services\WhatsApp\CloudWhatsAppGatewayStub`, which throws `LogicException` (`NotImplemented`). Replace this binding with the real Meta Cloud API implementation when ready.
-- Required environment variables in [.env.example](../.env.example):
-  - `UDO_WHATSAPP_DRIVER=fake|cloud`
-  - `UDO_WHATSAPP_APP_SECRET` — Meta app secret used to verify `X-Hub-Signature-256` on `POST /api/v1/webhooks/whatsapp`.
-  - `UDO_WHATSAPP_VERIFY_TOKEN` — verification token matched on `GET /api/v1/webhooks/whatsapp`.
-  - `UDO_CATALOG_DISK=local` — private filesystem disk storing approved PDF/image catalog assets (`storage/app/private`).
+1. Use a Meta test sender or a dedicated staging sender and registered test recipients. Add the phone number ID, bearer access token, exact supported Graph version (for example, `v24.0`), Meta app secret, and an independent webhook verify token to the staging environment. The phone number ID is a Graph resource ID. The WABA identifier in admin settings records the Business Account.
+2. Set `UDO_WHATSAPP_PHONE_NUMBER_ID`, `UDO_WHATSAPP_ACCESS_TOKEN`, `UDO_WHATSAPP_GRAPH_VERSION`, `UDO_WHATSAPP_APP_SECRET`, and `UDO_WHATSAPP_VERIFY_TOKEN` on the server. Expose `/api/v1/webhooks/whatsapp` on HTTPS, verify the callback and subscribe the app to the WABA's `messages` webhook field.
+3. Apply Laravel migrations. Use the existing database queue with a running Laravel queue worker and a shared cache that supports locks. Keep the worker timeout below the queue's retry interval (defaults 60 and 90 seconds). Restart workers when changing cached configuration.
+4. Load the approved consent text and English catalog for active model code `UDO`. Map exact template names and language codes in admin WhatsApp settings. Confirm the template components below against the approved versions. Set `UDO_WHATSAPP_DRIVER=cloud` in staging once these prerequisites are in place.
 
-## 2. `WhatsAppGateway` Interface
+[Meta WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/) · [Meta webhook setup](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
 
-All methods take an E.164 recipient (`+91...`) and must return `App\Services\WhatsApp\WhatsAppSendResult`:
+## Template components
 
-- `WhatsAppSendResult::accepted(string $providerId)` — returns the Meta message ID (`wamid...`).
-- `WhatsAppSendResult::transientFailure(string $errorCode, string $errorMessage)` — network timeout, HTTP `429`, HTTP `5xx`, or transient Meta error. `SendWhatsAppMessageJob` retries with backoff `[30s, 120s, 300s]` up to 4 total attempts.
-- `WhatsAppSendResult::permanentFailure(string $errorCode, string $errorMessage)` — invalid number, blocked template, policy rejection (`4xx`). `SendWhatsAppMessageJob` marks `message_logs.status = 'failed'` immediately without retrying.
+Use positional body parameters in the listed order. Booking confirmation uses named body parameters. The first-contact and fallback Yes/No templates require quick-reply buttons in the listed order. Client-approved customer messages include an opt-out line. The UDO catalog may be an approved PDF, JPEG, or PNG. Match the fallback template header to the asset type.
 
-### Methods to Implement
+| Settings key | Body order | Additional components |
+| --- | --- | --- |
+| `first_contact` | Driver name, stand name | Index 0 **Mahindra UDO**, payload `model_select:UDO`. |
+| `catalog_pdf` or `catalog_image` | Driver name, model name | DOCUMENT or IMAGE header, respectively. The legacy `catalog` mapping is used when a type-specific entry is absent. |
+| `test_drive_question` | Driver name, model name | Index 0 **Yes**, payload `test_drive_yes`. Index 1 **No**, payload `test_drive_no`. |
+| `test_drive_confirmation` | `driver_name`, `date`, `time_slot`, `showroom_name`, `showroom_address` | Set template parameter format to Named. |
+| `decline_thanks` | Driver name | Phase 3 thank-you copy. The unique referral link is part of Phase 4. |
 
-1. `sendTemplate(string $to, string $templateName, string $language, array $placeholders = [], ?array $media = null): WhatsAppSendResult`
-   - Sends an approved Meta template (`templateName`, `language`) with ordered/named parameter values from `$placeholders`.
-   - When `$media` is non-null (`['file_type' => 'pdf'|'image', 'disk' => string, 'storage_key' => string, 'filename' => string]`), upload/attach the private file via Meta Media API (do NOT expose an unauthenticated public URL).
-2. `sendInteractiveList(string $to, string $body, string $buttonText, array $sections): WhatsAppSendResult`
-   - Sends an in-session interactive list message (`sections[]`: `title`, `rows[]` with `id`, `title`, optional `description`).
-3. `sendReplyButtons(string $to, string $body, array $buttons): WhatsAppSendResult`
-   - Sends in-session quick-reply buttons (`buttons[]`: `id`, `title`), used for the test-drive Yes/No prompt (`test_drive_yes`, `test_drive_no`).
-4. `sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null): WhatsAppSendResult`
-   - Reads the approved PDF from private disk `$disk` at `$storageKey`, transfers it via Meta Media API, and sends a session document message.
-5. `sendImage(string $to, string $disk, string $storageKey, ?string $caption = null): WhatsAppSendResult`
-   - Reads the approved image from private disk `$disk` at `$storageKey`, transfers it via Meta Media API, and sends a session image message.
+Catalog and question sends use session media or buttons when the latest inbound message is less than 24 hours old. Laravel uses approved templates at or after 24 hours, or when Meta rejects a session send because the service window closed. Catalog files stay on the private disk. The gateway uploads them via Meta's media endpoint and attaches the returned ID.
 
-## 3. Logical Templates & Placeholders
+## Optional approved-source FAQs
 
-Logical template names are resolved via `app_settings.template_map` in [TemplateRegistry.php](../app/Services/TemplateRegistry.php). If a logical key is unmapped or empty, sending is blocked and logged (`error_code = 'template_unmapped'`).
+The original requirements invite customer questions after the catalog (§08, p. 9). The FAQ feature is an approved addition to Phase 3. English questions can receive an informational reply after catalog delivery. Laravel still handles model selection, Yes/No, booking, and opt-out. Replies use session text, require active consent and an open 24-hour window, and carry the STOP line. An expired FAQ reply is dropped.
 
-| Logical name | Trigger | Delivery rule | Placeholders |
-| --- | --- | --- | --- |
-| `first_contact` | `LeadCaptured` event (after commit) | Always approved Meta template | `driver_name`, `stand_name` |
-| `catalog` | Model selected (`whatsapp_sent -> model_selected`) | Session media (`sendDocument` / `sendImage`) if last inbound `< 24h`; else approved template + `$media` | `driver_name`, `model_name` (+ approved `CatalogAsset` media) |
-| `test_drive_question` | Catalog accepted (`model_selected -> catalog_sent`) | Session `sendReplyButtons` (`test_drive_yes` / `test_drive_no`) if last inbound `< 24h`; else approved template | `driver_name`, `model_name` |
-| `test_drive_confirmation` | Test drive slot assigned / rescheduled (`test_drive_scheduled`) | Approved Meta template | `driver_name`, `date` (`YYYY-MM-DD`), `time_slot`, `showroom_name`, `showroom_address` |
-| `decline_thanks` | Test drive declined (`catalog_sent -> test_drive_declined`) | Approved Meta template | `driver_name`, `referral_link` (empty string `""` until Phase 4) |
+1. Prepare a reviewed English knowledge file at `storage/app/private/udo-faq.json`. Give each entry an ID, a source reference, sample phrasings, and customer-facing passages. Put the shortest standalone answer first. Use only approved business content. Change the version when replacing a reviewed revision. The sample schema below is synthetic and should only be used for testing.
+2. Enable `UDO_WHATSAPP_FAQ_ENABLED=true` in the test environment. Add the approved OpenAI model in `UDO_FAQ_OPENAI_MODEL` and its server-side key in `UDO_FAQ_OPENAI_API_KEY` to test AI-assisted composition. With those settings empty, Laravel returns the first approved passage for a matched FAQ. Reload config and restart the worker after changes.
+3. After receiving the catalog as a test driver, send a supported question with different wording, then ask a question outside the approved file. Confirm the first reply uses approved passages and the second directs the driver to staff. Send **Yes** and verify it still creates one request. Send **STOP** last and verify further FAQ replies are suppressed.
 
-## 4. `InboundMessageHandler` Contract & Webhook Behavior
+```json
+{
+  "version": "synthetic-v1",
+  "entries": [
+    {
+      "id": "test_drive_checklist",
+      "source": "Synthetic test fixture",
+      "questions": ["What paperwork should I bring?", "Which documents are required?"],
+      "passages": [
+        "Check the test-drive checklist with the test team.",
+        "The test team can clarify the checklist."
+      ]
+    }
+  ]
+}
+```
 
-`POST /api/v1/webhooks/whatsapp` ([WhatsAppWebhookController.php](../app/Http/Controllers/Api/WhatsAppWebhookController.php)) verifies `X-Hub-Signature-256` using HMAC-SHA256 with `UDO_WHATSAPP_APP_SECRET`, updates `message_logs` for `statuses[]` (`sent`, `delivered`, `read`, `failed`), and delegates each inbound message to `App\Services\InboundMessageHandler::handle(string $providerMessageId, string $waNumber, string $type, array $payload): string`:
+Laravel looks for a sufficiently strong, unambiguous match across the approved phrasings. It queues the matched entry and file revision. The optional OpenAI call receives the matching approved phrasing and passages, with `store: false`. The model returns passage indices, which Laravel validates before assembling the reply. Customer text, names, phone numbers, and chat history stay out of that call. A provider failure falls back to the first approved passage. A missing, ambiguous, or replaced source gets a reply directing the driver to staff. [OpenAI Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Structured output guide](https://developers.openai.com/api/docs/guides/structured-outputs)
 
-- `providerMessageId`: Meta `messages[].id` (`wamid...`). Deduplicated via `UNIQUE(direction, provider_id)` on `message_logs`.
-- `waNumber`: Meta `messages[].from` (digits or E.164; normalized via `MobileNumber::normalize()`).
-- `type`: `'text' | 'interactive' | 'button'`.
-- `payload`: normalized array with keys:
-  - `text` / `body` (text body)
-  - `list_reply_id`, `list_reply_title` (from `interactive.list_reply`, e.g. `model_select:UDO` or `UDO`)
-  - `button_id`, `button_title` (from `interactive.button_reply` or `button`, e.g. `test_drive_yes`, `test_drive_no`)
+Activate for customers after approval of the FAQ content, processing configuration, and live WhatsApp verification. The deployment flag defaults to off.
 
-### Guarantees Enforced by the Backend
+## Callbacks, retries and staging evidence
 
-- Every inbound message logged refreshes the 24-hour customer-service window (`message_logs.sent_at`).
-- `STOP`, `stop`, and `unsubscribe` are handled in **any** status: records `consents.withdrawn_at` + `withdraw_reason`, hashes E.164 into `suppressions`, blocks future sends, and moves lead to `lost` (except `purchased`, which stays `purchased` while still suppressing and auditing).
-- `SendWhatsAppMessageJob` re-checks consent, suppression, non-`lost` status, and `catalog_assets.approved` at runtime before calling `WhatsAppGateway`.
+- Verify callbacks with HMAC-SHA256 over the raw webhook request. Cloud mode processes payloads for the configured sender. Inbound Meta message IDs are deduplicated, and Meta timestamps determine when the 24-hour window applies.
+- Outbound records distinguish Meta acceptance (`sent`) from `delivered`, `read`, and `failed` callbacks. The queue retries transient failures with 30, 120 and 300 second backoff. Consent, suppression, and catalog approval are checked again before each queue attempt. Cloud API timeouts can leave the provider outcome uncertain. A retry may duplicate a send if Meta accepted the original request and the response never reached Laravel.
+- Staff slot assignment stores the slot and queues its WhatsApp confirmation. The current confirmation advances the lead to `test_drive_scheduled` after provider acceptance. Staff can see the latest confirmation status on the test-drive list and API.
+- Capture staging evidence for QR consent and attribution, the UDO reply, private media and Yes/No, confirmation, STOP, a callback retry, and both sides of the 24-hour boundary. Verify staff permissions and review screenshots with synthetic data before signing off Phase 3. Live account details, approved copy and assets, staging delivery and production activation are pending.

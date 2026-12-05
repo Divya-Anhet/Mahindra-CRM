@@ -11,19 +11,26 @@ use App\Models\MessageLog;
 use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\VehicleModel;
+use App\Services\WhatsApp\FaqKnowledge;
 use App\Support\MobileNumber;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 class OutboundMessageService
 {
-    public function __construct(private readonly TemplateRegistry $templates) {}
+    public const FAQ_REPLY = 'faq_reply';
+
+    public function __construct(
+        private readonly TemplateRegistry $templates,
+        private readonly FaqKnowledge $faqKnowledge,
+    ) {}
 
     public function hasOpenCustomerWindow(Lead $lead): bool
     {
         return MessageLog::where('lead_id', $lead->id)
             ->where('direction', 'in')
             ->where('sent_at', '>', now('UTC')->subHours(24))
+            ->where('sent_at', '<=', now('UTC'))
             ->exists();
     }
 
@@ -47,6 +54,45 @@ class OutboundMessageService
         }
 
         return null;
+    }
+
+    public function canSendFaq(Lead $lead): bool
+    {
+        return config('udo.faq.enabled')
+            && $lead->language === 'en'
+            && in_array($lead->status, [
+                LeadStatus::CatalogSent,
+                LeadStatus::TestDriveRequested,
+                LeadStatus::TestDriveScheduled,
+            ], true)
+            && $this->canSendToLead($lead) === null
+            && $this->hasOpenCustomerWindow($lead);
+    }
+
+    public function queueFaq(Lead $lead, string $providerMessageId, string $question): bool
+    {
+        if (! $this->canSendFaq($lead)) {
+            return false;
+        }
+
+        $match = $this->faqKnowledge->match($question);
+        if ($match === null) {
+            return false;
+        }
+
+        $log = MessageLog::create([
+            'lead_id' => $lead->id,
+            'direction' => 'out',
+            'template_name' => self::FAQ_REPLY,
+            'message_type' => 'session_faq',
+            'status' => 'queued',
+            'payload_redacted' => ['faq_match' => $match],
+            'transition_key' => 'faq:'.hash('sha256', $providerMessageId),
+        ]);
+
+        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+
+        return true;
     }
 
     public function queueFirstContact(Lead $lead): ?MessageLog
@@ -125,7 +171,7 @@ class OutboundMessageService
         return $this->queueSend(
             lead: $lead,
             logicalName: TemplateRegistry::TEST_DRIVE_CONFIRMATION,
-            transitionKey: "test_drive_scheduled:{$testDrive->id}",
+            transitionKey: "test_drive_confirmation:{$testDrive->id}:".($testDrive->confirmation_message_id ?? 0),
             placeholders: [
                 'driver_name' => $lead->name,
                 'date' => $testDrive->date?->format('Y-m-d') ?? '',
@@ -134,6 +180,8 @@ class OutboundMessageService
                 'showroom_address' => $testDrive->showroom?->address ?? '',
             ],
             allowSession: false,
+            targetStatusOnAccept: LeadStatus::TestDriveScheduled,
+            testDriveId: $testDrive->id,
         );
     }
 
@@ -145,7 +193,6 @@ class OutboundMessageService
             transitionKey: $transitionKey,
             placeholders: [
                 'driver_name' => $lead->name,
-                'referral_link' => '',
             ],
             allowSession: false,
         );
@@ -162,6 +209,7 @@ class OutboundMessageService
         ?CatalogAsset $asset = null,
         bool $allowSession = false,
         ?LeadStatus $targetStatusOnAccept = null,
+        ?int $testDriveId = null,
     ): ?MessageLog {
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
@@ -185,7 +233,7 @@ class OutboundMessageService
             ]);
         }
 
-        $template = $this->templates->resolve($logicalName, $lead->language);
+        $template = $this->templates->resolve($logicalName, $lead->language, $asset?->file_type);
         if ($template === null) {
             return MessageLog::create([
                 'lead_id' => $lead->id,
@@ -214,7 +262,7 @@ class OutboundMessageService
         }
 
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $targetStatusOnAccept): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $targetStatusOnAccept, $testDriveId): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -228,6 +276,7 @@ class OutboundMessageService
                         'asset_id' => $asset?->id,
                         'allow_session' => $allowSession,
                         'target_status' => $targetStatusOnAccept?->value,
+                        'test_drive_id' => $testDriveId,
                     ],
                     'transition_key' => $transitionKey,
                 ]);
@@ -239,7 +288,7 @@ class OutboundMessageService
                 ->first();
         }
 
-        SendWhatsAppMessageJob::dispatch($log->id);
+        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
 
         return $log;
     }

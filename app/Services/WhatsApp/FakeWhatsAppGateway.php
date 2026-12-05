@@ -45,12 +45,16 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         string $language,
         array $placeholders = [],
         ?array $media = null,
+        array $quickReplies = [],
+        bool $namedParameters = false,
     ): WhatsAppSendResult {
         return $this->record('template', $to, [
             'template_name' => $templateName,
             'language' => $language,
             'placeholders' => $placeholders,
             'media' => $media,
+            'quick_replies' => $quickReplies,
+            'named_parameters' => $namedParameters,
         ]);
     }
 
@@ -76,6 +80,11 @@ class FakeWhatsAppGateway implements WhatsAppGateway
             'body' => $body,
             'buttons' => $buttons,
         ]);
+    }
+
+    public function sendText(string $to, string $body): WhatsAppSendResult
+    {
+        return $this->record('text', $to, ['body' => $body]);
     }
 
     public function sendDocument(
