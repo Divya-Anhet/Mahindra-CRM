@@ -47,6 +47,10 @@ Routes below use the `/api/v1` prefix. Send JSON bodies and use `Authorization: 
 
 Successful creates return 201. To deactivate a master record, patch its `active` field. Deactivation preserves references and audit history. Thresholds recalculate on read. The application stores timestamps in UTC (`+00:00` MySQL session), displays operational timestamps in `Asia/Kolkata`, correlates requests via `X-Request-Id`, and emits structured redacted JSON logs. Showroom staff access is opt-in via `UDO_SHOWROOM_STAFF_ENABLED` and requires an assigned, active showroom. Booking and attendance permissions are future decisions.
 
+## WhatsApp staging
+
+The [WhatsApp Cloud API integration guide](docs/whatsapp-integration-contract.md) covers Meta setup, approved template mappings, the queue worker, webhooks and staging verification.
+
 ## Requirements traceability
 
 The [Requirement Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) is the canonical inventory, Phase 1 audit report, and roadmap reconciliation. It links each requirement to its source, phase, implementation, verification evidence, and open decisions. The original UDO requirements govern scope and acceptance. The MVP plan and roadmap govern sequencing.

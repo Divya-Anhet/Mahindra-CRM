@@ -7,7 +7,7 @@ use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Listeners\QueueFirstContactWhatsApp;
 use App\Models\User;
-use App\Services\WhatsApp\CloudWhatsAppGatewayStub;
+use App\Services\WhatsApp\CloudWhatsAppGateway;
 use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -25,7 +25,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(WhatsAppGateway::class, function (): WhatsAppGateway {
             return match (config('udo.whatsapp_driver', 'fake')) {
                 'fake' => new FakeWhatsAppGateway,
-                'cloud' => new CloudWhatsAppGatewayStub,
+                'cloud' => new CloudWhatsAppGateway,
                 default => throw new InvalidArgumentException('Unsupported UDO_WHATSAPP_DRIVER configured.'),
             };
         });

@@ -76,7 +76,7 @@ class TestDriveService
             throw ValidationException::withMessages(['showroom_id' => 'Select an active showroom.']);
         }
 
-        $result = DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes): array {
+        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes): TestDrive {
             $lockedDrive = TestDrive::lockForUpdate()->findOrFail($testDrive->id);
             $lockedLead = Lead::lockForUpdate()->findOrFail($lockedDrive->lead_id);
 
@@ -95,24 +95,23 @@ class TestDriveService
                 'notes' => $lockedDrive->notes,
             ];
 
+            if (! in_array($lockedLead->status, [LeadStatus::TestDriveRequested, LeadStatus::TestDriveScheduled, LeadStatus::NoShow], true)) {
+                throw ValidationException::withMessages([
+                    'test_drive' => "Cannot schedule test drive while lead status is {$lockedLead->status->value}.",
+                ]);
+            }
+
             $lockedDrive->showroom_id = $showroom->id;
             $lockedDrive->date = $date;
             $lockedDrive->time_slot = $timeSlot;
             if ($notes !== null) {
                 $lockedDrive->notes = $notes;
             }
+            $slotChanged = $lockedDrive->isDirty(['showroom_id', 'date', 'time_slot']);
             $lockedDrive->save();
 
-            if ($lockedLead->status === LeadStatus::TestDriveRequested) {
-                $lockedLead = $this->stateMachine->transition($lockedLead, LeadStatus::TestDriveScheduled, $actor, [
-                    'showroom_id' => $showroom->id,
-                    'date' => $date,
-                    'time_slot' => $timeSlot,
-                ]);
-            } elseif ($lockedLead->status !== LeadStatus::TestDriveScheduled) {
-                throw ValidationException::withMessages([
-                    'test_drive' => "Cannot schedule test drive while lead status is {$lockedLead->status->value}.",
-                ]);
+            if ($slotChanged || $lockedDrive->confirmationMessage?->status === 'failed' || $lockedDrive->confirmation_message_id === null) {
+                $this->queueConfirmation($lockedDrive, $lockedLead);
             }
 
             AuditLog::record(
@@ -128,12 +127,8 @@ class TestDriveService
                 action: 'test_drive.scheduled',
             );
 
-            return ['drive' => $lockedDrive->refresh(), 'lead' => $lockedLead];
+            return $lockedDrive->refresh();
         }, 3);
-
-        $this->outbound->queueTestDriveConfirmation($result['lead'], $result['drive']);
-
-        return $result['drive'];
     }
 
     public function recordAttendance(
@@ -200,9 +195,6 @@ class TestDriveService
         }, 3);
     }
 
-    /**
-     * @return array{drive: TestDrive, lead: Lead}
-     */
     private function createRescheduledDrive(
         TestDrive $previousDrive,
         Lead $lockedLead,
@@ -211,8 +203,9 @@ class TestDriveService
         string $timeSlot,
         User $actor,
         ?string $notes,
-    ): array {
-        if ($lockedLead->status !== LeadStatus::NoShow) {
+    ): TestDrive {
+        if ($lockedLead->status !== LeadStatus::NoShow
+            || TestDrive::where('lead_id', $lockedLead->id)->whereNull('attendance')->exists()) {
             throw ValidationException::withMessages([
                 'test_drive' => "Cannot reschedule while lead status is {$lockedLead->status->value}.",
             ]);
@@ -225,14 +218,6 @@ class TestDriveService
             'time_slot' => $timeSlot,
             'booked_at' => CarbonImmutable::now('UTC'),
             'notes' => $notes,
-        ]);
-
-        $lockedLead = $this->stateMachine->transition($lockedLead, LeadStatus::TestDriveScheduled, $actor, [
-            'rescheduled_from_test_drive_id' => $previousDrive->id,
-            'test_drive_id' => $rescheduled->id,
-            'showroom_id' => $showroom->id,
-            'date' => $date,
-            'time_slot' => $timeSlot,
         ]);
 
         AuditLog::record(
@@ -248,6 +233,15 @@ class TestDriveService
             action: 'test_drive.rescheduled',
         );
 
-        return ['drive' => $rescheduled, 'lead' => $lockedLead];
+        $this->queueConfirmation($rescheduled, $lockedLead);
+
+        return $rescheduled;
+    }
+
+    private function queueConfirmation(TestDrive $drive, Lead $lead): void
+    {
+        $message = $this->outbound->queueTestDriveConfirmation($lead, $drive);
+        $drive->confirmationMessage()->associate($message);
+        $drive->save();
     }
 }

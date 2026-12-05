@@ -9,6 +9,7 @@ interface WhatsAppGateway
     /**
      * @param  array<string, scalar|null>  $placeholders
      * @param  array{file_type: string, disk: string, storage_key: string, filename: string}|null  $media
+     * @param  list<string>  $quickReplies
      */
     public function sendTemplate(
         string $to,
@@ -16,6 +17,8 @@ interface WhatsAppGateway
         string $language,
         array $placeholders = [],
         ?array $media = null,
+        array $quickReplies = [],
+        bool $namedParameters = false,
     ): WhatsAppSendResult;
 
     /**
@@ -36,6 +39,8 @@ interface WhatsAppGateway
         string $body,
         array $buttons,
     ): WhatsAppSendResult;
+
+    public function sendText(string $to, string $body): WhatsAppSendResult;
 
     public function sendDocument(
         string $to,

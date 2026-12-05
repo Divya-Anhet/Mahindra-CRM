@@ -5,14 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\MessageLog;
 use App\Services\InboundMessageHandler;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 
 class WhatsAppWebhookController extends Controller
 {
     private const STATUS_RANK = [
-        'queued' => 0,
         'sent' => 1,
         'delivered' => 2,
         'read' => 3,
@@ -55,6 +56,10 @@ class WhatsAppWebhookController extends Controller
         foreach ($entries as $entry) {
             foreach ((array) ($entry['changes'] ?? []) as $change) {
                 $value = (array) ($change['value'] ?? []);
+                if (config('udo.whatsapp_driver') === 'cloud'
+                    && ((string) config('udo.whatsapp_phone_number_id') === '' || (string) ($value['metadata']['phone_number_id'] ?? '') !== (string) config('udo.whatsapp_phone_number_id'))) {
+                    continue;
+                }
 
                 foreach ((array) ($value['statuses'] ?? []) as $statusUpdate) {
                     $this->applyStatusUpdate((array) $statusUpdate);
@@ -81,7 +86,14 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        $log = MessageLog::where('direction', 'out')->where('provider_id', $providerId)->first();
+        DB::transaction(function () use ($providerId, $newStatus, $statusUpdate): void {
+            $this->updateMessageLog($providerId, $newStatus, $statusUpdate);
+        }, 3);
+    }
+
+    private function updateMessageLog(string $providerId, string $newStatus, array $statusUpdate): void
+    {
+        $log = MessageLog::where('direction', 'out')->where('provider_id', $providerId)->lockForUpdate()->first();
         if ($log === null) {
             return;
         }
@@ -89,7 +101,7 @@ class WhatsAppWebhookController extends Controller
         $currentRank = self::STATUS_RANK[$log->status] ?? 0;
         $incomingRank = self::STATUS_RANK[$newStatus];
 
-        if ($newStatus !== 'failed' && $incomingRank < $currentRank) {
+        if ($incomingRank < $currentRank || ($log->status === 'failed' && $newStatus === 'sent')) {
             return;
         }
 
@@ -98,13 +110,14 @@ class WhatsAppWebhookController extends Controller
         if ($newStatus === 'failed') {
             $firstError = (array) (($statusUpdate['errors'][0] ?? []));
             $errorCode = isset($firstError['code']) ? (string) $firstError['code'] : 'provider_failed';
-            $errorMessage = isset($firstError['title']) ? (string) $firstError['title'] : 'Delivery failed.';
+            $errorCode = ctype_digit($errorCode) ? $errorCode : 'provider_failed';
+            $errorMessage = 'WhatsApp reported a delivery failure.';
         }
 
         $log->update([
             'status' => $newStatus,
-            'error_code' => $errorCode ?? $log->error_code,
-            'error' => $errorMessage ?? $log->error,
+            'error_code' => $errorCode,
+            'error' => $errorMessage,
         ]);
     }
 
@@ -138,6 +151,13 @@ class WhatsAppWebhookController extends Controller
             $payload['button_title'] = $message['button']['text'] ?? '';
         }
 
-        $inbound->handle($providerId, $from, $type, $payload);
+        $timestamp = $message['timestamp'] ?? null;
+        $receivedAt = (is_string($timestamp) || is_int($timestamp))
+            && preg_match('/\A[1-9][0-9]{0,9}\z/', (string) $timestamp)
+            && (int) $timestamp <= now('UTC')->timestamp
+            ? CarbonImmutable::createFromTimestampUTC((int) $timestamp)
+            : null;
+
+        $inbound->handle($providerId, $from, $type, $payload, $receivedAt);
     }
 }

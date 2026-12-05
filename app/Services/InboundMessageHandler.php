@@ -26,7 +26,7 @@ class InboundMessageHandler
      *
      * @param  array<string, mixed>  $payload
      */
-    public function handle(string $providerMessageId, string $waNumber, string $type, array $payload): string
+    public function handle(string $providerMessageId, string $waNumber, string $type, array $payload, ?CarbonImmutable $receivedAt = null): string
     {
         $normalized = MobileNumber::normalize($waNumber);
         if ($normalized === null) {
@@ -39,16 +39,13 @@ class InboundMessageHandler
         if ($lead === null) {
             Log::info('whatsapp.inbound.unknown_lead', [
                 'provider_id' => $providerMessageId,
-                'wa_number' => $normalized,
             ]);
 
             return 'unknown_lead';
         }
 
-        $postCommit = null;
-
         try {
-            $outcome = DB::transaction(function () use ($providerMessageId, $lead, $type, $payload, &$postCommit): string {
+            $outcome = DB::transaction(function () use ($providerMessageId, $lead, $type, $payload, $receivedAt): string {
                 $duplicate = MessageLog::where('direction', 'in')
                     ->where('provider_id', $providerMessageId)
                     ->lockForUpdate()
@@ -67,7 +64,7 @@ class InboundMessageHandler
                     'provider_id' => $providerMessageId,
                     'status' => 'delivered',
                     'payload_redacted' => $this->redactPayload($type, $payload),
-                    'sent_at' => CarbonImmutable::now('UTC'),
+                    'sent_at' => $receivedAt ?? (config('udo.whatsapp_driver') === 'cloud' ? null : CarbonImmutable::now('UTC')),
                 ]);
 
                 if ($this->isStopKeyword($payload)) {
@@ -107,7 +104,7 @@ class InboundMessageHandler
                         'provider_id' => $providerMessageId,
                     ]);
 
-                    $postCommit = ['type' => 'catalog', 'lead' => $lockedLead, 'model' => $model, 'key' => "model_selected:{$lockedLead->id}:{$model->id}"];
+                    $this->outbound->queueCatalog($lockedLead, $model, "model_selected:{$lockedLead->id}:{$model->id}");
 
                     return 'model_selected';
                 }
@@ -126,17 +123,15 @@ class InboundMessageHandler
                             'provider_id' => $providerMessageId,
                         ]);
 
-                        $postCommit = ['type' => 'decline_thanks', 'lead' => $lockedLead, 'key' => "test_drive_declined:{$lockedLead->id}"];
+                        $this->outbound->queueDeclineThanks($lockedLead, "test_drive_declined:{$lockedLead->id}");
 
                         return 'test_drive_declined';
                     }
 
-                    Log::info('whatsapp.inbound.unrecognized_yes_no', [
-                        'lead_id' => $lockedLead->id,
-                        'provider_id' => $providerMessageId,
-                    ]);
+                }
 
-                    return 'ignored';
+                if ($type === 'text' && $this->outbound->queueFaq($lockedLead, $providerMessageId, (string) ($payload['text'] ?? ''))) {
+                    return 'faq_queued';
                 }
 
                 Log::info('whatsapp.inbound.ignored_for_state', [
@@ -149,14 +144,6 @@ class InboundMessageHandler
             }, 3);
         } catch (UniqueConstraintViolationException) {
             return 'duplicate_provider_id';
-        }
-
-        if ($postCommit !== null) {
-            if ($postCommit['type'] === 'catalog') {
-                $this->outbound->queueCatalog($postCommit['lead'], $postCommit['model'], $postCommit['key']);
-            } elseif ($postCommit['type'] === 'decline_thanks') {
-                $this->outbound->queueDeclineThanks($postCommit['lead'], $postCommit['key']);
-            }
         }
 
         return $outcome;
