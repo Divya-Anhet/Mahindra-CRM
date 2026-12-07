@@ -55,27 +55,40 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
         Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
         Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
-        Route::post('leads/{lead}/withdraw-consent', [AdminLeadController::class, 'withdrawConsent'])->name('leads.withdraw-consent');
-        Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
-        Route::get('leads/{lead}/data-export', [LeadDataRightsController::class, 'export'])->name('leads.export');
-        Route::patch('leads/{lead}/data-correction', [LeadDataRightsController::class, 'correct'])->name('leads.correct');
-        Route::post('leads/{lead}/anonymize', [LeadDataRightsController::class, 'anonymize'])->name('leads.anonymize');
-        Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
-        Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
-        Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
-        Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
-        Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
-        Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
         Route::get('test-drive-slots', [TestDriveSlotController::class, 'index'])->name('test-drive-slots.index');
         Route::post('test-drive-slots', [TestDriveSlotController::class, 'store'])->name('test-drive-slots.store');
         Route::patch('test-drive-slots/{slot}', [TestDriveSlotController::class, 'update'])->name('test-drive-slots.update');
     });
 
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
+        Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+        Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
+        Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
+        Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
+    });
+
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-data-rights')->group(function () {
+        Route::post('leads/{lead}/withdraw-consent', [AdminLeadController::class, 'withdrawConsent'])->name('leads.withdraw-consent');
+        Route::get('leads/{lead}/data-export', [LeadDataRightsController::class, 'export'])->name('leads.export');
+        Route::patch('leads/{lead}/data-correction', [LeadDataRightsController::class, 'correct'])->name('leads.correct');
+        Route::post('leads/{lead}/anonymize', [LeadDataRightsController::class, 'anonymize'])->name('leads.anonymize');
+    });
+
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-bonuses')->group(function () {
+        Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
+        Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
+        Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
+    });
+
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
         Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
         Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
-        Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])->name('test-drives.attendance');
+        Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])
+            ->middleware('staff.access:confirm-attendance')
+            ->name('test-drives.attendance');
         Route::get('leads/{lead}', [AdminLeadController::class, 'show'])->name('leads.show');
-        Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])->name('leads.purchase');
+        Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])
+            ->middleware('staff.access:mark-purchase')
+            ->name('leads.purchase');
     });
 });

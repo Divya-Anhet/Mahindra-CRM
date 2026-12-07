@@ -44,6 +44,19 @@ class UdoApi {
     return null;
   }
 
+  static bool _isPrivateLanHost(String host) {
+    if (_localHosts.contains(host)) return true;
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final octets = parts.map(int.tryParse).toList();
+    if (octets.any((o) => o == null || o < 0 || o > 255)) return false;
+    final a = octets[0]!;
+    final b = octets[1]!;
+    return a == 10 ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168);
+  }
+
   bool get isConfigured {
     final base = Uri.tryParse(baseUrl);
     if (base == null ||
@@ -54,9 +67,7 @@ class UdoApi {
       return false;
     }
     return base.scheme == 'https' ||
-        (kDebugMode &&
-            base.scheme == 'http' &&
-            _localHosts.contains(base.host));
+        (kDebugMode && base.scheme == 'http' && _isPrivateLanHost(base.host));
   }
 
   Future<StaffSession> signIn(String mobile, String password) async {
@@ -101,6 +112,28 @@ class UdoApi {
     } on UdoApiException catch (error) {
       if (error.status != HttpStatus.unauthorized) rethrow;
     }
+  }
+
+  Future<int> fetchUnreadNotificationCount(String token) async {
+    final payload = await _request(
+      'GET',
+      'notifications/unread-count',
+      token: token,
+    );
+    return (payload!['data']['unread_count'] as num).toInt();
+  }
+
+  Future<void> registerNotificationDevice(
+    String token,
+    String installationId,
+  ) async {
+    await _request(
+      'PUT',
+      'notifications/device',
+      token: token,
+      body: {'installation_id': installationId},
+      allowedStatuses: const {HttpStatus.noContent},
+    );
   }
 
   Future<PaginatedResult<StaffNotification>> fetchNotifications(
@@ -383,8 +416,7 @@ class UdoApi {
       HttpStatus.unprocessableEntity =>
         serverMessage ?? 'Check the submitted details and try again.',
       HttpStatus.tooManyRequests => 'Too many attempts. Try again in a minute.',
-      HttpStatus.serviceUnavailable =>
-        'Staff sign-in is pending configuration.',
+      HttpStatus.serviceUnavailable => 'Sign-in is pending configuration.',
       HttpStatus.forbidden => 'This account cannot access this action.',
       HttpStatus.notFound => 'The requested record could not be found.',
       _ => serverMessage ?? 'The request could not be completed.',

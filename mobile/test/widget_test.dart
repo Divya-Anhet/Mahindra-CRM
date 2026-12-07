@@ -19,6 +19,8 @@ class FakeUdoApi extends UdoApi {
   bool paginateStands = false;
   Future<StaffSession>? nextSignIn;
   LeadRecord? updatedLead;
+  List<StaffNotification> notifications = const [];
+  final readNotices = <int>{};
 
   @override
   Future<StaffSession> signIn(String mobile, String password) async {
@@ -39,6 +41,37 @@ class FakeUdoApi extends UdoApi {
   @override
   Future<void> signOut(String token) async {
     revokedToken = token;
+  }
+
+  @override
+  Future<int> fetchUnreadNotificationCount(String token) async => notifications
+      .where((item) => !item.isRead && !readNotices.contains(item.id))
+      .length;
+
+  @override
+  Future<PaginatedResult<StaffNotification>> fetchNotifications(
+    String token, {
+    int page = 1,
+  }) async => PaginatedResult(
+    items: [
+      for (final item in notifications)
+        StaffNotification(
+          id: item.id,
+          leadId: item.leadId,
+          type: item.type,
+          subject: item.subject,
+          createdAt: item.createdAt,
+          isRead: item.isRead || readNotices.contains(item.id),
+        ),
+    ],
+    currentPage: 1,
+    lastPage: 1,
+    total: notifications.length,
+  );
+
+  @override
+  Future<void> readNotification(String token, int id) async {
+    readNotices.add(id);
   }
 
   @override
@@ -237,10 +270,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const UdoApp(api: UdoApi('')));
-    expect(
-      find.text('Staff sign-in is pending configuration.'),
-      findsOneWidget,
-    );
+    expect(find.text('Sign-in is pending configuration.'), findsOneWidget);
     expect(find.byType(TextFormField), findsNothing);
   });
 
@@ -250,9 +280,14 @@ void main() {
     final api = FakeUdoApi();
     await tester.pumpWidget(UdoApp(api: api));
     expect(
-      tester.widget<Text>(find.text('Staff sign-in')).style?.color,
+      tester.widget<Text>(find.text('Sign-in')).style?.color,
       UdoTheme.ink,
     );
+    expect(
+      find.text('Sign in with your mobile number and password.'),
+      findsOneWidget,
+    );
+    expect(find.text('SALESPERSON WORKSPACE'), findsNothing);
 
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
@@ -282,7 +317,46 @@ void main() {
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(api.revokedToken, 'test-token');
-    expect(find.text('Staff sign-in'), findsOneWidget);
+    expect(find.text('Sign-in'), findsOneWidget);
+  });
+
+  testWidgets('rejects an admin session returned by an older server', (
+    tester,
+  ) async {
+    final api = FakeUdoApi();
+    api.nextSignIn = Future.value(
+      const StaffSession(
+        token: 'legacy-test-token',
+        name: 'Admin Fixture',
+        role: 'admin',
+        mobile: '+919000000002',
+      ),
+    );
+    await _signInAsTestStaff(tester, api);
+    expect(find.text('Sign-in'), findsOneWidget);
+    expect(find.text('Invalid mobile number or password.'), findsOneWidget);
+    expect(find.text('My leads'), findsNothing);
+  });
+
+  testWidgets('shows the credential error for a forbidden sign-in', (
+    tester,
+  ) async {
+    final api = FakeUdoApi();
+    final response = Completer<StaffSession>();
+    api.nextSignIn = response.future;
+    await tester.pumpWidget(UdoApp(api: api));
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '9000000001');
+    await tester.enterText(fields.at(1), 'test-password-only');
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    response.completeError(
+      const UdoApiException('This account cannot access this action.', 403),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Invalid mobile number or password.'), findsOneWidget);
+    expect(find.text('This account cannot access this action.'), findsNothing);
   });
 
   testWidgets('checks in to a stand and displays visit QR code', (
@@ -441,11 +515,110 @@ void main() {
       expect(find.text('Test-drive confirmation'), findsOneWidget);
       expect(find.text('Delivered'), findsOneWidget);
       expect(find.text('Opted out (IST)'), findsOneWidget);
+      expect(
+        find.text('Contact is unavailable because consent was withdrawn.'),
+        findsOneWidget,
+      );
+      for (final action in ['Call', 'Open WhatsApp']) {
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, action),
+              )
+              .onPressed,
+          isNull,
+        );
+      }
       await tester.ensureVisible(find.text('WhatsApp confirmation'));
       expect(find.text('Read'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('disables contact with lost leads without a withdrawal date', (
+    tester,
+  ) async {
+    final api = FakeUdoApi();
+    api.updatedLead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Ramesh Driver',
+      'wa_number': '+919000000010',
+      'status': 'lost',
+    });
+    await _signInAsTestStaff(tester, api);
+    await tester.tap(find.text('My leads'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ramesh Driver'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Copy number'), findsNothing);
+    expect(
+      find.text('Contact is unavailable because this lead is closed.'),
+      findsOneWidget,
+    );
+    for (final action in ['Call', 'Open WhatsApp']) {
+      expect(
+        tester
+            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, action))
+            .onPressed,
+        isNull,
+      );
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('shows unread alerts and opens the related lead', (tester) async {
+    final api = FakeUdoApi()
+      ..notifications = const [
+        StaffNotification(
+          id: 2,
+          leadId: 99,
+          type: 'test_drive_scheduled',
+          subject: 'Test drive booked',
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 1,
+          leadId: 99,
+          type: 'lead_created',
+          subject: 'New lead',
+          createdAt: null,
+          isRead: false,
+        ),
+      ];
+    await _signInAsTestStaff(tester, api);
+
+    final badge = find.descendant(
+      of: find.byTooltip('Notifications'),
+      matching: find.byType(Badge),
+    );
+    expect(tester.widget<Badge>(badge).isLabelVisible, isTrue);
+    expect(
+      find.descendant(of: badge, matching: find.text('2')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.text('New lead'), findsOneWidget);
+    await tester.tap(find.text('Test drive booked'));
+    await tester.pumpAndSettle();
+
+    expect(api.readNotices, {2});
+    expect(find.text('Test drive booking'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: badge, matching: find.text('1')),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('shows busy and network failure states, then allows retry', (
     tester,

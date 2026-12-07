@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Models\Showroom;
@@ -73,12 +74,14 @@ class TestDriveService
         ?User $actor,
         ?string $notes = null,
         ?int $availableSlotId = null,
+        ?int $assignedStaffId = null,
+        bool $assignStaff = false,
     ): TestDrive {
         if (! $showroom->active) {
             throw ValidationException::withMessages(['showroom_id' => 'Select an active showroom.']);
         }
 
-        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId): TestDrive {
+        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId, $assignedStaffId, $assignStaff): TestDrive {
             $lockedDrive = TestDrive::lockForUpdate()->findOrFail($testDrive->id);
             $lockedLead = Lead::lockForUpdate()->findOrFail($lockedDrive->lead_id);
             $slot = $availableSlotId === null ? null : TestDriveSlot::available()->lockForUpdate()->find($availableSlotId);
@@ -91,8 +94,18 @@ class TestDriveService
                 throw ValidationException::withMessages(['test_drive' => 'Completed test drives cannot be reassigned.']);
             }
 
+            $assignee = $assignStaff
+                ? $assignedStaffId
+                : ($lockedDrive->showroom_id === $showroom->id ? $lockedDrive->assigned_staff_id : null);
+            if ($assignStaff && $assignee !== null) {
+                $staff = User::testDriveAssignees()->lockForUpdate()->find($assignee);
+                if (! $staff || ($staff->role === StaffRole::ShowroomStaff && $staff->showroom_id !== $showroom->id)) {
+                    throw ValidationException::withMessages(['assigned_staff_id' => 'Select an active admin or staff member assigned to this showroom.']);
+                }
+            }
+
             if ($lockedDrive->attendance === 'no_show') {
-                return $this->createRescheduledDrive($lockedDrive, $lockedLead, $showroom, $date, $timeSlot, $actor, $notes);
+                return $this->createRescheduledDrive($lockedDrive, $lockedLead, $showroom, $date, $timeSlot, $actor, $notes, $assignee);
             }
 
             $before = [
@@ -100,6 +113,7 @@ class TestDriveService
                 'date' => $lockedDrive->date?->format('Y-m-d'),
                 'time_slot' => $lockedDrive->time_slot,
                 'notes' => $lockedDrive->notes,
+                'assigned_staff_id' => $lockedDrive->assigned_staff_id,
             ];
 
             if (! in_array($lockedLead->status, [LeadStatus::TestDriveRequested, LeadStatus::TestDriveScheduled, LeadStatus::NoShow], true)) {
@@ -111,6 +125,7 @@ class TestDriveService
             $lockedDrive->showroom_id = $showroom->id;
             $lockedDrive->date = $date;
             $lockedDrive->time_slot = $timeSlot;
+            $lockedDrive->assigned_staff_id = $assignee;
             if ($notes !== null) {
                 $lockedDrive->notes = $notes;
             }
@@ -135,6 +150,7 @@ class TestDriveService
                     'date' => $lockedDrive->date?->format('Y-m-d'),
                     'time_slot' => $lockedDrive->time_slot,
                     'notes' => $lockedDrive->notes,
+                    'assigned_staff_id' => $lockedDrive->assigned_staff_id,
                 ],
                 action: 'test_drive.scheduled',
             );
@@ -240,6 +256,7 @@ class TestDriveService
         string $timeSlot,
         ?User $actor,
         ?string $notes,
+        ?int $assignedStaffId,
     ): TestDrive {
         if ($lockedLead->status !== LeadStatus::NoShow
             || TestDrive::where('lead_id', $lockedLead->id)->whereNull('attendance')->exists()) {
@@ -255,6 +272,7 @@ class TestDriveService
             'time_slot' => $timeSlot,
             'booked_at' => CarbonImmutable::now('UTC'),
             'notes' => $notes,
+            'assigned_staff_id' => $assignedStaffId,
         ]);
 
         AuditLog::record(
@@ -266,6 +284,7 @@ class TestDriveService
                 'showroom_id' => $rescheduled->showroom_id,
                 'date' => $rescheduled->date?->format('Y-m-d'),
                 'time_slot' => $rescheduled->time_slot,
+                'assigned_staff_id' => $rescheduled->assigned_staff_id,
             ],
             action: 'test_drive.rescheduled',
         );

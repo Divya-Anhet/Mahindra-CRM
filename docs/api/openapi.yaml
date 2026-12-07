@@ -20,6 +20,78 @@ security:
   - bearerAuth: []
 
 paths:
+  /notifications:
+    get:
+      summary: List the signed-in user's notifications
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Paginated notifications with subject, event type, linked lead and test drive IDs, and read timestamp
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /notifications/unread-count:
+    get:
+      summary: Count unread notifications for the caller
+      responses:
+        '200':
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      unread_count:
+                        type: integer
+                        minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /notifications/{id}/read:
+    post:
+      summary: Mark one of the caller's notifications as read
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '204':
+          description: Marked as read
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /notifications/device:
+    put:
+      summary: Register a Firebase installation for a salesperson's current mobile session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [installation_id]
+              properties:
+                installation_id:
+                  type: string
+                  minLength: 22
+                  maxLength: 22
+      responses:
+        '204':
+          description: Installation registered
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Optional push is disabled
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
   /stands:
     get:
       summary: List active auto stands
@@ -585,6 +657,10 @@ paths:
                 time_slot:
                   type: string
                   maxLength: 64
+                assigned_staff_id:
+                  type: integer
+                  nullable: true
+                  description: Admin-only assignment. Omit to retain a same-showroom assignment, or send null to clear it.
                 notes:
                   type: string
                   nullable: true
@@ -1248,6 +1324,17 @@ components:
         attended_at_ist:
           type: string
           nullable: true
+        assigned_staff_id:
+          type: integer
+          nullable: true
+        assigned_staff:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
         recorded_by:
           type: integer
           nullable: true

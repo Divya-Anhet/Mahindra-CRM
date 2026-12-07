@@ -112,17 +112,20 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
       if (!mounted) return;
       setState(() {
         _location = position;
-        if (position == null)
+        if (position == null) {
           _error = 'Location unavailable. You can still check in.';
+        }
       });
     } on PlatformException {
-      if (mounted)
+      if (mounted) {
         setState(
           () => _error = 'Location unavailable. You can still check in.',
         );
+      }
     } on MissingPluginException {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Location unavailable on this device.');
+      }
     } finally {
       if (mounted) setState(() => _locating = false);
     }

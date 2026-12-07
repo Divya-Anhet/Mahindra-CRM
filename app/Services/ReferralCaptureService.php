@@ -31,11 +31,12 @@ class ReferralCaptureService
         string $submissionKey,
         ?string $providerId = null,
         ?CarbonImmutable $receivedAt = null,
+        bool $validateOnly = false,
     ): string {
         $hash = MobileNumber::hashForSuppression($number);
 
         try {
-            return DB::transaction(function () use ($referrer, $consent, $number, $name, $submissionKey, $providerId, $receivedAt, $hash): string {
+            return DB::transaction(function () use ($referrer, $consent, $number, $name, $submissionKey, $providerId, $receivedAt, $hash, $validateOnly): string {
                 $active = ConsentText::where('active', true)->latest('id')->lockForUpdate()->first();
                 $locked = Lead::lockForUpdate()->findOrFail($referrer->id);
                 if ($active?->id !== $consent->id || ! $this->canRefer($locked)) {
@@ -58,6 +59,10 @@ class ReferralCaptureService
                     $this->recordRejection($locked, $hash, $reason);
 
                     return 'ineligible';
+                }
+
+                if ($validateOnly) {
+                    return 'eligible';
                 }
 
                 $now = $receivedAt ?? CarbonImmutable::now('UTC');

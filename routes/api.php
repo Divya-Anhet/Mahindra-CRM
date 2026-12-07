@@ -18,6 +18,7 @@ use App\Http\Controllers\Master\StandThresholdController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\StaffNotificationController;
+use App\Http\Controllers\StaffPushDeviceController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
@@ -34,6 +35,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::post('auth/logout', [StaffTokenController::class, 'destroy'])->name('auth.logout');
         Route::get('me', [StaffTokenController::class, 'show'])->name('me');
         Route::get('notifications', [StaffNotificationController::class, 'index'])->name('notifications.index');
+        Route::get('notifications/unread-count', [StaffNotificationController::class, 'unreadCount'])->name('notifications.unread-count');
+        Route::put('notifications/device', [StaffPushDeviceController::class, 'store'])
+            ->middleware('throttle:10,1')->name('notifications.device');
         Route::post('notifications/{notification}/read', [StaffNotificationController::class, 'read'])->whereNumber('notification')->name('notifications.read');
         Route::apiResource('stands', AutoStandController::class)->only(['index', 'show'])->middleware('staff.access:view-stands');
 
@@ -61,11 +65,17 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
             Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
             Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
+        });
+
+        Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
             Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
             Route::get('leads/{lead}', [ReportingController::class, 'lead'])->name('leads.show');
             Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
             Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
             Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
+        });
+
+        Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-bonuses')->group(function () {
             Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
             Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
             Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
@@ -74,8 +84,12 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
             Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
             Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
-            Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])->name('test-drives.attendance');
-            Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])->name('leads.purchase');
+            Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])
+                ->middleware('staff.access:confirm-attendance')
+                ->name('test-drives.attendance');
+            Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])
+                ->middleware('staff.access:mark-purchase')
+                ->name('leads.purchase');
         });
     });
 });

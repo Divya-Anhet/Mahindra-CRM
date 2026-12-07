@@ -12,7 +12,11 @@ use Illuminate\Validation\ValidationException;
 
 class StaffAuthentication
 {
-    public const MOBILE_SIGN_IN_MESSAGE = 'Salespeople sign in through the mobile app.';
+    public const MOBILE_PASSWORD_TOKEN = 'phase-one';
+
+    public const MOBILE_OTP_TOKEN = 'staff-otp';
+
+    public const INVALID_CREDENTIALS_MESSAGE = 'Invalid mobile number or password.';
 
     public static function localPasswordsEnabled(): bool
     {
@@ -37,13 +41,13 @@ class StaffAuthentication
                 'user_id' => $user?->id,
             ]);
 
-            throw ValidationException::withMessages(['mobile' => 'The supplied credentials are invalid.']);
+            throw ValidationException::withMessages(['mobile' => self::INVALID_CREDENTIALS_MESSAGE]);
         }
 
         if ($forWeb && ! $user->role->supportsWebSignIn()) {
             Log::warning('auth.login.blocked', ['reason' => 'mobile_only_role', 'actor_id' => $user->id]);
 
-            throw ValidationException::withMessages(['mobile' => self::MOBILE_SIGN_IN_MESSAGE]);
+            throw ValidationException::withMessages(['mobile' => self::INVALID_CREDENTIALS_MESSAGE]);
         }
 
         Log::info('auth.login.succeeded', [

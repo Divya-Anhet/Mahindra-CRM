@@ -39,15 +39,21 @@
                         <a href="{{ route('admin.settings.show') }}" @if(request()->routeIs('admin.settings.*')) aria-current="page" @endif>
                             <x-ui.icon name="tune" /> Settings
                         </a>
+                    @endcan
+                    @can('view-all-leads-reports')
                         @foreach([
                             ['admin.leads.index', 'Leads', 'users'],
                             ['admin.funnel', 'Funnel', 'tune'],
                             ['admin.performance', 'Performance', 'stand'],
                             ['admin.referrals.tree', 'Referrals', 'users'],
-                            ['admin.bonuses.index', 'Referral bonuses', 'check'],
                         ] as [$route, $label, $icon])
                             <a href="{{ route($route) }}" @if(request()->routeIs($route)) aria-current="page" @endif><x-ui.icon :name="$icon" /> {{ $label }}</a>
                         @endforeach
+                    @endcan
+                    @can('manage-bonuses')
+                        <a href="{{ route('admin.bonuses.index') }}" @if(request()->routeIs('admin.bonuses.*')) aria-current="page" @endif>
+                            <x-ui.icon name="check" /> Referral bonuses
+                        </a>
                     @endcan
                     @can('manage-test-drives')
                         <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*')) aria-current="page" @endif>

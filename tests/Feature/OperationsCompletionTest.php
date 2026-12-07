@@ -46,6 +46,14 @@ class OperationsCompletionTest extends TestCase
         ];
         $this->post($firstLink, [...$payload, 'consent' => 0])->assertSessionHasErrors('consent');
         $this->post($firstLink, [...$payload, 'wa_number' => '9333435002'])->assertConflict();
+        $checkHeaders = ['X-UDO-Referral-Check' => '1'];
+        $this->postJson($firstLink, [...$payload, 'wa_number' => '9333435002'], $checkHeaders)
+            ->assertConflict()
+            ->assertExactJson(['message' => 'This number could not be registered for this referral.']);
+        $this->postJson($firstLink, $payload, $checkHeaders)->assertNoContent();
+        $this->assertDatabaseMissing('leads', ['wa_number' => '+919333435004']);
+        $this->get($firstLink)->assertOk()->assertDontSee($first->wa_number);
+
         $this->post($firstLink, $payload)->assertCreated();
         $this->post($firstLink, $payload)->assertOk();
         $this->post($secondLink, [...$payload, 'submission_key' => Str::uuid()->toString()])->assertConflict();
@@ -78,7 +86,7 @@ class OperationsCompletionTest extends TestCase
             'date' => now()->toDateString(), 'time_slot' => '10:30 AM', 'booked_at' => now(),
         ]);
         $this->assertDatabaseCount('bonuses', 0);
-        $this->actingAs($seller)->get(route('admin.bonuses.index'))->assertForbidden();
+        $this->actingAs($seller)->get(route('admin.bonuses.index'))->assertRedirect('/login');
         $this->actingAs($admin)->post(route('admin.test-drives.attendance', $drive), ['attendance' => 'attended'])->assertRedirect();
         $bonus = $referral->bonuses()->sole();
         $this->assertNull($bonus->amount);
@@ -114,7 +122,7 @@ class OperationsCompletionTest extends TestCase
         $notice = StaffNotification::create(['user_id' => $seller->id, 'lead_id' => $lead->id, 'type' => 'lead_created',
             'subject' => 'New lead', 'event_key' => 'new-lead:'.$lead->id]);
 
-        $this->actingAs($seller)->get(route('admin.leads.export', $lead))->assertForbidden();
+        $this->actingAs($seller)->get(route('admin.leads.export', $lead))->assertRedirect('/login');
         $this->actingAs($admin)->post(route('notifications.read', $notice->id))->assertNotFound();
         $this->get(route('admin.leads.index', ['query' => '9333435022']))->assertOk()->assertSee($lead->name);
         $this->get(route('admin.funnel'))->assertOk()->assertSee('1 leads');
@@ -127,8 +135,9 @@ class OperationsCompletionTest extends TestCase
         $this->post(route('admin.leads.anonymize', $lead), ['confirmed' => 1])->assertRedirect();
         $this->assertNull($lead->fresh()->wa_number);
         $this->assertDatabaseHas('suppressions', ['number_hash' => MobileNumber::hashForSuppression($lead->wa_number)]);
-        $this->actingAs($seller)->get(route('notifications.index'))->assertOk()->assertSee('New lead');
-        $this->post(route('notifications.read', $notice->id))->assertRedirect();
+        Sanctum::actingAs($seller);
+        $this->getJson('/api/v1/notifications')->assertOk()->assertJsonPath('data.0.subject', 'New lead');
+        $this->postJson('/api/v1/notifications/'.$notice->id.'/read')->assertNoContent();
         $this->assertNotNull($notice->fresh()->read_at);
     }
 
