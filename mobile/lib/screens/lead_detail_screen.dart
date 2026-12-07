@@ -1,17 +1,100 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_theme.dart';
 
-class LeadDetailScreen extends StatelessWidget {
-  const LeadDetailScreen({super.key, required this.lead});
+class LeadDetailScreen extends StatefulWidget {
+  const LeadDetailScreen({
+    super.key,
+    required this.lead,
+    required this.api,
+    required this.token,
+    required this.pollInterval,
+  });
 
   final LeadRecord lead;
+  final UdoApi api;
+  final String token;
+  final Duration? pollInterval;
+
+  @override
+  State<LeadDetailScreen> createState() => _LeadDetailScreenState();
+}
+
+class _LeadDetailScreenState extends State<LeadDetailScreen> {
+  late LeadRecord _lead = widget.lead;
+  Timer? _poll;
+  bool _refreshing = false;
+  bool _unavailable = false;
+  String? _error;
+
+  Future<void> _openContact(Uri uri) async {
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No app could open this contact.')),
+      );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+    final interval = widget.pollInterval;
+    if (interval != null) {
+      _poll = Timer.periodic(interval, (_) {
+        final lifecycle = WidgetsBinding.instance.lifecycleState;
+        if (ModalRoute.isCurrentOf(context) == true &&
+            (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
+          unawaited(_refresh());
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing || _unavailable) return;
+    setState(() => _refreshing = true);
+    try {
+      final latest = await widget.api.fetchLead(widget.token, widget.lead.id);
+      if (!mounted) return;
+      setState(() {
+        _lead = latest;
+        _error = null;
+      });
+    } on UdoApiException catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        if (ModalRoute.isCurrentOf(context) == true) {
+          _poll?.cancel();
+          Navigator.of(context).pop(error.message);
+        }
+        return;
+      }
+      setState(() {
+        _error = error.message;
+        _unavailable = error.status == 403 || error.status == 404;
+        if (_unavailable) _poll?.cancel();
+      });
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
 
   Future<void> _copyNumber(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: lead.waNumber));
+    await Clipboard.setData(ClipboardData(text: _lead.waNumber));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Number copied to clipboard.')),
@@ -20,10 +103,30 @@ class LeadDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_unavailable) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Lead details')),
+        body: const SafeArea(
+          child: Center(child: Text('This lead is no longer available.')),
+        ),
+      );
+    }
+
+    final lead = _lead;
     final drive = lead.testDrive;
+    final canCopy = RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(lead.waNumber);
 
     return Scaffold(
-      appBar: AppBar(title: Text(lead.name)),
+      appBar: AppBar(
+        title: Text(lead.name),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh lead',
+            onPressed: _refreshing ? null : _refresh,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -33,6 +136,10 @@ class LeadDetailScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_error != null) ...[
+                    ErrorStateCard(message: _error!, onRetry: _refresh),
+                    const SizedBox(height: UdoTheme.space4),
+                  ],
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(UdoTheme.space5),
@@ -58,11 +165,13 @@ class LeadDetailScreen extends StatelessWidget {
                           DetailRow(
                             label: 'WhatsApp number',
                             value: lead.waNumber,
-                            trailing: IconButton(
-                              tooltip: 'Copy number',
-                              onPressed: () => _copyNumber(context),
-                              icon: const Icon(Icons.copy),
-                            ),
+                            trailing: canCopy
+                                ? IconButton(
+                                    tooltip: 'Copy number',
+                                    onPressed: () => _copyNumber(context),
+                                    icon: const Icon(Icons.copy),
+                                  )
+                                : null,
                           ),
                           const Divider(color: UdoTheme.line),
                           DetailRow(
@@ -87,6 +196,34 @@ class LeadDetailScreen extends StatelessWidget {
                               value: lead.modelName!,
                             ),
                           ],
+                          if (lead.referrerName != null)
+                            DetailRow(
+                              label: 'Referred by',
+                              value: lead.referrerName!,
+                            ),
+                          if (canCopy && lead.consentWithdrawnAtIst == null)
+                            Wrap(
+                              spacing: 12,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => _openContact(
+                                    Uri(scheme: 'tel', path: lead.waNumber),
+                                  ),
+                                  icon: const Icon(Icons.call_outlined),
+                                  label: const Text('Call'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _openContact(
+                                    Uri.https(
+                                      'wa.me',
+                                      lead.waNumber.substring(1),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.chat_outlined),
+                                  label: const Text('Open WhatsApp'),
+                                ),
+                              ],
+                            ),
                           if (lead.consentGrantedAtIst != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(
@@ -94,13 +231,31 @@ class LeadDetailScreen extends StatelessWidget {
                               value: lead.consentGrantedAtIst!,
                             ),
                           ],
-                          if (lead.messageStatus != null) ...[
-                            const Divider(color: UdoTheme.line),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: UdoTheme.space4),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(UdoTheme.space5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'WhatsApp automation',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: UdoTheme.space3),
+                          if (lead.consentWithdrawnAtIst != null)
                             DetailRow(
-                              label: 'Latest WhatsApp status',
-                              value: lead.messageStatus!,
+                              label: 'Opted out (IST)',
+                              value: lead.consentWithdrawnAtIst!,
                             ),
-                          ],
+                          DetailRow(
+                            label: _messagePurpose(lead.messagePurpose),
+                            value: _deliveryStatus(lead.messageStatus),
+                          ),
                         ],
                       ),
                     ),
@@ -118,6 +273,8 @@ class LeadDetailScreen extends StatelessWidget {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             const SizedBox(height: UdoTheme.space3),
+                            if (drive.date == null || drive.timeSlot == null)
+                              const Text('Awaiting slot assignment'),
                             if (drive.showroomName != null)
                               DetailRow(
                                 label: 'Showroom',
@@ -141,6 +298,15 @@ class LeadDetailScreen extends StatelessWidget {
                                 value: drive.attendance!,
                               ),
                             ],
+                            if (drive.confirmationStatus != null) ...[
+                              const Divider(color: UdoTheme.line),
+                              DetailRow(
+                                label: 'WhatsApp confirmation',
+                                value: _deliveryStatus(
+                                  drive.confirmationStatus,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -154,4 +320,24 @@ class LeadDetailScreen extends StatelessWidget {
       ),
     );
   }
+
+  String _messagePurpose(String? purpose) => switch (purpose) {
+    'first_contact' => 'Welcome message',
+    'catalog' || 'catalog_pdf' || 'catalog_image' => 'UDO catalog',
+    'test_drive_question' => 'Test-drive invitation',
+    'test_drive_confirmation' => 'Test-drive confirmation',
+    'decline_thanks' => 'Thank-you message',
+    'faq_reply' => 'FAQ reply',
+    _ => 'Latest message',
+  };
+
+  String _deliveryStatus(String? status) => switch (status) {
+    'queued' => 'Queued',
+    'sent' => 'Sent',
+    'delivered' => 'Delivered',
+    'read' => 'Read',
+    'failed' => 'Failed',
+    null => 'No delivery status yet',
+    _ => 'Status unavailable',
+  };
 }

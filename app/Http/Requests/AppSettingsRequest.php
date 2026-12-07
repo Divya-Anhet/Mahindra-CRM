@@ -60,6 +60,9 @@ class AppSettingsRequest extends FormRequest
             'template_map' => ['nullable', 'array'],
             'template_map.*.name' => ['required', 'string', 'max:120'],
             'template_map.*.language' => ['nullable', 'string', 'max:16'],
+            'bonus_test_drive_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
+            'bonus_purchase_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
+            'retention_days' => ['nullable', 'integer', 'between:1,36500'],
         ];
     }
 

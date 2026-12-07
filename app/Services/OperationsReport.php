@@ -1,0 +1,57 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\StaffRole;
+use App\Models\Lead;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+
+class OperationsReport
+{
+    public function leads(array $filters): Builder
+    {
+        $leads = Lead::query();
+        foreach (['salesperson_id', 'stand_id', 'status', 'source'] as $field) {
+            if (isset($filters[$field])) {
+                $leads->where($field, $filters[$field]);
+            }
+        }
+        if (isset($filters['query'])) {
+            $term = '%'.strtr($filters['query'], ['%' => '\\%', '_' => '\\_', '\\' => '\\\\']).'%';
+            $leads->where(fn (Builder $query) => $query->whereLike('name', $term)->orWhereLike('wa_number', $term));
+        }
+
+        return $this->within($leads, 'created_at', $filters);
+    }
+
+    public function performance(array $filters): Builder
+    {
+        return User::select(['id', 'name', 'active'])->where('role', StaffRole::Salesperson)
+            ->when($filters['salesperson_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
+            ->withCount([
+                'visits' => fn (Builder $query) => $this->within($query, 'started_at', $filters),
+                'leads' => fn (Builder $query) => $this->within($query, 'created_at', $filters),
+                'leads as referred_count' => fn (Builder $query) => $this->within($query->where('source', 'referral'), 'created_at', $filters),
+                'leads as booked_count' => fn (Builder $query) => $query->whereHas('testDrives.confirmationMessage',
+                    fn (Builder $message) => $this->within($message->whereNotNull('sent_at'), 'sent_at', $filters)),
+                'leads as attended_count' => fn (Builder $query) => $query->whereHas('testDrives',
+                    fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
+                'leads as purchased_count' => fn (Builder $query) => $query->whereHas('purchase',
+                    fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
+            ]);
+    }
+
+    private function within(Builder $query, string $column, array $filters): Builder
+    {
+        if (isset($filters['from'])) {
+            $query->where($query->qualifyColumn($column), '>=', CarbonImmutable::parse($filters['from'], 'Asia/Kolkata')->startOfDay()->utc());
+        }
+        if (isset($filters['to'])) {
+            $query->where($query->qualifyColumn($column), '<', CarbonImmutable::parse($filters['to'], 'Asia/Kolkata')->addDay()->startOfDay()->utc());
+        }
+
+        return $query;
+    }
+}

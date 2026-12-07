@@ -1,20 +1,22 @@
-@props(['name', 'label', 'value' => null, 'type' => 'text', 'help' => null, 'span' => false])
+@props(['name', 'label', 'value' => null, 'type' => 'text', 'help' => null, 'span' => false, 'id' => null])
+
+@php($id ??= $name)
 
 <div @class(['field', 'span-all' => $span])>
-    <label for="{{ $name }}">{{ $label }}</label>
-    @php($description = trim(($help ? $name.'-help ' : '').($errors->has($name) ? $name.'-error' : '')))
+    <label for="{{ $id }}">{{ $label }}</label>
+    @php($description = trim(($help ? $id.'-help ' : '').($errors->has($name) ? $id.'-error' : '')))
     @if($type === 'textarea')
-        <textarea id="{{ $name }}" name="{{ $name }}" {{ $attributes }}
+        <textarea id="{{ $id }}" name="{{ $name }}" {{ $attributes }}
             @error($name) aria-invalid="true" @enderror
             @if($description) aria-describedby="{{ $description }}" @endif>{{ old($name, $value) }}</textarea>
     @else
-        <input id="{{ $name }}" name="{{ $name }}" type="{{ $type }}" {{ $attributes }}
+        <input id="{{ $id }}" name="{{ $name }}" type="{{ $type }}" {{ $attributes }}
             @if($type !== 'password') value="{{ old($name, $value) }}" @endif
             @error($name) aria-invalid="true" @enderror
             @if($description) aria-describedby="{{ $description }}" @endif>
     @endif
     @if($help)
-        <small id="{{ $name }}-help">{{ $help }}</small>
+        <small id="{{ $id }}-help">{{ $help }}</small>
     @endif
-    <x-ui.field-error :name="$name" />
+    <x-ui.field-error :name="$name" :id="$id" />
 </div>

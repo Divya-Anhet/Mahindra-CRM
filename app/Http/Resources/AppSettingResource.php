@@ -13,6 +13,9 @@ class AppSettingResource extends JsonResource
         return [
             'whatsapp_waba_ids' => $this->whatsapp_waba_ids ?? [],
             'template_map' => $this->template_map ?? [],
+            'bonus_test_drive_amount' => $this->bonus_test_drive_amount,
+            'bonus_purchase_amount' => $this->bonus_purchase_amount,
+            'retention_days' => $this->retention_days,
             'updated_at' => $this->updated_at?->toIso8601String(),
             'updated_at_ist' => DisplayTime::format($this->updated_at),
         ];

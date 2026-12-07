@@ -5,19 +5,25 @@ use App\Http\Controllers\Api\StaffTokenController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
 use App\Http\Controllers\Api\WhatsAppWebhookController;
+use App\Http\Controllers\Auth\StaffOtpController;
 use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
+use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\CatalogAssetController;
 use App\Http\Controllers\Master\LeadPurchaseController;
+use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\VehicleModelController;
+use App\Http\Controllers\StaffNotificationController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::post('auth/login', [StaffTokenController::class, 'store'])->middleware('throttle:staff-sign-in')->name('auth.login');
+    Route::post('auth/otp/request', [StaffOtpController::class, 'requestCode'])->middleware('throttle:staff-otp-request')->name('auth.otp.request');
+    Route::post('auth/otp/verify', [StaffOtpController::class, 'verify'])->middleware('throttle:staff-otp-verify')->name('auth.otp.verify');
 
     Route::get('webhooks/whatsapp', [WhatsAppWebhookController::class, 'verify'])->name('webhooks.whatsapp.verify');
     Route::post('webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])
@@ -27,6 +33,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     Route::middleware(['auth:sanctum', 'staff.active'])->group(function () {
         Route::post('auth/logout', [StaffTokenController::class, 'destroy'])->name('auth.logout');
         Route::get('me', [StaffTokenController::class, 'show'])->name('me');
+        Route::get('notifications', [StaffNotificationController::class, 'index'])->name('notifications.index');
+        Route::post('notifications/{notification}/read', [StaffNotificationController::class, 'read'])->whereNumber('notification')->name('notifications.read');
         Route::apiResource('stands', AutoStandController::class)->only(['index', 'show'])->middleware('staff.access:view-stands');
 
         Route::middleware('staff.access:field-capture')->group(function () {
@@ -53,6 +61,14 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
             Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
             Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
+            Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+            Route::get('leads/{lead}', [ReportingController::class, 'lead'])->name('leads.show');
+            Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
+            Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
+            Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
+            Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
+            Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
+            Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
         });
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {

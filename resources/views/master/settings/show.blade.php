@@ -1,12 +1,11 @@
 @extends('layouts.contentNavbarLayout')
 
-@section('title', 'WhatsApp settings')
+@section('title', 'Workspace settings')
 
 @section('content')
     <div class="page-heading">
         <div>
-            <h1>WhatsApp settings</h1>
-            <p>Configure Meta WABA identifiers and template mappings without code deployment.</p>
+            <h1>Workspace settings</h1>
         </div>
     </div>
 
@@ -48,8 +47,17 @@
                 </div>
             @endforeach
 
+            <h2>Referral bonus amounts</h2>
+            <div class="form-grid">
+                <x-ui.input name="bonus_test_drive_amount" label="Attendance bonus (INR)" :value="$settings->bonus_test_drive_amount"
+                    type="number" min="0" step="0.01" help="Leave blank until the client confirms the amount." />
+                <x-ui.input name="bonus_purchase_amount" label="Purchase bonus (INR)" :value="$settings->bonus_purchase_amount"
+                    type="number" min="0" step="0.01" />
+            </div>
+            <x-ui.input name="retention_days" label="Inactive lead retention (days)" :value="$settings->retention_days"
+                type="number" min="1" max="36500" help="Enter the approved period. Records are reviewed before a retention run." />
             <div class="actions">
-                <button class="btn" type="submit">Save WhatsApp settings</button>
+                <button class="btn" type="submit">Save settings</button>
             </div>
         </form>
     </section>

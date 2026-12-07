@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Models\Showroom;
 use App\Models\TestDrive;
+use App\Models\TestDriveSlot;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -69,16 +70,22 @@ class TestDriveService
         Showroom $showroom,
         string $date,
         string $timeSlot,
-        User $actor,
+        ?User $actor,
         ?string $notes = null,
+        ?int $availableSlotId = null,
     ): TestDrive {
         if (! $showroom->active) {
             throw ValidationException::withMessages(['showroom_id' => 'Select an active showroom.']);
         }
 
-        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes): TestDrive {
+        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId): TestDrive {
             $lockedDrive = TestDrive::lockForUpdate()->findOrFail($testDrive->id);
             $lockedLead = Lead::lockForUpdate()->findOrFail($lockedDrive->lead_id);
+            $slot = $availableSlotId === null ? null : TestDriveSlot::available()->lockForUpdate()->find($availableSlotId);
+            if ($availableSlotId !== null && ($slot === null || $lockedDrive->showroom_id !== null
+                || $slot->showroom_id !== $showroom->id || $slot->date->toDateString() !== $date || $slot->time_slot !== $timeSlot)) {
+                throw ValidationException::withMessages(['time_slot' => 'This test-drive slot is no longer available.']);
+            }
 
             if ($lockedDrive->attendance === 'attended') {
                 throw ValidationException::withMessages(['test_drive' => 'Completed test drives cannot be reassigned.']);
@@ -109,6 +116,11 @@ class TestDriveService
             }
             $slotChanged = $lockedDrive->isDirty(['showroom_id', 'date', 'time_slot']);
             $lockedDrive->save();
+            if ($slot !== null) {
+                $slot->update(['test_drive_id' => $lockedDrive->id]);
+            } elseif ($slotChanged) {
+                TestDriveSlot::where('test_drive_id', $lockedDrive->id)->update(['test_drive_id' => null]);
+            }
 
             if ($slotChanged || $lockedDrive->confirmationMessage?->status === 'failed' || $lockedDrive->confirmation_message_id === null) {
                 $this->queueConfirmation($lockedDrive, $lockedLead);
@@ -129,6 +141,31 @@ class TestDriveService
 
             return $lockedDrive->refresh();
         }, 3);
+    }
+
+    public function assignFixedNextDay(TestDrive $drive): void
+    {
+        $requested = $drive->booked_at->copy()->timezone('Asia/Kolkata')->addDay();
+        $slot = TestDriveSlot::available()
+            ->where('showroom_id', (int) config('udo.fixed_booking_showroom_id'))
+            ->where('date', $requested->toDateString())->where('time_slot', $requested->format('H:i'))->first();
+        if ($slot !== null) {
+            $this->assignAvailableSlot($drive, $slot);
+        }
+    }
+
+    public function assignAvailableSlot(TestDrive $drive, TestDriveSlot $slot): bool
+    {
+        if ($slot->showroom === null) {
+            return false;
+        }
+        try {
+            $this->assignOrConfirm($drive, $slot->showroom, $slot->date->toDateString(), $slot->time_slot, null, availableSlotId: $slot->id);
+
+            return true;
+        } catch (ValidationException) {
+            return false;
+        }
     }
 
     public function recordAttendance(
@@ -201,7 +238,7 @@ class TestDriveService
         Showroom $showroom,
         string $date,
         string $timeSlot,
-        User $actor,
+        ?User $actor,
         ?string $notes,
     ): TestDrive {
         if ($lockedLead->status !== LeadStatus::NoShow

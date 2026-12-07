@@ -27,6 +27,7 @@ class _StaffScreenState extends State<StaffScreen> {
   String? _error;
   bool _working = false;
   bool _showPassword = false;
+  String? _codeMobile;
 
   @override
   void dispose() {
@@ -45,11 +46,23 @@ class _StaffScreenState extends State<StaffScreen> {
     });
 
     try {
-      final session = await widget.api.signIn(normalized, _password.text);
+      if (UdoApi.otpSignInEnabled && _codeMobile != normalized) {
+        await widget.api.requestSignInCode(normalized);
+        if (!mounted) return;
+        _password.clear();
+        setState(() => _codeMobile = normalized);
+        return;
+      }
+      final session = UdoApi.otpSignInEnabled
+          ? await widget.api.verifySignInCode(normalized, _password.text)
+          : await widget.api.signIn(normalized, _password.text);
       if (!mounted) return;
       _password.clear();
       _showPassword = false;
-      setState(() => _session = session);
+      setState(() {
+        _codeMobile = null;
+        _session = session;
+      });
     } on UdoApiException catch (error) {
       if (mounted) setState(() => _error = error.message);
     } finally {
@@ -142,7 +155,9 @@ class _StaffScreenState extends State<StaffScreen> {
       const SizedBox(height: UdoTheme.space3),
       if (widget.api.isConfigured) ...[
         const Text(
-          'Use your staff mobile number and password.',
+          UdoApi.otpSignInEnabled
+              ? 'Use the sign-in code sent to your staff mobile number.'
+              : 'Use your staff mobile number and password.',
           style: TextStyle(color: UdoTheme.muted),
         ),
         const SizedBox(height: UdoTheme.space5),
@@ -182,31 +197,49 @@ class _StaffScreenState extends State<StaffScreen> {
               },
             ),
             const SizedBox(height: UdoTheme.space4),
-            TextFormField(
-              controller: _password,
-              obscureText: !_showPassword,
-              autofillHints: const [AutofillHints.password],
-              textInputAction: TextInputAction.done,
-              onFieldSubmitted: (_) => _signIn(),
-              decoration: InputDecoration(
-                labelText: 'Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-                suffixIcon: IconButton(
-                  tooltip: _showPassword ? 'Hide password' : 'Show password',
-                  onPressed: () =>
-                      setState(() => _showPassword = !_showPassword),
-                  icon: Icon(
-                    _showPassword ? Icons.visibility_off : Icons.visibility,
+            if (!UdoApi.otpSignInEnabled || _codeMobile != null)
+              TextFormField(
+                controller: _password,
+                obscureText: !_showPassword,
+                keyboardType: UdoApi.otpSignInEnabled
+                    ? TextInputType.number
+                    : null,
+                autofillHints: const [
+                  UdoApi.otpSignInEnabled
+                      ? AutofillHints.oneTimeCode
+                      : AutofillHints.password,
+                ],
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _signIn(),
+                decoration: InputDecoration(
+                  labelText: UdoApi.otpSignInEnabled
+                      ? 'Six-digit code'
+                      : 'Password',
+                  prefixIcon: const Icon(Icons.lock_outline),
+                  suffixIcon: IconButton(
+                    tooltip: _showPassword ? 'Hide password' : 'Show password',
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                    icon: Icon(
+                      _showPassword ? Icons.visibility_off : Icons.visibility,
+                    ),
                   ),
                 ),
+                validator: (value) {
+                  if (UdoApi.otpSignInEnabled) {
+                    if (_codeMobile !=
+                        UdoApi.normalizeStaffMobile(_mobile.text))
+                      return null;
+                    return RegExp(r'^\d{6}$').hasMatch(value ?? '')
+                        ? null
+                        : 'Enter the six-digit code.';
+                  }
+                  if ((value ?? '').isEmpty) {
+                    return 'Enter your password.';
+                  }
+                  return null;
+                },
               ),
-              validator: (value) {
-                if ((value ?? '').isEmpty) {
-                  return 'Enter your password.';
-                }
-                return null;
-              },
-            ),
             const SizedBox(height: UdoTheme.space5),
             FilledButton(
               onPressed: _working ? null : _signIn,
@@ -219,8 +252,22 @@ class _StaffScreenState extends State<StaffScreen> {
                         Text('Signing in…'),
                       ],
                     )
-                  : const Text('Sign in'),
+                  : Text(
+                      UdoApi.otpSignInEnabled && _codeMobile == null
+                          ? 'Send code'
+                          : 'Sign in',
+                    ),
             ),
+            if (UdoApi.otpSignInEnabled && _codeMobile != null)
+              TextButton(
+                onPressed: _working
+                    ? null
+                    : () => setState(() {
+                        _password.clear();
+                        _codeMobile = null;
+                      }),
+                child: const Text('Request a new code'),
+              ),
           ],
         ),
       ),

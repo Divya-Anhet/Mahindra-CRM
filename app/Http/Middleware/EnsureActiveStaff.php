@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\StaffAuthentication;
+use App\Services\StaffOtp;
 use Closure;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -14,7 +15,12 @@ class EnsureActiveStaff
     {
         $user = $request->user();
 
-        if (StaffAuthentication::localPasswordsEnabled() && $user->canSignIn()) {
+        $token = $user->currentAccessToken();
+        $verifiedOtp = $request->hasSession()
+            ? $request->session()->get('staff_auth_mode') === 'otp'
+            : $token instanceof PersonalAccessToken && $token->name === 'staff-otp';
+
+        if ($user->canSignIn() && (StaffAuthentication::localPasswordsEnabled() || (StaffOtp::enabled() && $verifiedOtp))) {
             $response = $next($request);
             $response->headers->set('Cache-Control', 'no-store, private');
 
@@ -26,8 +32,6 @@ class EnsureActiveStaff
 
             return redirect()->route('login');
         }
-
-        $token = $user->currentAccessToken();
 
         if ($token instanceof PersonalAccessToken) {
             $token->delete();

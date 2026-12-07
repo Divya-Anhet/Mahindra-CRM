@@ -22,6 +22,9 @@ class UdoApi {
 
   static const _timeout = Duration(seconds: 15);
   static const _localHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
+  static const _stagingAccess = String.fromEnvironment('UDO_STAGING_ACCESS');
+  static const otpSignInEnabled =
+      String.fromEnvironment('UDO_AUTH_MODE') == 'otp';
 
   static String? normalizeStaffMobile(String raw) {
     final cleaned = raw.trim().replaceAll(RegExp(r'[\s\-()]+'), '');
@@ -70,12 +73,56 @@ class UdoApi {
     }
   }
 
+  Future<void> requestSignInCode(String mobile) async {
+    await _request(
+      'POST',
+      'auth/otp/request',
+      body: {'mobile': mobile},
+      allowedStatuses: const {HttpStatus.accepted},
+    );
+  }
+
+  Future<StaffSession> verifySignInCode(String mobile, String code) async {
+    final payload = await _request(
+      'POST',
+      'auth/otp/verify',
+      body: {'mobile': mobile, 'otp': code},
+    );
+    try {
+      return StaffSession.fromJson(payload!['data'] as Map<String, dynamic>);
+    } on TypeError {
+      throw const UdoApiException('The server returned an invalid response.');
+    }
+  }
+
   Future<void> signOut(String token) async {
     try {
       await _request('POST', 'auth/logout', token: token);
     } on UdoApiException catch (error) {
       if (error.status != HttpStatus.unauthorized) rethrow;
     }
+  }
+
+  Future<PaginatedResult<StaffNotification>> fetchNotifications(
+    String token, {
+    int page = 1,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'notifications',
+      token: token,
+      query: {'page': '$page'},
+    );
+    return _parsePaginated(payload!, StaffNotification.fromJson);
+  }
+
+  Future<void> readNotification(String token, int id) async {
+    await _request(
+      'POST',
+      'notifications/$id/read',
+      token: token,
+      allowedStatuses: const {HttpStatus.noContent},
+    );
   }
 
   Future<PaginatedResult<AutoStand>> fetchStands(
@@ -110,10 +157,18 @@ class UdoApi {
     String token,
     int standId, {
     String? notes,
+    int? observedCount,
+    double? latitude,
+    double? longitude,
   }) async {
     final body = <String, dynamic>{};
     if (notes != null && notes.trim().isNotEmpty) {
       body['notes'] = notes.trim();
+    }
+    if (observedCount != null) body['observed_count'] = observedCount;
+    if (latitude != null && longitude != null) {
+      body['lat'] = latitude;
+      body['lng'] = longitude;
     }
 
     final payload = await _request(
@@ -206,7 +261,11 @@ class UdoApi {
 
   Future<LeadRecord> fetchLead(String token, int leadId) async {
     final payload = await _request('GET', 'leads/$leadId', token: token);
-    return LeadRecord.fromJson(payload!['data'] as Map<String, dynamic>);
+    try {
+      return LeadRecord.fromJson(payload?['data'] as Map<String, dynamic>);
+    } on TypeError {
+      throw const UdoApiException('The server returned an invalid response.');
+    }
   }
 
   PaginatedResult<T> _parsePaginated<T>(
@@ -258,6 +317,9 @@ class UdoApi {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
 
+      if (kDebugMode && uri.scheme == 'https' && _stagingAccess.isNotEmpty) {
+        request.headers.set('X-UDO-Staging-Access', _stagingAccess);
+      }
       if (token != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
