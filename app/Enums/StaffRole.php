@@ -15,10 +15,15 @@ enum StaffRole: string
             : [self::Admin, self::Salesperson];
     }
 
+    public function supportsWebSignIn(): bool
+    {
+        return $this !== self::Salesperson;
+    }
+
     public function label(): string
     {
         return match ($this) {
-            self::Admin => 'Admin / manager',
+            self::Admin => 'Admin',
             self::Salesperson => 'Salesperson',
             self::ShowroomStaff => 'Showroom staff',
         };

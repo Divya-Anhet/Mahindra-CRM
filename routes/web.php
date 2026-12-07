@@ -24,7 +24,7 @@ Route::middleware('guest')->group(function () {
     Route::post('login', [StaffSessionController::class, 'store'])->middleware('throttle:staff-sign-in');
 });
 
-Route::middleware(['auth:web', 'staff.active'])->group(function () {
+Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     Route::view('/', 'dashboard')->name('dashboard');
     Route::post('logout', [StaffSessionController::class, 'destroy'])->name('logout');
 
