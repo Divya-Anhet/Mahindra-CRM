@@ -11,16 +11,17 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureActiveStaff
 {
-    public function handle(Request $request, Closure $next): Response
+    public function handle(Request $request, Closure $next, ?string $channel = null): Response
     {
         $user = $request->user();
 
-        $token = $user->currentAccessToken();
-        $verifiedOtp = $request->hasSession()
-            ? $request->session()->get('staff_auth_mode') === 'otp'
-            : $token instanceof PersonalAccessToken && $token->name === 'staff-otp';
+        if (StaffAuthentication::localPasswordsEnabled() && $user->canSignIn()) {
+            if ($channel === 'web' && ! $user->role->supportsWebSignIn()) {
+                StaffAuthentication::endWebSession($request);
 
-        if ($user->canSignIn() && (StaffAuthentication::localPasswordsEnabled() || (StaffOtp::enabled() && $verifiedOtp))) {
+                return redirect()->route('login')->withErrors(['mobile' => StaffAuthentication::MOBILE_SIGN_IN_MESSAGE]);
+            }
+
             $response = $next($request);
             $response->headers->set('Cache-Control', 'no-store, private');
 

@@ -36,7 +36,7 @@ Route::middleware('guest')->group(function () {
     Route::post('login/otp/verify', [StaffOtpController::class, 'verify'])->middleware('throttle:staff-otp-verify')->name('login.otp.verify');
 });
 
-Route::middleware(['auth:web', 'staff.active'])->group(function () {
+Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     Route::view('/', 'dashboard')->name('dashboard');
     Route::post('logout', [StaffSessionController::class, 'destroy'])->name('logout');
     Route::get('notifications', [StaffNotificationController::class, 'index'])->name('notifications.index');

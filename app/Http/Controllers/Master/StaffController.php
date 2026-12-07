@@ -50,7 +50,7 @@ class StaffController extends Controller
 
         return $request->routeIs('api.*')
             ? (new StaffResource($user))->response()->setStatusCode(201)
-            : redirect()->route('admin.users.index')->with('success', 'Staff user created.');
+            : redirect()->route('admin.users.index')->with('success', 'User created.');
     }
 
     public function update(StaffRequest $request, User $user, StaffManagement $staff)
@@ -64,9 +64,9 @@ class StaffController extends Controller
         if ($request->user()->is($user) && $user->wasChanged(User::SESSION_FIELDS)) {
             StaffAuthentication::endWebSession($request);
 
-            return redirect()->route('login')->with('success', 'Staff user updated. Sign in again.');
+            return redirect()->route('login')->with('success', 'User updated. Sign in again.');
         }
 
-        return redirect()->route('admin.users.index')->with('success', 'Staff user updated.');
+        return redirect()->route('admin.users.index')->with('success', 'User updated.');
     }
 }

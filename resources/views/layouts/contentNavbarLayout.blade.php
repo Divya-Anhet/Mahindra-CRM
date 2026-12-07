@@ -13,7 +13,7 @@
         <div class="app-shell">
             <aside class="staff-sidebar">
                 <a class="brand" href="{{ route('dashboard') }}">CAI Mahindra<span>UDO</span></a>
-                <nav class="side-nav" aria-label="Staff navigation">
+                <nav class="side-nav" aria-label="Main navigation">
                     <a href="{{ route('dashboard') }}" @if(request()->routeIs('dashboard')) aria-current="page" @endif>
                         <x-ui.icon name="home" /> Overview
                     </a>
@@ -58,9 +58,8 @@
             </aside>
             <div class="app-body">
                 <header class="workspace-header">
-                    <span class="workspace-label">Staff workspace</span>
+                    <span class="workspace-label">{{ auth()->user()->role->label() }}</span>
                     <div class="workspace-actions">
-                        <span class="workspace-role">{{ auth()->user()->role->label() }}</span>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button class="btn btn-outline" type="submit"><x-ui.icon name="logout" /> Sign out</button>

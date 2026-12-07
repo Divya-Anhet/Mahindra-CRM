@@ -1,11 +1,11 @@
 @extends('layouts.contentNavbarLayout')
 
-@section('title', 'Staff dashboard')
+@section('title', auth()->user()->role->label())
 
 @section('content')
     <div class="page-heading">
         <div>
-            <h1>Staff dashboard</h1>
+            <h1>@yield('title')</h1>
             <p>Welcome, {{ auth()->user()->name }}.</p>
         </div>
     </div>
@@ -28,7 +28,7 @@
                     @foreach([
                         ['admin.stands.index', 'Auto stands', 'stand'],
                         ['admin.showrooms.index', 'Showrooms', 'building'],
-                        ['admin.users.index', 'Staff users', 'users'],
+                        ['admin.users.index', 'Users', 'users'],
                         ['admin.stand-thresholds.show', 'Stand thresholds', 'tune'],
                         ['admin.models.index', 'Models & catalog', 'check'],
                         ['admin.settings.show', 'WhatsApp settings', 'tune'],

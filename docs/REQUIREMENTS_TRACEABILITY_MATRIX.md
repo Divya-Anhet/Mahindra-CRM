@@ -195,6 +195,9 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ROL-021 | §04, pp. 3–4 | Allow only admins to delete a lead on request and audit the action. | M | 5 | Planned | — | Not run | Retention and reward history preservation. |
 | ROL-022 | §04, pp. 3–4 | Accept only valid, unexpired QR tokens for unauthenticated public users. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified GET and POST return 410 for expired, revoked, tampered, inactive staff/stand, and ended visit. |
 | ROL-023 | §04, pp. 3–4 | Accept only valid, unexpired referral tokens for unauthenticated public users. | M | 4 | Planned | — | Not run | Check GET and mutations. |
+| ROL-024 | §03, pp. 2–3 (Figure 1); §07.1 and §07.3, pp. 7–8; project owner instruction | Restrict salesperson staff sign-in and profile access to the mobile API; deny existing salesperson browser sessions. | M | 1 | Partial | AUTH, ACCESS, WEB, FL | Synthetic credential check passed for web denial and mobile credential verification. HTTP checks passed for existing browser sessions at the dashboard and admin routes. DB-backed assertions in [StaffAuthenticationTest](../tests/Feature/StaffAuthenticationTest.php). | Full mobile token issuance regression awaits isolated MySQL configuration. |
+| ROL-025 | §04, pp. 3–4; project owner instruction | Standalone permissions matrix in the admin web app. | M | 1 | Withdrawn | — | Removed at the project owner's request. | User role assignment is managed through Users. |
+| ROL-026 | §04, p. 4; project owner instruction; ROL-009, ROL-012, ROL-015 | Editable showroom permissions in the admin web app. | M | 3 | Withdrawn | — | Removed at the project owner's request. | Showroom access follows the existing deployment flag and record scope. |
 
 ## End-to-end business flows
 

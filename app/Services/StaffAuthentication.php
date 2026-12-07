@@ -12,12 +12,14 @@ use Illuminate\Validation\ValidationException;
 
 class StaffAuthentication
 {
+    public const MOBILE_SIGN_IN_MESSAGE = 'Salespeople sign in through the mobile app.';
+
     public static function localPasswordsEnabled(): bool
     {
         return app()->environment(['local', 'testing']) && config('udo.auth_mode') === 'local-password';
     }
 
-    public function verify(array $credentials): User
+    public function verify(array $credentials, bool $forWeb = false): User
     {
         if (! self::localPasswordsEnabled()) {
             Log::warning('auth.login.blocked', ['reason' => 'local_passwords_disabled']);
@@ -36,6 +38,12 @@ class StaffAuthentication
             ]);
 
             throw ValidationException::withMessages(['mobile' => 'The supplied credentials are invalid.']);
+        }
+
+        if ($forWeb && ! $user->role->supportsWebSignIn()) {
+            Log::warning('auth.login.blocked', ['reason' => 'mobile_only_role', 'actor_id' => $user->id]);
+
+            throw ValidationException::withMessages(['mobile' => self::MOBILE_SIGN_IN_MESSAGE]);
         }
 
         Log::info('auth.login.succeeded', [

@@ -70,7 +70,6 @@ small, .muted { color: var(--muted); }
 }
 .workspace-label { font-weight: 700; }
 .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s4); }
-.workspace-role { color: var(--muted); }
 .guest-header { padding: 1.1rem max(1rem, calc((100vw - 72rem) / 2)); border-block-start: 3px solid var(--accent); }
 .guest-header .brand span { color: var(--accent); }
 .main-content { max-width: 84rem; margin-inline: auto; padding: clamp(1.2rem, 4vw, 3rem); }
@@ -199,8 +198,6 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
     .side-nav .icon { width: 1rem; height: 1rem; }
 }
 @media (max-width: 43rem) {
-    .workspace-label { display: none; }
-    .workspace-actions { width: 100%; justify-content: space-between; }
     .auth-layout { grid-template-columns: minmax(0, 1fr); }
     .auth-aside { min-height: 8rem; }
     .auth-aside p { font-size: 2rem; }

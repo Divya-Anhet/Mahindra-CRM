@@ -20,7 +20,7 @@ class StaffSessionController extends Controller
 
     public function store(StaffLoginRequest $request, StaffAuthentication $authentication): RedirectResponse
     {
-        Auth::guard('web')->login($authentication->verify($request->validated()));
+        Auth::guard('web')->login($authentication->verify($request->validated(), forWeb: true));
         $request->session()->regenerate();
 
         return redirect()->intended(route('dashboard'));

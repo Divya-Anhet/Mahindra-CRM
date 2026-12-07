@@ -139,9 +139,36 @@ class StaffAuthenticationTest extends TestCase
             'password' => self::PASSWORD,
         ])->assertRedirect('/admin/users');
         $this->assertAuthenticated();
-        $this->get('/admin/users')->assertOk()->assertSee('Staff users');
+        $this->get('/admin/users')
+            ->assertOk()
+            ->assertSee('<h1>Users</h1>', false)
+            ->assertSee('<span class="workspace-label">Admin</span>', false)
+            ->assertDontSee('Staff users');
+        $this->get('/')
+            ->assertOk()
+            ->assertSee('<h1>Admin</h1>', false)
+            ->assertDontSee('Staff dashboard');
         $this->post('/logout')->assertRedirect('/login');
         $this->assertGuest();
+    }
+
+    public function test_salesperson_uses_mobile_sign_in_and_cannot_open_the_web_dashboard(): void
+    {
+        $salesperson = $this->staff();
+        $credentials = ['mobile' => self::MOBILE, 'password' => self::PASSWORD];
+
+        $this->from('/login')->post('/login', $credentials)
+            ->assertRedirect('/login')
+            ->assertSessionHasErrors(['mobile' => 'Salespeople sign in through the mobile app.']);
+        $this->assertGuest('web');
+
+        $this->actingAs($salesperson, 'web')->get('/')
+            ->assertRedirect('/login');
+        $this->assertGuest('web');
+
+        $this->postJson('/api/v1/auth/login', $credentials)
+            ->assertOk()
+            ->assertJsonPath('data.user.role', 'salesperson');
     }
 
     public function test_local_bootstrap_creates_one_administrator_with_no_seeded_password(): void
