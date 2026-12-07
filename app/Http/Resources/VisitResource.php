@@ -29,6 +29,9 @@ class VisitResource extends JsonResource
             'duration_minutes' => intdiv($durationSeconds, 60),
             'leads_count' => (int) ($this->leads_count ?? 0),
             'notes' => $this->notes,
+            'observed_count' => $this->observed_count,
+            'lat' => $this->lat,
+            'lng' => $this->lng,
         ];
     }
 }

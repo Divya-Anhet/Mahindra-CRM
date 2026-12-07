@@ -23,6 +23,7 @@ class AdminLeadController extends Controller
         $lead->load([
             'stand:id,name,locality',
             'salesperson:id,name',
+            'referrer:id,name',
             'model:id,code,display_name',
             'consents',
             'testDrives.showroom:id,name,address',

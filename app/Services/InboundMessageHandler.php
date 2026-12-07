@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\LeadStatus;
 use App\Models\Lead;
 use App\Models\MessageLog;
+use App\Models\TestDriveSlot;
 use App\Models\VehicleModel;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,16 @@ class InboundMessageHandler
         }
 
         $lead = Lead::where('wa_number', $normalized)->first();
+        if ($type === 'text' && is_string($payload['text'] ?? null) && str_starts_with($payload['text'], 'Mahindra UDO referral ')) {
+            if (MessageLog::where('direction', 'in')->where('provider_id', $providerMessageId)->exists()) {
+                return 'duplicate_provider_id';
+            }
+
+            return app(WhatsAppReferralService::class)->accept($normalized, $payload['text'], $providerMessageId, $receivedAt)
+                ? 'referral_captured'
+                : 'unknown_lead';
+        }
+
         if ($lead === null) {
             Log::info('whatsapp.inbound.unknown_lead', [
                 'provider_id' => $providerMessageId,
@@ -84,7 +95,20 @@ class InboundMessageHandler
                     return 'ignored';
                 }
 
+                if ($type === 'text' && $receivedAt !== null && app(TemplateRegistry::class)->managesFirstContactApproval()) {
+                    $welcome = $this->outbound->queueFirstContact($lockedLead);
+                    if ($welcome?->wasRecentlyCreated) {
+                        return 'first_contact_queued';
+                    }
+                }
+
                 if ($lockedLead->status === LeadStatus::WhatsappSent) {
+                    if ($this->valueFrom($payload) === 'open_udo_menu') {
+                        $this->outbound->queueModelMenu($lockedLead);
+
+                        return 'vehicle_menu_requested';
+                    }
+
                     $model = $this->resolveSelectedModel($payload);
                     if ($model === null) {
                         Log::info('whatsapp.inbound.unrecognized_model_reply', [
@@ -113,7 +137,12 @@ class InboundMessageHandler
                     $decision = $this->resolveYesNo($payload);
 
                     if ($decision === 'yes') {
-                        $this->testDrives->requestFromInbound($lockedLead);
+                        $drive = $this->testDrives->requestFromInbound($lockedLead);
+                        match (config('udo.slot_strategy')) {
+                            'fixed_next_day' => $this->testDrives->assignFixedNextDay($drive),
+                            'driver_picked' => $this->outbound->queueTestDriveSlots($lockedLead->refresh(), "test_drive_slots:{$drive->id}"),
+                            default => null,
+                        };
 
                         return 'test_drive_requested';
                     }
@@ -128,6 +157,21 @@ class InboundMessageHandler
                         return 'test_drive_declined';
                     }
 
+                }
+
+                if ($lockedLead->status === LeadStatus::TestDriveRequested && config('udo.slot_strategy') === 'driver_picked'
+                    && $type === 'interactive' && preg_match('/\Aslot_select:([1-9][0-9]{0,17})\z/', $this->valueFrom($payload), $selection)) {
+                    $drive = $lockedLead->testDrives()->whereNull('attendance')->latest('id')->first();
+                    if ($drive === null || $drive->showroom_id !== null) {
+                        return 'ignored';
+                    }
+                    $slot = TestDriveSlot::available()->find((int) $selection[1]);
+                    if ($slot !== null && $this->testDrives->assignAvailableSlot($drive, $slot)) {
+                        return 'test_drive_slot_selected';
+                    }
+                    $this->outbound->queueTestDriveSlots($lockedLead, 'test_drive_slots:'.hash('sha256', $providerMessageId));
+
+                    return 'test_drive_slot_unavailable';
                 }
 
                 if ($type === 'text' && $this->outbound->queueFaq($lockedLead, $providerMessageId, (string) ($payload['text'] ?? ''))) {
@@ -175,6 +219,23 @@ class InboundMessageHandler
      */
     private function resolveSelectedModel(array $payload): ?VehicleModel
     {
+        $raw = $this->valueFrom($payload);
+        if ($raw === '') {
+            return null;
+        }
+
+        $candidate = str_contains($raw, ':') ? trim(substr($raw, strpos($raw, ':') + 1)) : $raw;
+
+        return VehicleModel::where('active', true)
+            ->where(function ($query) use ($candidate): void {
+                $query->whereRaw('LOWER(code) = ?', [strtolower($candidate)])
+                    ->orWhereRaw('LOWER(display_name) = ?', [strtolower($candidate)]);
+            })
+            ->first();
+    }
+
+    private function valueFrom(array $payload): string
+    {
         $raw = $payload['list_reply_id']
             ?? $payload['button_id']
             ?? $payload['model_code']
@@ -183,21 +244,7 @@ class InboundMessageHandler
             ?? $payload['text']
             ?? '';
 
-        if (! is_string($raw) || trim($raw) === '') {
-            return null;
-        }
-
-        $candidate = trim($raw);
-        if (str_contains($candidate, ':')) {
-            $candidate = trim(substr($candidate, strpos($candidate, ':') + 1));
-        }
-
-        return VehicleModel::where('active', true)
-            ->where(function ($query) use ($candidate): void {
-                $query->whereRaw('LOWER(code) = ?', [strtolower($candidate)])
-                    ->orWhereRaw('LOWER(display_name) = ?', [strtolower($candidate)]);
-            })
-            ->first();
+        return is_string($raw) ? trim($raw) : '';
     }
 
     /**

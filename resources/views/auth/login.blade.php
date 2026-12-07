@@ -33,6 +33,21 @@
                     </div>
                     <button class="btn form-submit" type="submit">Sign in <x-ui.icon name="right" /></button>
                 </form>
+            @elseif($otpEnabled)
+                <form method="POST" action="{{ route('login.otp.request') }}">
+                    @csrf
+                    <x-ui.input name="mobile" label="Staff mobile number" type="tel" autocomplete="username"
+                        :value="session('staff_otp_mobile')" maxlength="20" required />
+                    <button class="btn form-submit" type="submit">Send code</button>
+                </form>
+                @if(session('staff_otp_mobile'))
+                    <form method="POST" action="{{ route('login.otp.verify') }}" style="margin-block-start: var(--s4);">
+                        @csrf
+                        <input type="hidden" name="mobile" value="{{ session('staff_otp_mobile') }}">
+                        <x-ui.input name="otp" label="Six-digit code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="6" required />
+                        <button class="btn form-submit" type="submit">Verify and sign in</button>
+                    </form>
+                @endif
             @else
                 <p>Staff sign-in is pending configuration.</p>
             @endif

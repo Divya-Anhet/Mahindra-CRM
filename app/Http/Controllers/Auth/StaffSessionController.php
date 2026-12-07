@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StaffLoginRequest;
 use App\Services\StaffAuthentication;
+use App\Services\StaffOtp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -14,7 +15,7 @@ class StaffSessionController extends Controller
 {
     public function create(): View
     {
-        return view('auth.login', ['enabled' => StaffAuthentication::localPasswordsEnabled()]);
+        return view('auth.login', ['enabled' => StaffAuthentication::localPasswordsEnabled(), 'otpEnabled' => StaffOtp::enabled()]);
     }
 
     public function store(StaffLoginRequest $request, StaffAuthentication $authentication): RedirectResponse

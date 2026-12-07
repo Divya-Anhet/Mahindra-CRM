@@ -212,6 +212,19 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                               value: widget.session.name,
                             ),
                             const Divider(color: UdoTheme.line),
+                            DetailRow(
+                              label: 'Stand ID',
+                              value: widget.visit.standId.toString(),
+                            ),
+                            if (widget.visit.startedAtIst
+                                case final started?) ...[
+                              const Divider(color: UdoTheme.line),
+                              DetailRow(
+                                label: 'Checked in (IST)',
+                                value: started,
+                              ),
+                            ],
+                            const Divider(color: UdoTheme.line),
                             DetailRow(label: 'QR ID', value: qr.publicId),
                             const Divider(color: UdoTheme.line),
                             DetailRow(

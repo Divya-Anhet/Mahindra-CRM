@@ -17,6 +17,7 @@ class AutoStand extends Model
             'auto_count' => 'integer',
             'lat' => 'float',
             'lng' => 'float',
+            'last_visit_at' => 'datetime',
         ];
     }
 

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\Visit;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -20,7 +21,7 @@ class VisitService
      *
      * @return array{visit: Visit, created: bool}
      */
-    public function startOrGetOpen(User $salesperson, AutoStand $stand, ?string $notes = null): array
+    public function startOrGetOpen(User $salesperson, AutoStand $stand, ?string $notes = null, array $observations = []): array
     {
         $existing = Visit::where('salesperson_id', $salesperson->id)
             ->where('stand_id', $stand->id)
@@ -32,12 +33,13 @@ class VisitService
         }
 
         try {
-            $visit = DB::transaction(function () use ($salesperson, $stand, $notes): Visit {
+            $visit = DB::transaction(function () use ($salesperson, $stand, $notes, $observations): Visit {
                 $visit = Visit::create([
                     'salesperson_id' => $salesperson->id,
                     'stand_id' => $stand->id,
                     'started_at' => CarbonImmutable::now('UTC'),
                     'notes' => $notes,
+                    ...Arr::only($observations, ['observed_count', 'lat', 'lng']),
                 ]);
 
                 AuditLog::record(
@@ -73,6 +75,7 @@ class VisitService
             $before = [
                 'ended_at' => $locked->ended_at?->toIso8601String(),
                 'notes' => $locked->notes,
+                'observed_count' => $locked->observed_count,
             ];
 
             $endingNow = array_key_exists('ended_at', $data) && $data['ended_at'] !== null;
@@ -92,6 +95,9 @@ class VisitService
             if (array_key_exists('notes', $data)) {
                 $locked->notes = $data['notes'];
             }
+            if (array_key_exists('observed_count', $data)) {
+                $locked->observed_count = $data['observed_count'];
+            }
 
             $locked->save();
 
@@ -106,6 +112,7 @@ class VisitService
                 after: [
                     'ended_at' => $locked->ended_at?->toIso8601String(),
                     'notes' => $locked->notes,
+                    'observed_count' => $locked->observed_count,
                 ],
                 action: 'visit.updated',
             );

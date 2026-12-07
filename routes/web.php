@@ -1,32 +1,46 @@
 <?php
 
+use App\Http\Controllers\Auth\StaffOtpController;
 use App\Http\Controllers\Auth\StaffSessionController;
 use App\Http\Controllers\Master\AdminLeadController;
 use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
+use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadPurchaseController;
+use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
 use App\Http\Controllers\Master\TestDriveController;
+use App\Http\Controllers\Master\TestDriveSlotController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\PublicQrLeadController;
+use App\Http\Controllers\PublicReferralController;
+use App\Http\Controllers\StaffNotificationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('p/q/{token}', [PublicQrLeadController::class, 'show'])->name('public.qr.show');
 Route::post('p/q/{token}/leads', [PublicQrLeadController::class, 'store'])
     ->middleware('throttle:qr-lead-capture')
     ->name('public.qr.store');
+Route::get('p/r/{referrer}', [PublicReferralController::class, 'show'])->whereNumber('referrer')->name('public.referral.show');
+Route::post('p/r/{referrer}', [PublicReferralController::class, 'store'])->whereNumber('referrer')
+    ->middleware('throttle:referral-capture')->name('public.referral.store');
 
 Route::middleware('guest')->group(function () {
     Route::get('login', [StaffSessionController::class, 'create'])->name('login');
     Route::post('login', [StaffSessionController::class, 'store'])->middleware('throttle:staff-sign-in');
+    Route::post('login/otp/request', [StaffOtpController::class, 'requestCode'])->middleware('throttle:staff-otp-request')->name('login.otp.request');
+    Route::post('login/otp/verify', [StaffOtpController::class, 'verify'])->middleware('throttle:staff-otp-verify')->name('login.otp.verify');
 });
 
 Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     Route::view('/', 'dashboard')->name('dashboard');
     Route::post('logout', [StaffSessionController::class, 'destroy'])->name('logout');
+    Route::get('notifications', [StaffNotificationController::class, 'index'])->name('notifications.index');
+    Route::post('notifications/{notification}/read', [StaffNotificationController::class, 'read'])->whereNumber('notification')->name('notifications.read');
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-master-data')->group(function () {
         Route::resource('users', StaffController::class)->except(['show', 'destroy']);
@@ -42,6 +56,19 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
         Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
         Route::post('leads/{lead}/withdraw-consent', [AdminLeadController::class, 'withdrawConsent'])->name('leads.withdraw-consent');
+        Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+        Route::get('leads/{lead}/data-export', [LeadDataRightsController::class, 'export'])->name('leads.export');
+        Route::patch('leads/{lead}/data-correction', [LeadDataRightsController::class, 'correct'])->name('leads.correct');
+        Route::post('leads/{lead}/anonymize', [LeadDataRightsController::class, 'anonymize'])->name('leads.anonymize');
+        Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
+        Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
+        Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
+        Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
+        Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
+        Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
+        Route::get('test-drive-slots', [TestDriveSlotController::class, 'index'])->name('test-drive-slots.index');
+        Route::post('test-drive-slots', [TestDriveSlotController::class, 'store'])->name('test-drive-slots.store');
+        Route::patch('test-drive-slots/{slot}', [TestDriveSlotController::class, 'update'])->name('test-drive-slots.update');
     });
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {

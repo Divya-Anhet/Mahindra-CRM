@@ -8,6 +8,8 @@ Laravel runs the Phase 3 QR, catalog, and test-drive journey through `WhatsAppGa
 2. Set `UDO_WHATSAPP_PHONE_NUMBER_ID`, `UDO_WHATSAPP_ACCESS_TOKEN`, `UDO_WHATSAPP_GRAPH_VERSION`, `UDO_WHATSAPP_APP_SECRET`, and `UDO_WHATSAPP_VERIFY_TOKEN` on the server. Expose `/api/v1/webhooks/whatsapp` on HTTPS, verify the callback and subscribe the app to the WABA's `messages` webhook field.
 3. Apply Laravel migrations. Use the existing database queue with a running Laravel queue worker and a shared cache that supports locks. Keep the worker timeout below the queue's retry interval (defaults 60 and 90 seconds). Restart workers when changing cached configuration.
 4. Load the approved consent text and English catalog for active model code `UDO`. Map exact template names and language codes in admin WhatsApp settings. Confirm the template components below against the approved versions. Set `UDO_WHATSAPP_DRIVER=cloud` in staging once these prerequisites are in place.
+5. To hold business-initiated sends until Meta approves their mapped templates, set `UDO_WHATSAPP_WABA_ID` to the connected account and run `php artisan schedule:run` every minute. The access token needs template read permission. The scheduler queues eligible new QR leads after approval and resumes messages waiting for a mapped template, including a test-drive confirmation after a slot is assigned. Open-session messages can send through the queue without waiting for template review. Consent, opt-out, and duplicate-send checks still apply.
+6. For WhatsApp-only referrals, configure `UDO_WHATSAPP_REFERRAL_NUMBER` with the sender number in international digits. A decline in the service window includes a signed click-to-chat link. The referred driver supplies their name and sends the prefilled consent wording from their own WhatsApp number. The webhook records the active consent version and first referrer, then queues the UDO menu in that conversation. The server rejects edited consent, self-referrals, duplicates, and suppressed numbers. The link uses the current consent version and stops being valid when that version changes.
 
 [Meta WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/) · [Meta webhook setup](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)
 
@@ -17,13 +19,13 @@ Use positional body parameters in the listed order. Booking confirmation uses na
 
 | Settings key | Body order | Additional components |
 | --- | --- | --- |
-| `first_contact` | Driver name, stand name | Index 0 **Mahindra UDO**, payload `model_select:UDO`. |
+| `first_contact` | Driver name, stand name | Index 0 **Mahindra UDO**. With approval monitoring enabled, `open_udo_menu` sends the single-model session list after the reply. Existing deployments use `model_select:UDO`. |
 | `catalog_pdf` or `catalog_image` | Driver name, model name | DOCUMENT or IMAGE header, respectively. The legacy `catalog` mapping is used when a type-specific entry is absent. |
 | `test_drive_question` | Driver name, model name | Index 0 **Yes**, payload `test_drive_yes`. Index 1 **No**, payload `test_drive_no`. |
 | `test_drive_confirmation` | `driver_name`, `date`, `time_slot`, `showroom_name`, `showroom_address` | Set template parameter format to Named. |
 | `decline_thanks` | Driver name | Phase 3 thank-you copy. The unique referral link is part of Phase 4. |
 
-Catalog and question sends use session media or buttons when the latest inbound message is less than 24 hours old. Laravel uses approved templates at or after 24 hours, or when Meta rejects a session send because the service window closed. Catalog files stay on the private disk. The gateway uploads them via Meta's media endpoint and attaches the returned ID.
+Catalog and question sends use session media or buttons when the latest inbound message is less than 24 hours old. A fallback mapping is optional for those session sends. For sends outside the window, or when Meta reports a closed window, configure the corresponding approved fallback template. Catalog files stay on the private disk. The gateway uploads them via Meta's media endpoint and attaches the returned ID. On 7 December 2026, staging used the user-approved English brochure from Mahindra's UDO product page and received Meta read receipts for the catalog and the Yes/No prompt. [Mahindra UDO product page](https://mahindralastmilemobility.com/udo)
 
 ## Optional approved-source FAQs
 

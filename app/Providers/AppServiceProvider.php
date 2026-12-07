@@ -58,6 +58,18 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('staff-otp-request', function (Request $request): array {
+            $mobile = hash('sha256', MobileNumber::normalize($request->string('mobile')->toString()) ?? '');
+
+            return [Limit::perMinute(10)->by($request->ip()), Limit::perMinute(1)->by($mobile), Limit::perHour(5)->by($mobile)];
+        });
+
+        RateLimiter::for('staff-otp-verify', function (Request $request): array {
+            $mobile = hash('sha256', MobileNumber::normalize($request->string('mobile')->toString()) ?? '');
+
+            return [Limit::perMinute(20)->by($request->ip()), Limit::perMinutes(5, 5)->by($mobile)];
+        });
+
         RateLimiter::for('qr-lead-capture', function (Request $request): array {
             $token = (string) $request->route('token', '');
             $tokenKey = hash('sha256', $token);
@@ -73,5 +85,9 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(120)->by('ip:'.$request->ip()),
             ];
         });
+
+        RateLimiter::for('referral-capture', fn (Request $request): array => [
+            Limit::perMinute(15)->by('referral-ip:'.$request->ip()),
+        ]);
     }
 }

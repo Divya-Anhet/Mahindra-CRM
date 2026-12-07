@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\StaffAuthentication;
+use App\Services\StaffOtp;
 use Closure;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -32,8 +33,6 @@ class EnsureActiveStaff
 
             return redirect()->route('login');
         }
-
-        $token = $user->currentAccessToken();
 
         if ($token instanceof PersonalAccessToken) {
             $token->delete();

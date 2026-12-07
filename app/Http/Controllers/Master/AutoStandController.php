@@ -33,7 +33,8 @@ class AutoStandController extends Controller
 
         $stands = AutoStand::query()
             ->when($request->routeIs('api.v1.stands.*'), fn (Builder $query) => $query->where('active', true))
-            ->when($request->routeIs('api.*'), fn (Builder $query) => $query->withMax('visits as last_visit_at', 'started_at'))
+            ->withMax('visits as last_visit_at', 'started_at')
+            ->when(! $request->routeIs('api.v1.stands.*'), fn (Builder $query) => $query->withCount('leads'))
             ->when($search !== null && $search !== '', function (Builder $query) use ($search) {
                 $query->where(fn (Builder $bySearch) => $bySearch->whereLike('name', '%'.$search.'%')
                     ->orWhereLike('locality', '%'.$search.'%'));

@@ -8,11 +8,14 @@ use App\Models\CatalogAsset;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\TestDrive;
+use App\Models\TestDriveSlot;
 use App\Services\LeadStateMachine;
+use App\Services\OperationsNotifications;
 use App\Services\OutboundMessageService;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsApp\FaqAnswer;
 use App\Services\WhatsApp\WhatsAppSendResult;
+use App\Services\WhatsAppReferralService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -52,7 +55,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             return;
         }
 
-        if ($log->provider_id !== null || $log->status !== 'queued') {
+        if ($log->provider_id !== null || $log->status !== 'queued' || $log->error_code === TemplateRegistry::APPROVAL_PENDING) {
             return;
         }
 
@@ -114,6 +117,21 @@ class SendWhatsAppMessageJob implements ShouldQueue
             }
         }
 
+        if ($actualType === 'template' && $result->errorCode === '132001') {
+            $templates = app(TemplateRegistry::class);
+            if ($templates->managesFirstContactApproval() && ! $templates->templateApproved([
+                'name' => (string) $log->template_name, 'language' => $language,
+            ], refresh: true)) {
+                $result = WhatsAppSendResult::permanentFailure(TemplateRegistry::APPROVAL_PENDING, 'Waiting for Meta to approve the WhatsApp template.');
+            }
+        }
+
+        if ($result->errorCode === TemplateRegistry::APPROVAL_PENDING) {
+            $log->update(['error_code' => $result->errorCode, 'error' => $result->errorMessage]);
+
+            return;
+        }
+
         if ($result->accepted) {
             DB::transaction(function () use ($log, $lead, $actualType, $result, $targetStatusValue, $testDriveId, $stateMachine, $outbound): void {
                 $lockedLog = MessageLog::lockForUpdate()->findOrFail($log->id);
@@ -138,6 +156,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
                         if ($targetStatus === LeadStatus::CatalogSent) {
                             $outbound->queueTestDriveQuestion($lockedLead, "catalog_sent:{$lockedLead->id}");
+                        }
+                        if ($targetStatus === LeadStatus::TestDriveScheduled && $testDriveId !== null) {
+                            app(OperationsNotifications::class)->testDriveScheduled($lockedLead, TestDrive::findOrFail($testDriveId));
+                            $outbound->queueBookingReferral($lockedLead, $testDriveId);
                         }
                     }
                 }
@@ -215,6 +237,19 @@ class SendWhatsAppMessageJob implements ShouldQueue
     ): array {
         $disk = (string) config('udo.catalog_disk', 'local');
 
+        if ($log->template_name === TemplateRegistry::FIRST_CONTACT_SESSION) {
+            $intro = isset($placeholders['referrer_name']) ? $placeholders['referrer_name']." referred you to Mahindra UDO.\n" : '';
+
+            return ['session_list', $useSession
+                ? $gateway->sendInteractiveList(
+                    $lead->wa_number,
+                    $intro."Thank you for choosing CAI Mahindra. Which vehicle do you like?\nReply STOP to opt out.",
+                    'Choose a vehicle',
+                    [['title' => 'Vehicles', 'rows' => [['id' => 'model_select:UDO', 'title' => 'Mahindra UDO']]]],
+                )
+                : WhatsAppSendResult::permanentFailure('window_closed', 'The WhatsApp conversation window closed before the welcome could be sent.')];
+        }
+
         if ($useSession && $logicalName === TemplateRegistry::CATALOG && $asset !== null) {
             if ($asset->file_type === 'pdf') {
                 return [
@@ -243,6 +278,53 @@ class SendWhatsAppMessageJob implements ShouldQueue
             ];
         }
 
+        if ($useSession && $logicalName === TemplateRegistry::TEST_DRIVE_SLOT_CHOICE) {
+            if ($lead->status !== LeadStatus::TestDriveRequested || config('udo.slot_strategy') !== 'driver_picked'
+                || $lead->latestTestDrive?->showroom_id !== null) {
+                return ['session_list', WhatsAppSendResult::permanentFailure('slot_superseded', 'The lead no longer needs a slot selection.')];
+            }
+            $rows = TestDriveSlot::available()->with('showroom:id,name')->orderBy('date')->orderBy('time_slot')->limit(10)->get()
+                ->map(fn (TestDriveSlot $slot) => [
+                    'id' => 'slot_select:'.$slot->id,
+                    'title' => $slot->date->format('d M').' '.$slot->time_slot.' IST',
+                    'description' => mb_substr($slot->showroom->name, 0, 72),
+                ])->all();
+
+            return $rows === []
+                ? ['session_text', $gateway->sendText($lead->wa_number, "Your request was saved. Staff will confirm an available test-drive slot.\nReply STOP to opt out.")]
+                : ['session_list', $gateway->sendInteractiveList(
+                    $lead->wa_number, "Choose an available time for your Mahindra UDO test drive.\nReply STOP to opt out.",
+                    'Choose a slot', [['title' => 'Test-drive slots', 'rows' => $rows]],
+                )];
+        }
+
+        if (in_array($logicalName, [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL], true)) {
+            $link = app(WhatsAppReferralService::class)->link($lead);
+            if ($useSession) {
+                $referral = $link === null ? '' : "\nShare this link with someone who wants Mahindra UDO details: {$link}";
+                if ($link !== null && str_starts_with($link, 'https://wa.me/')) {
+                    $referral .= "\nAsk them to replace the name placeholder before sending.";
+                }
+                $intro = $logicalName === TemplateRegistry::DECLINE_THANKS ? 'Thank you for your interest in Mahindra UDO.' : 'Thank you for booking a Mahindra UDO test drive.';
+
+                return ['session_text', $gateway->sendText($lead->wa_number, $intro.$referral."\nReply STOP to opt out.")];
+            }
+            if ($link !== null && app(TemplateRegistry::class)->managesFirstContactApproval()) {
+                $placeholders['referral_url'] = $link;
+            }
+        }
+
+        if ($log->payload_redacted['session_only'] ?? false) {
+            return ['template', WhatsAppSendResult::permanentFailure('template_unmapped', 'The conversation window closed and no fallback template is configured.')];
+        }
+
+        $templates = app(TemplateRegistry::class);
+        if ($templates->managesFirstContactApproval() && ! $templates->templateApproved([
+            'name' => (string) $log->template_name, 'language' => $language,
+        ])) {
+            return ['template', WhatsAppSendResult::permanentFailure(TemplateRegistry::APPROVAL_PENDING, 'Waiting for Meta to approve the WhatsApp template.')];
+        }
+
         $media = $asset !== null ? [
             'file_type' => $asset->file_type,
             'disk' => $disk,
@@ -251,7 +333,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         ] : null;
 
         $quickReplies = match ($logicalName) {
-            TemplateRegistry::FIRST_CONTACT => ['model_select:UDO'],
+            TemplateRegistry::FIRST_CONTACT, TemplateRegistry::FIRST_CONTACT_REFERRAL => [$templates->managesFirstContactApproval() ? 'open_udo_menu' : 'model_select:UDO'],
             TemplateRegistry::TEST_DRIVE_QUESTION => ['test_drive_yes', 'test_drive_no'],
             default => [],
         };

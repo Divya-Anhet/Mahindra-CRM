@@ -3,6 +3,7 @@
 use App\Http\Middleware\CorrelateRequest;
 use App\Http\Middleware\EnsureActiveStaff;
 use App\Http\Middleware\EnsureStaffAccess;
+use App\Http\Middleware\SecureTransportHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -26,6 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         }
 
         $middleware->prepend(CorrelateRequest::class);
+        $middleware->append(SecureTransportHeaders::class);
         $middleware->alias([
             'staff.active' => EnsureActiveStaff::class,
             'staff.access' => EnsureStaffAccess::class,
@@ -34,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(SubstituteBindings::class, EnsureStaffAccess::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['otp']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request, Throwable $exception) => $request->is('api/*') || $request->expectsJson(),
         );

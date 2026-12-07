@@ -10,7 +10,7 @@
         <h1 id="qr-success-heading">Thank you for your interest in Mahindra UDO</h1>
         <p>
             Your enquiry has been received by CAI Mahindra{{ $standName ? ' from '.$standName : '' }}.
-            A WhatsApp message will arrive shortly.
+            {{ $message }}
         </p>
     </section>
 @endsection

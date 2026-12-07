@@ -20,6 +20,9 @@ class ConsentWithdrawalService
     {
         return DB::transaction(function () use ($lead, $reason, $actor): Lead {
             $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($locked->wa_number === null) {
+                return $locked;
+            }
             $now = CarbonImmutable::now('UTC');
 
             $activeConsents = Consent::where('lead_id', $locked->id)

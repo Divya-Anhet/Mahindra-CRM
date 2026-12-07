@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/main.dart';
+import 'package:cai_mahindra_udo/screens/stand_map_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,9 @@ class FakeUdoApi extends UdoApi {
   int? endedVisitId;
   String? lastStandQuery;
   String? lastStandCategory;
+  bool paginateStands = false;
   Future<StaffSession>? nextSignIn;
+  LeadRecord? updatedLead;
 
   @override
   Future<StaffSession> signIn(String mobile, String password) async {
@@ -48,8 +51,25 @@ class FakeUdoApi extends UdoApi {
     lastStandQuery = query;
     lastStandCategory = category;
 
-    return const PaginatedResult<AutoStand>(
-      items: [
+    if (paginateStands && page == 2) {
+      return const PaginatedResult<AutoStand>(
+        items: [
+          AutoStand(
+            id: 2,
+            name: 'Second-page auto stand',
+            locality: 'Demo locality',
+            autoCount: 3,
+            active: true,
+          ),
+        ],
+        currentPage: 2,
+        lastPage: 2,
+        total: 2,
+      );
+    }
+
+    return PaginatedResult<AutoStand>(
+      items: const [
         AutoStand(
           id: 1,
           name: 'Marathahalli Auto Stand',
@@ -61,8 +81,8 @@ class FakeUdoApi extends UdoApi {
         ),
       ],
       currentPage: 1,
-      lastPage: 1,
-      total: 1,
+      lastPage: paginateStands ? 2 : 1,
+      total: paginateStands ? 2 : 1,
     );
   }
 
@@ -71,6 +91,9 @@ class FakeUdoApi extends UdoApi {
     String token,
     int standId, {
     String? notes,
+    int? observedCount,
+    double? latitude,
+    double? longitude,
   }) async {
     return VisitRecord(
       id: 10,
@@ -191,6 +214,13 @@ class FakeUdoApi extends UdoApi {
       total: 1,
     );
   }
+
+  @override
+  Future<LeadRecord> fetchLead(String token, int leadId) async {
+    expect(token, 'test-token');
+    expect(leadId, 99);
+    return updatedLead ?? (await fetchLeads(token)).items.single;
+  }
 }
 
 Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
@@ -276,6 +306,81 @@ void main() {
     expect(find.text('04 Dec 2026, 11:01 AM IST'), findsOneWidget);
   });
 
+  testWidgets('opens a stand on the next page and resets paging on search', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()..paginateStands = true;
+    await _signInAsTestStaff(tester, api);
+    final next = find.byTooltip('Next stands page');
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Page 2 of 2'), findsOneWidget);
+    expect(find.text('Second-page auto stand'), findsOneWidget);
+
+    await tester.tap(find.text('Second-page auto stand'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check in & Show QR'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final search = find.byType(TextField);
+    await tester.ensureVisible(search);
+    await tester.enterText(search, 'Marathahalli');
+    await tester.tap(find.text('Go'));
+    await tester.pumpAndSettle();
+    expect(api.lastStandQuery, 'Marathahalli');
+    expect(find.text('Page 1 of 2'), findsOneWidget);
+  });
+
+  testWidgets('offers the mapped stand list while map tiles are unconfigured', (
+    tester,
+  ) async {
+    const mapped = AutoStand(
+      id: 1,
+      name: 'Mapped stand',
+      locality: 'Demo locality',
+      autoCount: 12,
+      active: true,
+      category: 'hot',
+      lat: 11.01,
+      lng: 76.97,
+    );
+    const unmapped = AutoStand(
+      id: 2,
+      name: 'Unmapped stand',
+      locality: 'Demo locality',
+      autoCount: 3,
+      active: true,
+    );
+    AutoStand? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            child: const Text('Open map'),
+            onPressed: () async {
+              selected = await Navigator.of(context).push<AutoStand>(
+                MaterialPageRoute<AutoStand>(
+                  builder: (_) => const StandMapScreen(
+                    stands: [mapped, unmapped],
+                    tileUrl: '',
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open map'));
+    await tester.pumpAndSettle();
+    expect(find.text('Map provider setup pending.'), findsOneWidget);
+    expect(find.text('Unmapped stand'), findsNothing);
+    await tester.tap(find.text('Mapped stand'));
+    await tester.pumpAndSettle();
+    expect(selected, same(mapped));
+  });
+
   testWidgets('views leads list, lead detail, and visit history', (
     tester,
   ) async {
@@ -301,6 +406,46 @@ void main() {
     expect(find.text('Test drive booking'), findsOneWidget);
     expect(find.text('Mahindra Motors - Marathahalli'), findsOneWidget);
   });
+
+  testWidgets(
+    'refreshes WhatsApp delivery and consent while lead detail is open',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      await tester.tap(find.text('My leads'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ramesh Driver'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Copy number'), findsNothing);
+      await tester.ensureVisible(find.text('WhatsApp automation'));
+      expect(find.text('Sent'), findsOneWidget);
+
+      api.updatedLead = LeadRecord.fromJson({
+        'id': 99,
+        'name': 'Ramesh Driver',
+        'wa_number': '+9198******10',
+        'status': 'lost',
+        'message_purpose': 'test_drive_confirmation',
+        'message_status': 'delivered',
+        'consent_withdrawn_at_ist': '06 Dec 2026, 6:00 PM IST',
+        'test_drive': {
+          'id': 5,
+          'date': '2026-12-05',
+          'time_slot': '11:00 AM',
+          'confirmation_status': 'read',
+        },
+      });
+
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+      expect(find.text('Test-drive confirmation'), findsOneWidget);
+      expect(find.text('Delivered'), findsOneWidget);
+      expect(find.text('Opted out (IST)'), findsOneWidget);
+      await tester.ensureVisible(find.text('WhatsApp confirmation'));
+      expect(find.text('Read'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('shows busy and network failure states, then allows retry', (
     tester,

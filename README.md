@@ -51,6 +51,14 @@ Successful creates return 201. To deactivate a master record, patch its `active`
 
 The [WhatsApp Cloud API integration guide](docs/whatsapp-integration-contract.md) covers Meta setup, approved template mappings, the queue worker, webhooks and staging verification.
 
+## Operations settings
+
+- **Staff authentication.** Keep `UDO_AUTH_MODE=local-password` confined to local or test environments. For OTP, set `UDO_AUTH_MODE=otp`, `UDO_OTP_DELIVERY_URL`, and `UDO_OTP_DELIVERY_TOKEN` only after approving the SMS delivery service. Laravel sends an authenticated HTTPS POST with `mobile`, `otp`, and `expires_in`. The service must deliver the code without logging it and return a 2xx response when accepted. Codes expire after five minutes and can only be used once.
+- **Referrals.** Set `UDO_REFERRAL_INTAKE=web` to use the expiring public form or `whatsapp` for the signed click-to-chat opt-in. Set `UDO_REFERRAL_LINK_DAYS` for the approved link lifetime. Public referral intake requires its own approved first-contact template. Copy a link from the lead's admin referral view or send it through the WhatsApp decline flow. Referrer notices and the link after a booking require explicit enablement and approved copy.
+- **Bookings.** `UDO_SLOT_STRATEGY=staff_assigned` remains the default. For `fixed_next_day`, set the client-approved `UDO_FIXED_BOOKING_SHOWROOM_ID` and add availability in **Test drives → Available slots**. The exact next-day local time is used only when a matching slot is available. `driver_picked` offers configured future slots during an open WhatsApp conversation. Staff assignment remains available when a matching slot cannot be reserved. Booking confirmation still requires an approved template.
+- **Payouts.** Enter client-approved INR amounts in **Workspace settings**. Entitlements with no amount remain pending. Staff can record a payment reference after approval. The application records decisions and payment references without moving money.
+- **Data rights.** Admins can export a lead's data, correct the lead's name, and anonymize its contact record after verifying a request. Suppression and transaction references are retained. With an approved retention period, run `php artisan udo:review-lead-retention` to preview eligible cases. Applying a reviewed run requires the `--apply` flag and the approving `--admin-id`. Confirm backup and historical-record handling before release.
+
 ## Requirements traceability
 
 The [Requirement Traceability Matrix](docs/REQUIREMENTS_TRACEABILITY_MATRIX.md) is the canonical inventory, Phase 1 audit report, and roadmap reconciliation. It links each requirement to its source, phase, implementation, verification evidence, and open decisions. The original UDO requirements govern scope and acceptance. The MVP plan and roadmap govern sequencing.

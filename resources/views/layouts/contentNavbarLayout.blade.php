@@ -17,6 +17,9 @@
                     <a href="{{ route('dashboard') }}" @if(request()->routeIs('dashboard')) aria-current="page" @endif>
                         <x-ui.icon name="home" /> Overview
                     </a>
+                    <a href="{{ route('notifications.index') }}" @if(request()->routeIs('notifications.*')) aria-current="page" @endif>
+                        <x-ui.icon name="tune" /> Notifications
+                    </a>
                     @can('manage-master-data')
                         @foreach([
                             ['admin.stands', 'Auto stands', 'stand'],
@@ -34,11 +37,20 @@
                             <x-ui.icon name="check" /> Models &amp; catalog
                         </a>
                         <a href="{{ route('admin.settings.show') }}" @if(request()->routeIs('admin.settings.*')) aria-current="page" @endif>
-                            <x-ui.icon name="tune" /> WhatsApp settings
+                            <x-ui.icon name="tune" /> Settings
                         </a>
+                        @foreach([
+                            ['admin.leads.index', 'Leads', 'users'],
+                            ['admin.funnel', 'Funnel', 'tune'],
+                            ['admin.performance', 'Performance', 'stand'],
+                            ['admin.referrals.tree', 'Referrals', 'users'],
+                            ['admin.bonuses.index', 'Referral bonuses', 'check'],
+                        ] as [$route, $label, $icon])
+                            <a href="{{ route($route) }}" @if(request()->routeIs($route)) aria-current="page" @endif><x-ui.icon :name="$icon" /> {{ $label }}</a>
+                        @endforeach
                     @endcan
                     @can('manage-test-drives')
-                        <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*', 'admin.leads.*')) aria-current="page" @endif>
+                        <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*')) aria-current="page" @endif>
                             <x-ui.icon name="stand" /> Test drives
                         </a>
                     @endcan

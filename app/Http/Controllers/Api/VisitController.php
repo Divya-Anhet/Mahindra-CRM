@@ -39,6 +39,7 @@ class VisitController extends Controller
             $request->user(),
             $stand,
             $request->validated('notes'),
+            $request->safe()->only(['observed_count', 'lat', 'lng']),
         );
 
         $visit = $result['visit']->load('stand:id,name,locality')->loadCount('leads');

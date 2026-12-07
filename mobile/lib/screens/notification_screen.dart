@@ -1,0 +1,151 @@
+import 'package:flutter/material.dart';
+
+import '../api/udo_api.dart';
+import '../ui/udo_notice.dart';
+import 'lead_detail_screen.dart';
+
+class NotificationScreen extends StatefulWidget {
+  const NotificationScreen({super.key, required this.api, required this.token});
+
+  final UdoApi api;
+  final String token;
+
+  @override
+  State<NotificationScreen> createState() => _NotificationScreenState();
+}
+
+class _NotificationScreenState extends State<NotificationScreen> {
+  List<StaffNotification> _items = const [];
+  int _nextPage = 1;
+  bool _hasMore = true;
+  bool _loading = false;
+  bool _opening = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(refresh: true);
+  }
+
+  Future<void> _load({bool refresh = false}) async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.api.fetchNotifications(
+        widget.token,
+        page: refresh ? 1 : _nextPage,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = [if (!refresh) ..._items, ...result.items];
+        _hasMore = result.currentPage < result.lastPage;
+        _nextPage = result.currentPage + 1;
+      });
+    } on UdoApiException catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        Navigator.of(context).pop(error.message);
+        return;
+      }
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _open(StaffNotification item) async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    try {
+      await widget.api.readNotification(widget.token, item.id);
+      if (!mounted) return;
+      final leadId = item.leadId;
+      if (leadId != null && item.type != 'bonus_pending') {
+        final lead = await widget.api.fetchLead(widget.token, leadId);
+        if (!mounted) return;
+        final expired = await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (_) => LeadDetailScreen(
+              lead: lead,
+              api: widget.api,
+              token: widget.token,
+              pollInterval: const Duration(seconds: 15),
+            ),
+          ),
+        );
+        if (!mounted) return;
+        if (expired != null) {
+          Navigator.of(context).pop(expired);
+          return;
+        }
+      }
+      await _load(refresh: true);
+    } on UdoApiException catch (error) {
+      if (!mounted) return;
+      if (error.status == 401) {
+        Navigator.of(context).pop(error.message);
+        return;
+      }
+      setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final localizations = MaterialLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Notifications')),
+      body: RefreshIndicator(
+        onRefresh: () => _load(refresh: true),
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null) ...[
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: UdoNotice(_error!, isError: true),
+              ),
+              TextButton(
+                onPressed: () => _load(refresh: true),
+                child: const Text('Retry'),
+              ),
+            ],
+            if (!_loading && _error == null && _items.isEmpty)
+              const ListTile(title: Text('No notifications yet.')),
+            for (final item in _items)
+              ListTile(
+                leading: Icon(
+                  item.isRead
+                      ? Icons.notifications_outlined
+                      : Icons.notifications_active_outlined,
+                  semanticLabel: item.isRead ? 'Read' : 'Unread',
+                ),
+                title: Text(item.subject),
+                subtitle: item.createdAt == null
+                    ? null
+                    : Text(
+                        localizations.formatMediumDate(
+                          item.createdAt!.toLocal(),
+                        ),
+                      ),
+                enabled: !_opening,
+                onTap: () => _open(item),
+              ),
+            if (_items.isNotEmpty && _hasMore)
+              TextButton(
+                onPressed: _loading ? null : () => _load(),
+                child: const Text('Load more'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

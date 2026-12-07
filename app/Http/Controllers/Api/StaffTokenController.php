@@ -6,6 +6,7 @@ use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StaffLoginRequest;
 use App\Http\Resources\StaffResource;
+use App\Models\User;
 use App\Services\StaffAuthentication;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,12 +19,17 @@ class StaffTokenController extends Controller
     {
         $user = $authentication->verify($request->validated());
 
+        return $this->issue($user, 'phase-one');
+    }
+
+    public function issue(User $user, string $name): JsonResponse
+    {
         if ($user->role === StaffRole::ShowroomStaff) {
             abort(403, 'Showroom staff sign in through the staff website.');
         }
 
         $expiresAt = now()->addMinutes(config('udo.token_lifetime_minutes'));
-        $token = $user->createToken('phase-one', ['*'], $expiresAt);
+        $token = $user->createToken($name, ['*'], $expiresAt);
 
         return response()->json([
             'data' => [

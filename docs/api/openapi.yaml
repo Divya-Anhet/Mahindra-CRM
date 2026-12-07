@@ -1042,11 +1042,18 @@ components:
           type: string
           nullable: true
           enum: [queued, sent, delivered, read, failed, null]
+        message_purpose:
+          type: string
+          nullable: true
+          description: Logical purpose of the latest outbound WhatsApp message.
         consent_granted_at:
           type: string
           format: date-time
           nullable: true
         consent_granted_at_ist:
+          type: string
+          nullable: true
+        consent_withdrawn_at_ist:
           type: string
           nullable: true
         last_activity_at:
@@ -1165,6 +1172,10 @@ components:
         time_slot:
           type: string
           nullable: true
+        confirmation_status:
+          type: string
+          nullable: true
+          enum: [queued, sent, delivered, read, failed, null]
         attendance:
           type: string
           nullable: true
