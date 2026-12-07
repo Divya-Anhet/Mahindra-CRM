@@ -1,21 +1,18 @@
 @extends('layouts.contentNavbarLayout')
 
-@section('title', 'Staff sign-in')
+@section('title', 'Sign-in')
 
 @section('content')
     <div class="auth-layout">
         <div class="auth-aside"><p>UDO lead<br>management</p></div>
         <section class="auth-content" aria-labelledby="login-heading">
-            <h1 id="login-heading">Staff sign-in</h1>
+            <h1 id="login-heading">Sign-in</h1>
             @if($enabled)
-                <p>Sign in with your staff mobile number and password.</p>
-                @if($errors->any())
-                    <x-ui.feedback type="error"><strong>Sign-in unsuccessful.</strong> Review the highlighted fields.</x-ui.feedback>
-                @endif
+                <p>Sign in with your mobile number and password.</p>
                 <form method="POST" action="{{ route('login') }}" data-busy-label="Signing in…">
                     @csrf
                     <div class="field">
-                        <label for="mobile">Staff mobile number</label>
+                        <label for="mobile">Mobile number</label>
                         <input id="mobile" name="mobile" type="tel" autocomplete="username" maxlength="20" value="{{ old('mobile') }}" required
                             @error('mobile') aria-invalid="true" @enderror
                             aria-describedby="mobile-help{{ $errors->has('mobile') ? ' mobile-error' : '' }}">
@@ -36,7 +33,7 @@
             @elseif($otpEnabled)
                 <form method="POST" action="{{ route('login.otp.request') }}">
                     @csrf
-                    <x-ui.input name="mobile" label="Staff mobile number" type="tel" autocomplete="username"
+                    <x-ui.input name="mobile" label="Mobile number" type="tel" autocomplete="username"
                         :value="session('staff_otp_mobile')" maxlength="20" required />
                     <button class="btn form-submit" type="submit">Send code</button>
                 </form>
@@ -49,7 +46,7 @@
                     </form>
                 @endif
             @else
-                <p>Staff sign-in is pending configuration.</p>
+                <p>Sign-in is pending configuration.</p>
             @endif
         </section>
     </div>

@@ -1,5 +1,16 @@
 # CAI Mahindra UDO requirements traceability matrix
 
+## Test audit remediation
+
+| Findings | Requirements | Remediation and evidence |
+| --- | --- | --- |
+| BUG-001 | FLW-002, API-002, DEC-002 | OTP login remains deferred at the project owner's request; the OTP regression test remains visible. |
+| BUG-002 | ROL-001, SEC-014 | Protected API requests with inactive staff or a disallowed authentication mode return 401. Verified by StaffAuthenticationTest on MySQL 8.4. |
+| BUG-003–005 | ROL-009, ROL-012, ROL-015–021, ROL-025–026 | Removed the reintroduced permission editor and restored fixed role gates. Purchase verification uses the latest booking's showroom. WhatsAppAndTestDriveTest checks unauthorized actions and the prior-showroom boundary. |
+| BUG-006–007 | WEB-003, WEB-013 | Admin lead detail displays test-drive history. Showroom staff receive only their showroom's history. Assigned staff is optional, administered by admins, and stored separately from the attendance recorder. MySQL admin and showroom regressions cover these paths. Apply the additive migration to the dedicated development schema. |
+| BUG-008 | PUB-011–012, REF-003 | The referral browser form checks a signed, consent-validated request before submitting. The checks return a generic eligibility response and keep referrer contact data server-side. OperationsCompletionTest covers the HTTP contract; Chrome checked rejection, focus, retry, and successful submission at phone width. |
+| BUG-009–010 | MOB-020, MOB-022–023 | Lost and withdrawn leads display disabled contact controls and an explanation. Flutter analysis passed and all 11 widget tests passed, including both contact restrictions. Physical device handoff stays pending. |
+
 ## Full-document implementation follow-up
 
 The current workspace adds verified configuration paths for mobile OTP, optional visit observations, referral intake and expiry, referral bonuses, manual payout records and reversals, staff alerts, operations reporting, and lead data-rights actions. The `OperationsCompletionTest` suite covers the new Laravel entry points. Android widget tests and a debug APK build cover the mobile release candidate.
@@ -186,18 +197,19 @@ Counts include each source claim and acceptance criterion separately. They measu
 | ROL-012 | §04, pp. 3–4 | Allow showroom staff to confirm attendance/no-show for their own showroom only when enabled. | C | 3 | Verified | TD, ACCESS | E-TD | Verified own-showroom attendance allowed and cross-showroom denied (404). |
 | ROL-013 | §04, pp. 3–4 | Allow salesperson attendance/no-show actions only if assigned by the client. | C | 3 | Approval pending | TD, ACCESS | E-TD verifies salesperson 403 denial | Excluded per Phase 3 owner approval. |
 | ROL-014 | §04, pp. 3–4 | Permit only authorized staff to record verified purchases. Admin capability is in original matrix. | M | 3 | Verified | PUR, ACCESS | E-PUR | Verified admin and enabled own-showroom staff purchase recording + audit. |
-| ROL-015 | §04, pp. 3–4 | Allow showroom purchase recording only when explicitly authorized by the client. | C | 3 | Verified | PUR, ACCESS | E-PUR | Owner-approved behind `UDO_SHOWROOM_STAFF_ENABLED`; verified cross-showroom 404 denial. |
+| ROL-015 | §04, pp. 3–4 | Allow showroom purchase recording only when explicitly authorized by the client. | C | 3 | Verified | PUR, ACCESS | E-PUR | Owner-approved behind `UDO_SHOWROOM_STAFF_ENABLED`; MySQL regression covers same-showroom purchase and 404 when authorized staff were associated only with a previous booking. |
 | ROL-016 | §04, pp. 3–4 | Salespeople cannot mark purchases. | M | 3 | Verified | PUR, ACCESS | E-PUR | Verified 403 Forbidden for `salesperson`. |
 | ROL-017 | §04, pp. 3–4 | Restrict bonus approve, hold, reject and pay actions to admins with the approved authority. | M | 4 | Planned | — | Not run | Confirm approver; deny salesperson and showroom staff. |
-| ROL-018 | §04, pp. 3–4 | Restrict stand, threshold, showroom and user management to admins. | M | 1 | Verified | API, WEB, ACCESS, U, SH, ST | E-ROLE, E-STD | Coverage concerns current master-data scope only. |
+| ROL-018 | §04, pp. 3–4 | Restrict stand, threshold, showroom and user management to admins. | M | 1 | Verified | API, WEB, ACCESS, U, SH, ST | E-ROLE, E-STD; MySQL role regression verifies salesperson denial of admin routes and confirms the withdrawn permissions editor returns 404. | — |
 | ROL-019 | §04, pp. 3–4 | Restrict catalog management to admins. | M | 3 | Verified | WA-MOD, ACCESS | E-CAT | Verified 403 denial for salesperson and showroom staff. |
 | ROL-020 | §04, pp. 3–4 | Allow only admins to export personal data on request and audit the export. | M | 5 | Planned | — | Not run | Data rights and retention workflow. |
 | ROL-021 | §04, pp. 3–4 | Allow only admins to delete a lead on request and audit the action. | M | 5 | Planned | — | Not run | Retention and reward history preservation. |
 | ROL-022 | §04, pp. 3–4 | Accept only valid, unexpired QR tokens for unauthenticated public users. | M | 2 | Verified | QR, PUB-QR | E-QR, E-PUB | Verified GET and POST return 410 for expired, revoked, tampered, inactive staff/stand, and ended visit. |
 | ROL-023 | §04, pp. 3–4 | Accept only valid, unexpired referral tokens for unauthenticated public users. | M | 4 | Planned | — | Not run | Check GET and mutations. |
-| ROL-024 | §03, pp. 2–3 (Figure 1); §07.1 and §07.3, pp. 7–8; project owner instruction | Restrict salesperson staff sign-in and profile access to the mobile API; deny existing salesperson browser sessions. | M | 1 | Partial | AUTH, ACCESS, WEB, FL | Synthetic credential check passed for web denial and mobile credential verification. HTTP checks passed for existing browser sessions at the dashboard and admin routes. DB-backed assertions in [StaffAuthenticationTest](../tests/Feature/StaffAuthenticationTest.php). | Full mobile token issuance regression awaits isolated MySQL configuration. |
+| ROL-024 | §03, pp. 2–3 (Figure 1); §07.1 and §07.3, pp. 7–8; project owner instruction | Restrict salesperson staff sign-in and profile access to the mobile API; deny existing salesperson browser sessions. | M | 1 | Verified | AUTH, ACCESS, WEB, FL | MySQL-backed StaffAuthenticationTest passed mobile password token issuance and browser login/session denial. | OTP behavior is tracked separately under DEC-002. |
 | ROL-025 | §04, pp. 3–4; project owner instruction | Standalone permissions matrix in the admin web app. | M | 1 | Withdrawn | — | Removed at the project owner's request. | User role assignment is managed through Users. |
 | ROL-026 | §04, p. 4; project owner instruction; ROL-009, ROL-012, ROL-015 | Editable showroom permissions in the admin web app. | M | 3 | Withdrawn | — | Removed at the project owner's request. | Showroom access follows the existing deployment flag and record scope. |
+| ROL-027 | §03, pp. 2–3 (Figure 1); §07.1, p. 7; project owner instruction | Restrict mobile sign-in to salespeople and reject previously issued mobile tokens for other roles. Keep admin sign-in on the web. | M | 1 | Verified | [Mobile token controller](../app/Http/Controllers/Api/StaffTokenController.php), [staff middleware](../app/Http/Middleware/EnsureActiveStaff.php), FL | MySQL StaffAuthenticationTest checks admin denial, legacy token revocation, admin web sign-in and salesperson mobile sign-in. Flutter widget test checks refusal of an admin session from an older server. | The deferred OTP session issue remains tracked under DEC-002. |
 
 ## End-to-end business flows
 
@@ -287,16 +299,16 @@ Counts include each source claim and acceptance criterion separately. They measu
 | MOB-019 | §07.1, p. 7 | My Leads shows name, status, source stand and last activity. | M | 2 | Partial | LD, API | E-VIS verifies `GET /api/v1/leads` payload | Flutter My Leads UI pending mobile dev. |
 | MOB-020 | §07.1, p. 7 | Display masked or full lead number according to approved staff access policy. | C | 2 | Partial | LD, API, ENV | E-VIS verifies `UDO_LEAD_NUMBER_VISIBILITY` (`masked` default / `full`) | Flutter UI & final client visibility policy pending (`DEC-026`). |
 | MOB-021 | §07.1, p. 7 | Show the test-drive slot in My Leads and lead details when available. | M | 3 | Verified | LD, API, OPENAPI, FL | E-FL-WA, E-WA | Flutter shows the existing slot and its WhatsApp confirmation status, with an awaiting-slot message for requests. |
-| MOB-022 | §07.1, p. 7 | Offer a call action from My Leads for the authorized number. | M | 2 | Planned | — | Not run | Flutter action pending mobile dev & `MOB-020`. |
-| MOB-023 | §07.1, p. 7 | Offer an open-WhatsApp action from My Leads according to contact policy. | M | 2 | Planned | — | Not run | Flutter action pending mobile dev & `MOB-020`. |
+| MOB-022 | §07.1, p. 7 | Offer a call action from My Leads for the authorized number. | M | 2 | Partial | FL, [LeadDetailScreen](../mobile/lib/screens/lead_detail_screen.dart) | Flutter widget tests verify contact is disabled for lost and withdrawn leads. | Verify physical dialer handoff and approved number visibility. |
+| MOB-023 | §07.1, p. 7 | Offer an open-WhatsApp action from My Leads according to contact policy. | M | 2 | Partial | FL, [LeadDetailScreen](../mobile/lib/screens/lead_detail_screen.dart) | Flutter widget tests verify contact is disabled for lost and withdrawn leads. | Verify WhatsApp handoff on a physical device. |
 | MOB-024 | §07.1, p. 7 | Open each scoped lead detail from the list. | M | 2 | Partial | LD, API | E-VIS verifies `GET /api/v1/leads/{id}` & 404 scoping | Flutter detail UI pending mobile dev. |
 | MOB-025 | §07.1, p. 7 | Show direct referrer in lead detail when the referral exists and the viewer is authorized. | M | 4 | Planned | — | Not run | — |
 | MOB-026 | §07.1, p. 7 | Show model interest in lead detail. | M | 3 | Partial | LD, API, OPENAPI | E-WA verifies `model` on `/api/v1/leads/{id}` | Flutter UI pending mobile dev. |
 | MOB-027 | §07.1, p. 7 | Show consent time in lead detail. | M | 2 | Partial | LD, CON, API | E-PUB verifies `consent_granted_at` & `consent_granted_at_ist` | Flutter detail UI pending mobile dev. |
 | MOB-028 | §07.1, p. 7 | Show message status in lead detail. | M | 3 | Verified | LD, API, OPENAPI, FL | E-FL-WA, E-WA | Flutter refreshes message purpose, delivery state, and consent withdrawal while the detail screen is open. |
 | MOB-029 | §07.1, p. 7 | Visit history shows date, stand, duration and number of leads captured. | M | 2 | Partial | VIS, API | E-VIS verifies `started_at_ist`, `stand`, `duration_seconds`, `leads_count` | Flutter history UI pending mobile dev. |
-| MOB-030 | §07.1, p. 7 | List the salesperson's own QR lead and booking notifications in the app. | M | 5 | Planned | — | Not run | — |
-| MOB-031 | §07.1, p. 7 | Allow a notification to open the related lead or visit under authorization. | M | 5 | Planned | — | Not run | — |
+| MOB-030 | §07.1, p. 7 | List the salesperson's own QR lead and booking notifications in the app. | M | 5 | Verified | [Mobile inbox](../mobile/lib/screens/notification_screen.dart), [unread badge](../mobile/lib/screens/home_shell.dart) | MySQL end-to-end test verifies both event types and the unread count. Flutter widget test verifies the visible badge and both alerts. | — |
+| MOB-031 | §07.1, p. 7 | Allow a notification to open the related lead or visit under authorization. | M | 5 | Verified | [Mobile inbox](../mobile/lib/screens/notification_screen.dart), API | Widget test opens the related lead and marks the alert read. MySQL denies another salesperson's notification and separately verifies lead owner scope. | — |
 | MOB-032 | §07.1, p. 7 | Profile shows name and role and supports sign-out. | M | 1 | Partial | FL, AUTH | E-UI-ANDROID confirms profile and API logout on emulator | Production and physical-device integration remain unverified. |
 | MOB-033 | §07.1, p. 7 | Offer a profile language preference if later approved. | S | 5 | Approval pending | — | Not run | — |
 
@@ -314,8 +326,8 @@ Counts include each source claim and acceptance criterion separately. They measu
 | PUB-008 | §07.2, p. 7 | Referral form shows referrer first name derived from the token and cannot edit/spoof that identity. | M | 4 | Planned | — | Not run | — |
 | PUB-009 | §07.2, p. 7 | Referral form accepts the referred WhatsApp number and submits the request. | M | 4 | Planned | — | Not run | — |
 | PUB-010 | §07.2, p. 7 | Referral form displays the agreed short notice or consent language. | C | 4 | Approval pending | — | Not run | Recipient opt-in must be independently established before messaging. |
-| PUB-011 | §07.2, p. 7 | Block self-referrals on the client UI before submit. | M | 4 | Planned | — | Not run | — |
-| PUB-012 | §07.2, p. 7 | Block self-referrals on the server regardless of client behavior. | M | 4 | Planned | — | Not run | — |
+| PUB-011 | §07.2, p. 7 | Block self-referrals on the client UI before submit. | M | 4 | Verified | [Public referral form](../resources/views/public/referral-form.blade.php), [UI script](../public/js/ui.js), [controller](../app/Http/Controllers/PublicReferralController.php) | OperationsCompletionTest passed signed validation and final submission paths. Chrome verified that a failed check prevents submission and a corrected check submits once. | — |
+| PUB-012 | §07.2, p. 7 | Block self-referrals on the server regardless of client behavior. | M | 4 | Verified | [Referral capture](../app/Services/ReferralCaptureService.php) | OperationsCompletionTest verifies both the pre-submit check and the direct server rejection, with the rejection recorded. | — |
 | PUB-013 | §07.2, p. 7 | Referral success shows a generic thank-you and omits any subsequent recipient status. | M | 4 | Planned | — | Not run | — |
 
 ## Admin dashboard screens and fields
@@ -324,7 +336,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | WEB-001 | §07.3, pp. 7–8 | Lead list displays name, number, source (QR/referral), source stand, salesperson, referrer, model, status, created time and last activity. | M | 5 | Planned | — | Not run | — |
 | WEB-002 | §07.3, pp. 7–8 | Lead list supports the proposal's filters. | M | 5 | Planned | — | Not run | Proposal referenced in original was unavailable; obtain the agreed filters and retain original listed fields. |
-| WEB-003 | §07.3, pp. 7–8 | Lead detail shows consent, messages, test drives and referrals made in addition to list fields. | M | 5 | Planned | — | Not run | — |
+| WEB-003 | §07.3, pp. 7–8 | Lead detail shows consent, messages, test drives and referrals made in addition to list fields. | M | 5 | Partial | [Lead detail](../resources/views/master/leads/show.blade.php), [controller](../app/Http/Controllers/Master/AdminLeadController.php) | MySQL regression verifies rendered test-drive history and showroom scope. | Referrals are available through the linked drill-down. Full detail acceptance across all fields remains pending. |
 | WEB-004 | §07.3, pp. 7–8 | Funnel displays counts by lead status and reconciles to source records. | M | 5 | Planned | — | Not run | — |
 | WEB-005 | §07.3, pp. 7–8 | Offer funnel date, salesperson and stand filters as specified by the proposed API. | S | 5 | Approval pending | — | Not run | — |
 | WEB-006 | §07.3, pp. 7–8 | Stand list shows name, locality, auto count and calculated category. | M | 5 | Partial | ST, ST-FORM | E-STD passes Phase 1 columns | Stand list period measures and optional location map are separate rows. |
@@ -334,7 +346,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | WEB-010 | §07.3, pp. 7–8 | Provide admin stand create, read and update plus history-preserving deactivation. | M | 1 | Verified | ST, ST-FORM | E-STD | Active flag meets §09 soft delete. |
 | WEB-011 | §07.3, pp. 7–8 | Provide admin stand-threshold settings. | M | 1 | Verified | ST, ST-FORM | E-STD | Warm policy tracked separately. |
 | WEB-012 | §07.3, pp. 7–8 | Salesperson performance reports visits, leads, booked, attended, purchased and referrals for a chosen date range. | M | 5 | Planned | — | Not run | — |
-| WEB-013 | §07.3, pp. 7–8 | Test-drive list shows lead, showroom, date, time, assigned staff, attendance status and recorder. | M | 3 | Verified | TD | E-TD | Verified admin & showroom-scoped Blade list and API resource. |
+| WEB-013 | §07.3, pp. 7–8 | Test-drive list shows lead, showroom, date, time, assigned staff, attendance status and recorder. | M | 3 | Verified | TD, [assignment migration](../database/migrations/2026_12_07_000700_add_assigned_staff_to_test_drives.php) | MySQL regression verifies assignment in the web list and API, separate recorder data, and rejection of a salesperson assignee. | Apply migration to dedicated development schema. |
 | WEB-014 | §07.3, pp. 7–8 | Test-drive list supports attendance and no-show actions subject to authorization. | M | 3 | Verified | TD | E-TD | Verified `attended`/`no_show` actions, audits, and role enforcement. |
 | WEB-015 | §07.3, pp. 7–8 | Expose approved reschedule action in test-drive management. | C | 3 | Verified | TD | E-TD | Owner-approved reschedule action verified in API & Blade test-drive management. |
 | WEB-016 | §07.3, pp. 7–8 | Provide calendar view only if approved. | S | 5 | Approval pending | — | Not run | — |
@@ -585,8 +597,8 @@ Counts include each source claim and acceptance criterion separately. They measu
 | API-019 | §10, p. 11 | GET /api/v1/visits lists scoped visit history. | S | 2 | Verified | VIS, API, OPENAPI | E-VIS | Verified salesperson-scoped list and admin all-visits with duration and `leads_count`. |
 | API-020 | §10, p. 11 | GET /api/v1/leads lists caller-scoped leads unless admin. | S | 2 | Verified | LD, API, OPENAPI | E-VIS | Verified salesperson scoping, admin all-leads, `status`/`updated_since` filters, and number masking. |
 | API-021 | §10, p. 11 | GET /api/v1/leads/:id enforces record-level access. | S | 2 | Verified | LD, API, OPENAPI | E-VIS, E-PUB | Verified 404 on another salesperson's lead and consent timestamp exposure. |
-| API-022 | §10, p. 11 | GET /api/v1/notifications returns authorized notification inbox. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
-| API-023 | §10, p. 11 | POST /api/v1/notifications/:id/read marks only the caller's notification as read. | S | 5 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
+| API-022 | §10, p. 11 | GET /api/v1/notifications returns authorized notification inbox. | S | 5 | Verified | API, [notification controller](../app/Http/Controllers/StaffNotificationController.php), [OpenAPI](api/openapi.yaml) | MySQL tests verify own inbox and unread count; a second salesperson receives an empty list. | — |
+| API-023 | §10, p. 11 | POST /api/v1/notifications/:id/read marks only the caller's notification as read. | S | 5 | Verified | API, [notification controller](../app/Http/Controllers/StaffNotificationController.php), [OpenAPI](api/openapi.yaml) | MySQL tests verify own write and count change, and 404 for another owner's notification. | — |
 | API-024 | §10, p. 11 | GET /p/q/:token serves the QR landing or its supporting API. | S | 2 | Verified | PUB-QR, WEB | E-PUB | Verified public mobile-first Blade form, 410 invalid/expired, 503 missing consent text. |
 | API-025 | §10, p. 11 | POST /p/q/:token/leads accepts name, wa_number and consent true under the approved flow. | S | 2 | Verified | PUB-QR, WEB | E-PUB | Verified transactional capture, dedupe/suppression 409, idempotency, and rate limits. |
 | API-026 | §10, p. 11 | GET /p/r/:token serves the referral landing. | S | 4 | Planned | — | Not run | Freeze the versioned contract in the assigned phase. |
@@ -702,9 +714,9 @@ Counts include each source claim and acceptance criterion separately. They measu
 | NOT-006 | §14, p. 14 | Notify eligible referrer via WhatsApp when purchase is verified. | M | 4 | Planned | — | Not run | — |
 | NOT-007 | §14, p. 14 | Notify eligible referrer via WhatsApp when payout status changes. | M | 4 | Planned | — | Not run | — |
 | NOT-008 | §14, p. 14 | Limit referrer notification to an eligible lead and do not add a referrer SMS channel. | M | 4 | Planned | — | Not run | — |
-| NOT-009 | §14, p. 14 | Send salesperson in-app inbox alert on a new lead captured from their QR. | M | 5 | Planned | — | Not run | — |
-| NOT-010 | §14, p. 14 | Send salesperson in-app inbox alert when their lead books a test drive. | M | 5 | Planned | — | Not run | — |
-| NOT-011 | §14, p. 14 | Send salesperson push via FCM if later approved. | S | 5 | Approval pending | — | Not run | — |
+| NOT-009 | §14, p. 14 | Send salesperson in-app inbox alert on a new lead captured from their QR. | M | 5 | Verified | [Lead capture](../app/Services/LeadCaptureService.php), [notification service](../app/Services/OperationsNotifications.php) | MySQL QR-to-booking regression verifies QR alert attribution; [push tests](../tests/Feature/SalespersonPushTest.php) verify duplicate events create a single alert and push job. | — |
+| NOT-010 | §14, p. 14 | Send salesperson in-app inbox alert when their lead books a test drive. | M | 5 | Verified | [Booking job](../app/Jobs/SendWhatsAppMessageJob.php), [notification service](../app/Services/OperationsNotifications.php) | MySQL regression verifies linked lead and drive after confirmation, correct recipient and unread/read transitions. | Live Meta confirmation is tracked separately. |
+| NOT-011 | §14, p. 14 | Send salesperson push via FCM if later approved. | S | 5 | Partial | [Flutter registration](../mobile/lib/services/staff_push.dart), [send job](../app/Jobs/SendSalespersonPush.php), [HTTP v1 client](../app/Services/FcmPush.php) | [MySQL push test](../tests/Feature/SalespersonPushTest.php) with simulated FCM verifies recipient isolation, session revocation and no customer details in the push request. | Disabled by default. Approved Firebase project, migration, worker and physical device delivery verification are pending. |
 | NOT-012 | §14, p. 14 | Show optional enabled showroom staff an own-showroom dashboard alert when a drive is booked. | C | 5 | Approval pending | — | Not run | — |
 | NOT-013 | §14, p. 14 | Send same-day showroom reminder only if approved. | S | 5 | Approval pending | — | Not run | — |
 | NOT-014 | §14, p. 14 | Allow showroom email or WhatsApp alerts only after client approval. | C | 5 | Approval pending | — | Not run | — |
@@ -782,7 +794,7 @@ Counts include each source claim and acceptance criterion separately. They measu
 | TEC-009 | §16, pp. 15–16 | Prioritize reliable QR experience over a heavy offline map. | S | 2 | Approval pending | — | Not run | — |
 | TEC-010 | §16, pp. 15–16 | Use an Indian SMS OTP provider only if approved. JWT is a suggestion; expiring Laravel sessions/tokens underpin local auth. | C | 1 | Approval pending | — | Not run | Decide production staff credentials/method. |
 | TEC-011 | §16, pp. 15–16 | Use official Meta Cloud API with template mapping in settings instead of fixed compiled names. | M | 3 | Verified | WA-SET, WA-GW | E-WA | `TemplateRegistry` + `app_settings.template_map` + `WhatsAppGateway` contract verified. |
-| TEC-012 | §16, pp. 15–16 | Optional FCM push subject to later approval. | S | 5 | Approval pending | — | Not run | — |
+| TEC-012 | §16, pp. 15–16 | Optional FCM push subject to later approval. | S | 5 | Partial | [Firebase setup](../README.md#salesperson-notifications), NOT-011 | Verified simulated FCM HTTP v1 delivery with server-side credentials configuration and Android permission gating in code. | Approved Firebase setup and live delivery pending. |
 | TEC-013 | §16, pp. 15–16 | Choose hosting region based on the client's residency preference. | C | 6 | Approval pending | — | Not run | No assumed region or vendor. |
 
 ## Open client decisions and source reconciliation

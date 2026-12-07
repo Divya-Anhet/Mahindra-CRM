@@ -37,7 +37,7 @@ Routes below use the `/api/v1` prefix. Send JSON bodies and use `Authorization: 
 
 | Method and path | Access and payload |
 | --- | --- |
-| `POST /auth/login` | Local/test only. Send `mobile` (10-digit Indian number normalized to `+91`, or E.164) and `password`. Returns a bearer token, expiry, and staff profile. Sign-in is rate-limited and returns 503 while production authentication is pending. |
+| `POST /auth/login` | Salesperson mobile sign-in in local/test only. Admin and showroom staff sign in on the web. Send `mobile` (10-digit Indian number normalized to `+91`, or E.164) and `password`. Returns a bearer token, expiry, and staff profile. Sign-in is rate-limited and returns 503 while production authentication is pending. |
 | `GET /me`, `POST /auth/logout` | Authenticated staff profile and token revocation. Logout returns 204. |
 | `GET /stands`, `GET /stands/{id}` | Administrators and salespeople can read active stands. The list supports `query` (`search` alias) by name/locality, `category` (`weak`, `hot`, plus `warm` when `UDO_WARM_CATEGORY_ENABLED=true`), and `page`. |
 | `GET /admin/users`, `GET /admin/users/{id}`, `POST /admin/users`, `PATCH /admin/users/{id}` | Admin only. Fields include `name`, `mobile` (normalized to E.164), `role`, optional `showroom_id`, and `active`. Local/test password provisioning also accepts `password` and `password_confirmation`. |
@@ -58,6 +58,25 @@ The [WhatsApp Cloud API integration guide](docs/whatsapp-integration-contract.md
 - **Bookings.** `UDO_SLOT_STRATEGY=staff_assigned` remains the default. For `fixed_next_day`, set the client-approved `UDO_FIXED_BOOKING_SHOWROOM_ID` and add availability in **Test drives → Available slots**. The exact next-day local time is used only when a matching slot is available. `driver_picked` offers configured future slots during an open WhatsApp conversation. Staff assignment remains available when a matching slot cannot be reserved. Booking confirmation still requires an approved template.
 - **Payouts.** Enter client-approved INR amounts in **Workspace settings**. Entitlements with no amount remain pending. Staff can record a payment reference after approval. The application records decisions and payment references without moving money.
 - **Data rights.** Admins can export a lead's data, correct the lead's name, and anonymize its contact record after verifying a request. Suppression and transaction references are retained. With an approved retention period, run `php artisan udo:review-lead-retention` to preview eligible cases. Applying a reviewed run requires the `--apply` flag and the approving `--admin-id`. Confirm backup and historical-record handling before release.
+
+## Salesperson notifications
+
+The mobile inbox shows new QR leads and confirmed test-drive bookings for the assigned salesperson. The bell shows the unread count. Opening an alert marks it read and opens its lead. Booking alerts appear after the lead reaches `test_drive_scheduled`.
+
+Android push is optional. Use an approved Firebase project with the Android app ID `com.anhet.cai_mahindra_udo`. Apply the database migrations, run the Laravel queue worker, and set `UDO_FCM_ENABLED=true` and `UDO_FCM_PROJECT_ID` on the server. Use Application Default Credentials or set `UDO_FCM_CREDENTIALS` to an approved service-account JSON file stored outside the repository and public directory. Keep the service-account key server-side.
+
+Build the Android app with the project's public Firebase options and the normal API URL.
+
+```text
+flutter build apk --release \
+  --dart-define=UDO_API_BASE_URL=<API_URL> \
+  --dart-define=UDO_FCM_PROJECT_ID=<FIREBASE_PROJECT_ID> \
+  --dart-define=UDO_FCM_APP_ID=<FIREBASE_ANDROID_APP_ID> \
+  --dart-define=UDO_FCM_SENDER_ID=<FIREBASE_SENDER_ID> \
+  --dart-define=UDO_FCM_API_KEY=<FIREBASE_ANDROID_API_KEY>
+```
+
+Push registration requires a signed-in salesperson and Android notification permission. Sign-out removes the server-side registration for that session. The phone alert contains generic text. Lead details are available in the authenticated inbox. [Firebase setup](https://firebase.google.com/docs/cloud-messaging/flutter/get-started) · [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)
 
 ## Requirements traceability
 

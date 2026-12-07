@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\StaffAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -94,7 +95,7 @@ class StaffAuthenticationTest extends TestCase
         $token = $user->createToken('fixture')->plainTextToken;
         app()->instance('env', 'production');
 
-        $this->get('/login')->assertOk()->assertSee('Staff sign-in is pending configuration.');
+        $this->get('/login')->assertOk()->assertSee('Sign-in is pending configuration.');
         $this->postJson('/api/v1/auth/login', [
             'mobile' => self::MOBILE,
             'password' => self::PASSWORD,
@@ -130,15 +131,33 @@ class StaffAuthenticationTest extends TestCase
 
     public function test_browser_sign_in_regenerates_the_session_and_sign_out_removes_access(): void
     {
-        $this->staff(StaffRole::Admin);
+        $admin = $this->staff(StaffRole::Admin);
+
+        $this->postJson('/api/v1/auth/login', ['mobile' => self::MOBILE, 'password' => self::PASSWORD])
+            ->assertForbidden()
+            ->assertJson(['message' => StaffAuthentication::INVALID_CREDENTIALS_MESSAGE]);
+        $this->assertFalse($admin->tokens()->exists());
+
+        foreach ([StaffAuthentication::MOBILE_PASSWORD_TOKEN, StaffAuthentication::MOBILE_OTP_TOKEN] as $name) {
+            $oldToken = $admin->createToken($name)->plainTextToken;
+            $this->withToken($oldToken)->getJson('/api/v1/me')->assertUnauthorized();
+            Auth::forgetGuards();
+        }
+        $this->assertFalse($admin->tokens()->exists());
+        $this->flushHeaders();
+
         $this->get('/admin/users')->assertRedirect('/login');
-        $this->get('/login')->assertOk()->assertSee('Staff mobile number');
+        $this->get('/login')->assertOk()
+            ->assertSee('<h1 id="login-heading">Sign-in</h1>', false)
+            ->assertSee('Sign in with your mobile number and password.')
+            ->assertSee('Mobile number')
+            ->assertDontSee('Staff sign-in');
 
         $this->post('/login', [
             'mobile' => self::MOBILE,
             'password' => self::PASSWORD,
         ])->assertRedirect('/admin/users');
-        $this->assertAuthenticated();
+        $this->assertAuthenticated('web');
         $this->get('/admin/users')
             ->assertOk()
             ->assertSee('<h1>Users</h1>', false)
@@ -149,7 +168,7 @@ class StaffAuthenticationTest extends TestCase
             ->assertSee('<h1>Admin</h1>', false)
             ->assertDontSee('Staff dashboard');
         $this->post('/logout')->assertRedirect('/login');
-        $this->assertGuest();
+        $this->assertGuest('web');
     }
 
     public function test_salesperson_uses_mobile_sign_in_and_cannot_open_the_web_dashboard(): void
@@ -159,7 +178,16 @@ class StaffAuthenticationTest extends TestCase
 
         $this->from('/login')->post('/login', $credentials)
             ->assertRedirect('/login')
-            ->assertSessionHasErrors(['mobile' => 'Salespeople sign in through the mobile app.']);
+            ->assertSessionHasErrors(['mobile' => 'Invalid mobile number or password.']);
+        $this->get('/login')->assertOk()
+            ->assertSee('Invalid mobile number or password.')
+            ->assertDontSee('Sign-in unsuccessful.')
+            ->assertDontSee('Review the highlighted fields.')
+            ->assertDontSee('Salespeople sign in through the mobile app.');
+
+        $this->from('/login')->post('/login', [...$credentials, 'password' => 'wrong-password'])
+            ->assertRedirect('/login')
+            ->assertSessionHasErrors(['mobile' => 'Invalid mobile number or password.']);
         $this->assertGuest('web');
 
         $this->actingAs($salesperson, 'web')->get('/')
@@ -185,8 +213,8 @@ class StaffAuthenticationTest extends TestCase
         $this->assertNotSame($password, $user->password);
         $audit = AuditLog::where('record_type', 'users')->where('record_id', $user->id)->firstOrFail();
         $this->assertNull($audit->ip);
-        $this->postJson('/api/v1/auth/login', ['mobile' => self::MOBILE, 'password' => $password])
-            ->assertOk()->assertJsonPath('data.user.role', 'admin');
+        $this->post('/login', ['mobile' => self::MOBILE, 'password' => $password])->assertRedirect('/');
+        $this->assertAuthenticatedAs($user, 'web');
     }
 
     public function test_requests_correlate_with_request_id_and_structured_logs_redact_secrets(): void

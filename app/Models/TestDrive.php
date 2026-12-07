@@ -15,6 +15,7 @@ class TestDrive extends Model
         'booked_at',
         'attendance',
         'attended_at',
+        'assigned_staff_id',
         'recorded_by',
         'notes',
     ];
@@ -41,6 +42,11 @@ class TestDrive extends Model
     public function confirmationMessage(): BelongsTo
     {
         return $this->belongsTo(MessageLog::class, 'confirmation_message_id');
+    }
+
+    public function assignedStaff(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_staff_id');
     }
 
     public function recordedBy(): BelongsTo

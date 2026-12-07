@@ -26,7 +26,11 @@ class AdminLeadController extends Controller
             'referrer:id,name',
             'model:id,code,display_name',
             'consents',
+            'testDrives' => fn ($query) => $query
+                ->when($user->role === StaffRole::ShowroomStaff, fn ($drives) => $drives->where('showroom_id', $user->showroom_id))
+                ->latest('booked_at')->orderByDesc('id'),
             'testDrives.showroom:id,name,address',
+            'testDrives.assignedStaff:id,name',
             'testDrives.recordedBy:id,name',
             'messageLogs' => fn ($query) => $query->orderByDesc('id'),
             'purchase.verifiedBy:id,name',

@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Enums\StaffRole;
+use App\Jobs\SendSalespersonPush;
 use App\Models\Bonus;
 use App\Models\Lead;
 use App\Models\StaffNotification;
+use App\Models\StaffPushDevice;
 use App\Models\TestDrive;
 use App\Models\User;
 
@@ -26,7 +28,7 @@ class OperationsNotifications
                 ->where('showroom_id', $drive->showroom_id)->where('active', true)->pluck('id'));
         }
         foreach ($recipients->filter()->unique() as $userId) {
-            $this->write($userId, 'test_drive_scheduled', 'Test drive scheduled', "test_drive_scheduled:{$drive->id}", $lead->id, $drive->id);
+            $this->write($userId, 'test_drive_scheduled', 'Test drive booked', "test_drive_scheduled:{$drive->id}", $lead->id, $drive->id);
         }
     }
 
@@ -39,8 +41,15 @@ class OperationsNotifications
 
     private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void
     {
-        StaffNotification::firstOrCreate(['user_id' => $userId, 'event_key' => $key], [
+        $notification = StaffNotification::firstOrCreate(['user_id' => $userId, 'event_key' => $key], [
             'type' => $type, 'subject' => $subject, 'lead_id' => $leadId, 'test_drive_id' => $driveId,
         ]);
+
+        if ($notification->wasRecentlyCreated && config('services.fcm.enabled')
+            && in_array($type, ['lead_created', 'test_drive_scheduled'], true)) {
+            StaffPushDevice::forSalesperson($userId)->pluck('id')->each(
+                fn (int $deviceId) => SendSalespersonPush::dispatch($notification->id, $deviceId)->afterCommit()
+            );
+        }
     }
 }

@@ -320,7 +320,10 @@ class WhatsAppAndTestDriveTest extends TestCase
             'date' => '2026-12-10',
             'time_slot' => '10:30 AM - 11:30 AM',
             'notes' => 'Assigned morning slot',
+            'assigned_staff_id' => $admin->id,
         ])->assertOk()
+            ->assertJsonPath('data.assigned_staff_id', $admin->id)
+            ->assertJsonPath('data.assigned_staff.name', $admin->name)
             ->assertJsonPath('data.showroom_id', $showroom->id)
             ->assertJsonPath('data.date', '2026-12-10');
 
@@ -329,7 +332,28 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertCount(4, $gateway->sent());
         $this->assertSame('udo_test_drive_confirmation', $gateway->sent()[3]['payload']['template_name']);
 
+        $this->authenticate($salesperson);
+        $inbox = $this->getJson('/api/v1/notifications')->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.type', 'test_drive_scheduled')
+            ->assertJsonPath('data.0.lead_id', $lead->id)
+            ->assertJsonPath('data.0.test_drive_id', $drive->id)
+            ->assertJsonPath('data.1.type', 'lead_created')
+            ->assertJsonPath('data.1.lead_id', $lead->id);
+        $this->getJson('/api/v1/notifications/unread-count')->assertOk()->assertJsonPath('data.unread_count', 2);
+
+        $other = $this->staff(StaffRole::Salesperson, '+919333333329');
+        $this->authenticate($other);
+        $notice = $inbox->json('data.0.id');
+        $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/v1/notifications/{$notice}/read")->assertNotFound();
+
+        $this->authenticate($salesperson);
+        $this->postJson("/api/v1/notifications/{$notice}/read")->assertNoContent();
+        $this->getJson('/api/v1/notifications/unread-count')->assertOk()->assertJsonPath('data.unread_count', 1);
+
         // 5. Admin marks attended -> test_drive_completed.
+        $this->authenticate($admin);
         $this->postJson("/api/v1/admin/test-drives/{$drive->id}/attendance", [
             'attendance' => 'attended',
             'notes' => 'Driver completed road test',
@@ -945,6 +969,8 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->authenticate($salesperson);
         $this->getJson('/api/v1/admin/models')->assertForbidden();
         $this->getJson('/api/v1/admin/settings')->assertForbidden();
+        $this->getJson('/api/v1/admin/leads')->assertForbidden();
+        $this->getJson('/api/v1/admin/bonuses')->assertForbidden();
         $this->getJson('/api/v1/admin/test-drives')->assertForbidden();
         $this->postJson("/api/v1/admin/test-drives/{$driveA->id}/attendance", ['attendance' => 'attended'])->assertForbidden();
         $this->postJson("/api/v1/admin/leads/{$leadB->id}/purchase", [])->assertForbidden();
@@ -957,6 +983,16 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->postJson("/api/v1/admin/test-drives/{$driveB->id}/attendance", ['attendance' => 'attended'])->assertNotFound();
         $this->postJson("/api/v1/admin/leads/{$leadB->id}/purchase", [])->assertNotFound();
 
+        TestDrive::create([
+            'lead_id' => $leadB->id,
+            'showroom_id' => $showroomA->id,
+            'date' => '2026-12-14',
+            'time_slot' => '09:00 AM',
+            'booked_at' => now('UTC')->subDay(),
+            'attendance' => 'no_show',
+        ]);
+        $this->postJson("/api/v1/admin/leads/{$leadB->id}/purchase", [])->assertNotFound();
+
         // Cannot record purchase before attendance is completed (422).
         $this->postJson("/api/v1/admin/leads/{$leadA->id}/purchase", [])
             ->assertUnprocessable()
@@ -966,6 +1002,11 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->postJson("/api/v1/admin/test-drives/{$driveA->id}/attendance", ['attendance' => 'attended'])->assertOk();
         $this->postJson("/api/v1/admin/leads/{$leadA->id}/purchase", [])->assertCreated();
         $this->assertTrue(Purchase::where('lead_id', $leadA->id)->exists());
+
+        $this->actingAs($staffA, 'web')->get("/admin/leads/{$leadB->id}")
+            ->assertOk()
+            ->assertSee('09:00 AM')
+            ->assertDontSee('11:00 AM');
 
         // Invalid LeadStateMachine transition throws DomainException.
         try {
@@ -994,6 +1035,7 @@ class WhatsAppAndTestDriveTest extends TestCase
 
         $this->actingAs($admin, 'web');
         $this->get('/admin/models')->assertOk()->assertSee('Models');
+        $this->get('/admin/roles-permissions')->assertNotFound();
         $this->get('/admin/models/create')->assertOk()->assertSee('Add vehicle model');
         $this->post('/admin/models', ['code' => 'UDO', 'display_name' => 'Mahindra UDO', 'active' => '1', 'sort_order' => '1'])
             ->assertRedirect('/admin/models');
@@ -1014,13 +1056,27 @@ class WhatsAppAndTestDriveTest extends TestCase
             'showroom_id' => $showroom->id,
             'date' => '2026-12-20',
             'time_slot' => '03:00 PM',
+            'assigned_staff_id' => (string) $admin->id,
         ])->assertRedirect('/admin/test-drives');
+        $this->assertSame($admin->id, $drive->fresh()->assigned_staff_id);
+        $this->assertNull($drive->fresh()->recorded_by);
+
+        $this->patch("/admin/test-drives/{$drive->id}", [
+            'showroom_id' => $showroom->id,
+            'date' => '2026-12-20',
+            'time_slot' => '03:00 PM',
+            'assigned_staff_id' => $salesperson->id,
+        ])->assertSessionHasErrors('assigned_staff_id');
+        $this->assertSame($admin->id, $drive->fresh()->assigned_staff_id);
 
         $this->get('/admin/test-drives')->assertOk()->assertSee('WhatsApp confirmation: Sent');
 
         $this->get("/admin/leads/{$lead->id}")
             ->assertOk()
             ->assertSee('Status transition history')
+            ->assertSee('Test-drive history')
+            ->assertSee('Assigned staff')
+            ->assertSee('03:00 PM')
             ->assertSee('test_drive_scheduled');
     }
 

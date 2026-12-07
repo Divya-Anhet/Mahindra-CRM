@@ -59,12 +59,21 @@ class _StaffScreenState extends State<StaffScreen> {
       if (!mounted) return;
       _password.clear();
       _showPassword = false;
+      if (session.role != 'salesperson') {
+        throw const UdoApiException('Invalid mobile number or password.', 403);
+      }
       setState(() {
         _codeMobile = null;
         _session = session;
       });
     } on UdoApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(
+          () => _error = error.status == 403
+              ? 'Invalid mobile number or password.'
+              : error.message,
+        );
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -120,21 +129,14 @@ class _StaffScreenState extends State<StaffScreen> {
             constraints: const BoxConstraints(maxWidth: 520),
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(UdoTheme.space4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _WorkspaceBanner(),
-                  const SizedBox(height: UdoTheme.space4),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(UdoTheme.space5),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _signInContent(context),
-                      ),
-                    ),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(UdoTheme.space5),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _signInContent(context),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -148,7 +150,7 @@ class _StaffScreenState extends State<StaffScreen> {
       Semantics(
         header: true,
         child: Text(
-          'Staff sign-in',
+          'Sign-in',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
       ),
@@ -156,8 +158,8 @@ class _StaffScreenState extends State<StaffScreen> {
       if (widget.api.isConfigured) ...[
         const Text(
           UdoApi.otpSignInEnabled
-              ? 'Use the sign-in code sent to your staff mobile number.'
-              : 'Use your staff mobile number and password.',
+              ? 'Use the sign-in code sent to your mobile number.'
+              : 'Sign in with your mobile number and password.',
           style: TextStyle(color: UdoTheme.muted),
         ),
         const SizedBox(height: UdoTheme.space5),
@@ -167,7 +169,7 @@ class _StaffScreenState extends State<StaffScreen> {
         ],
         _signInForm(),
       ] else
-        const UdoNotice('Staff sign-in is pending configuration.'),
+        const UdoNotice('Sign-in is pending configuration.'),
     ];
   }
 
@@ -185,7 +187,7 @@ class _StaffScreenState extends State<StaffScreen> {
               autofillHints: const [AutofillHints.username],
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
-                labelText: 'Staff mobile number',
+                labelText: 'Mobile number',
                 hintText: '10-digit number or +91…',
                 prefixIcon: Icon(Icons.phone_outlined),
               ),
@@ -228,8 +230,9 @@ class _StaffScreenState extends State<StaffScreen> {
                 validator: (value) {
                   if (UdoApi.otpSignInEnabled) {
                     if (_codeMobile !=
-                        UdoApi.normalizeStaffMobile(_mobile.text))
+                        UdoApi.normalizeStaffMobile(_mobile.text)) {
                       return null;
+                    }
                     return RegExp(r'^\d{6}$').hasMatch(value ?? '')
                         ? null
                         : 'Enter the six-digit code.';
@@ -284,49 +287,6 @@ class _BusyIndicator extends StatelessWidget {
       width: 18,
       height: 18,
       child: CircularProgressIndicator(strokeWidth: 2.2),
-    );
-  }
-}
-
-class _WorkspaceBanner extends StatelessWidget {
-  const _WorkspaceBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(UdoTheme.space5),
-      decoration: BoxDecoration(
-        color: UdoTheme.frame,
-        borderRadius: BorderRadius.circular(UdoTheme.radius),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'SALESPERSON WORKSPACE',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            ),
-          ),
-          const SizedBox(height: UdoTheme.space2),
-          const Text(
-            'Mahindra UDO Field Capture',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Sign in to manage stand visits, display QR codes, and track your leads.',
-            style: TextStyle(color: Colors.white70),
-          ),
-        ],
-      ),
     );
   }
 }

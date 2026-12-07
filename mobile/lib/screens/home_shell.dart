@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api/udo_api.dart';
+import '../services/staff_push.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
@@ -62,6 +63,10 @@ class _HomeShellState extends State<HomeShell> {
   String? _leadsError;
   Timer? _leadsTimer;
 
+  final _push = StaffPush();
+  int _unreadNotifications = 0;
+  bool _loadingUnread = false;
+
   // Sign out state
   bool _signingOut = false;
   String? _profileError;
@@ -72,14 +77,15 @@ class _HomeShellState extends State<HomeShell> {
     _loadStands();
     _loadVisits();
     _loadLeads();
+    _refreshUnread();
+    unawaited(_push.start(widget.api, widget.session.token, _refreshUnread));
 
     final interval = widget.leadsPollInterval;
     if (interval != null) {
       _leadsTimer = Timer.periodic(interval, (_) {
-        if (mounted &&
-            _tabIndex == 2 &&
-            ModalRoute.isCurrentOf(context) == true) {
-          _loadLeads(silent: true);
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          _refreshUnread();
+          if (_tabIndex == 2) _loadLeads(silent: true);
         }
       });
     }
@@ -88,6 +94,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _leadsTimer?.cancel();
+    _push.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -98,6 +105,23 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     assign(error.message);
+  }
+
+  Future<void> _refreshUnread() async {
+    if (!mounted || _loadingUnread) return;
+    _loadingUnread = true;
+    try {
+      final count = await widget.api.fetchUnreadNotificationCount(
+        widget.session.token,
+      );
+      if (mounted && count != _unreadNotifications) {
+        setState(() => _unreadNotifications = count);
+      }
+    } on UdoApiException {
+      // The inbox exposes errors if the badge refresh is temporarily unavailable.
+    } finally {
+      _loadingUnread = false;
+    }
   }
 
   Future<void> _loadStands({int page = 1}) async {
@@ -269,7 +293,13 @@ class _HomeShellState extends State<HomeShell> {
         actions: [
           IconButton(
             tooltip: 'Notifications',
-            icon: const Icon(Icons.notifications_outlined),
+            icon: Badge(
+              isLabelVisible: _unreadNotifications > 0,
+              label: Text(
+                _unreadNotifications > 99 ? '99+' : '$_unreadNotifications',
+              ),
+              child: const Icon(Icons.notifications_outlined),
+            ),
             onPressed: () async {
               final expired = await Navigator.of(context).push<String>(
                 MaterialPageRoute(
@@ -279,7 +309,12 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                 ),
               );
-              if (mounted && expired != null) widget.onSignedOut(expired);
+              if (!mounted) return;
+              if (expired != null) {
+                widget.onSignedOut(expired);
+              } else {
+                _refreshUnread();
+              }
             },
           ),
           const Padding(

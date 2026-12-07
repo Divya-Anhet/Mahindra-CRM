@@ -15,6 +15,11 @@ enum StaffRole: string
             : [self::Admin, self::Salesperson];
     }
 
+    public function supportsMobileSignIn(): bool
+    {
+        return $this === self::Salesperson;
+    }
+
     public function supportsWebSignIn(): bool
     {
         return $this !== self::Salesperson;
