@@ -1,0 +1,27 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\StaffNotification;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class StaffNotificationController extends Controller
+{
+    public function index(Request $request)
+    {
+        $notifications = StaffNotification::where('user_id', $request->user()->id)->latest('id')->paginate(20);
+
+        return $request->routeIs('api.*')
+            ? JsonResource::collection($notifications)
+            : view('master.notifications.index', ['notifications' => $notifications]);
+    }
+
+    public function read(Request $request, int $notification)
+    {
+        $entry = StaffNotification::where('user_id', $request->user()->id)->findOrFail($notification);
+        StaffNotification::whereKey($entry->id)->whereNull('read_at')->update(['read_at' => now('UTC')]);
+
+        return $request->routeIs('api.*') ? response()->noContent() : redirect()->route('notifications.index');
+    }
+}

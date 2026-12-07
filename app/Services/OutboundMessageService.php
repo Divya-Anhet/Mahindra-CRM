@@ -36,6 +36,10 @@ class OutboundMessageService
 
     public function canSendToLead(Lead $lead): ?string
     {
+        if ($lead->wa_number === null) {
+            return 'data_erasure';
+        }
+
         if ($lead->status === LeadStatus::Lost) {
             return 'lead_lost';
         }
@@ -97,16 +101,131 @@ class OutboundMessageService
 
     public function queueFirstContact(Lead $lead): ?MessageLog
     {
+        if (! $this->templates->managesFirstContactApproval()) {
+            return $this->createFirstContact($lead);
+        }
+
+        return DB::transaction(function () use ($lead): ?MessageLog {
+            $lead = Lead::lockForUpdate()->findOrFail($lead->id);
+            if (($lead->qr_code_id === null && $lead->referrer_lead_id === null)
+                || ! in_array($lead->status, [LeadStatus::New, LeadStatus::WhatsappSent], true)) {
+                return null;
+            }
+
+            $previous = $lead->messageLogs()->where('direction', 'out')
+                ->where('transition_key', "lead_captured:{$lead->id}")
+                ->where(fn ($query) => $query->where('status', 'queued')->orWhere('provider_id', 'not like', 'wamid.fake.%'))
+                ->first();
+            if ($previous !== null) {
+                return $previous;
+            }
+
+            if ($this->hasOpenCustomerWindow($lead)) {
+                $session = ['name' => TemplateRegistry::FIRST_CONTACT_SESSION, 'language' => $lead->language];
+                $message = $this->createFirstContact($lead, $session);
+                if ($message === null || $message->error_code !== 'window_closed') {
+                    return $message;
+                }
+            }
+
+            $template = $this->templates->resolve(
+                $lead->referrer_lead_id === null ? TemplateRegistry::FIRST_CONTACT : TemplateRegistry::FIRST_CONTACT_REFERRAL,
+                $lead->language,
+            );
+
+            return $template !== null && $this->templates->templateApproved($template)
+                ? $this->createFirstContact($lead, $template)
+                : null;
+        }, 3);
+    }
+
+    public function resumeApprovedFirstContacts(): void
+    {
+        foreach ([TemplateRegistry::FIRST_CONTACT => 'qr_code_id', TemplateRegistry::FIRST_CONTACT_REFERRAL => 'referrer_lead_id'] as $name => $source) {
+            $template = $this->templates->resolve($name);
+            if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
+                continue;
+            }
+
+            Lead::whereNotNull($source)->where('status', LeadStatus::New)
+                ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
+                ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
+                    ->where('template_name', $template['name'])->whereNotNull('transition_key'))
+                ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
+        }
+    }
+
+    public function resumeApprovedMessages(): void
+    {
+        $approvals = [];
+        MessageLog::where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')
+            ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
+            ->whereNotNull('template_name')->with('lead')->eachById(function (MessageLog $log) use (&$approvals): void {
+                $blockedReason = $this->canSendToLead($log->lead);
+                if ($blockedReason !== null) {
+                    MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
+                        ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
+                        ->update([
+                            'status' => 'failed',
+                            'error_code' => $blockedReason,
+                            'error' => "Send blocked before approval: {$blockedReason}.",
+                        ]);
+
+                    return;
+                }
+
+                $language = (string) ($log->payload_redacted['language'] ?? $log->lead->language);
+                $key = $log->template_name.':'.$language;
+                $canUseSession = ($log->payload_redacted['allow_session'] ?? false) && $this->hasOpenCustomerWindow($log->lead);
+                if (! $canUseSession && ! ($approvals[$key] ??= $this->templates->templateApproved([
+                    'name' => $log->template_name, 'language' => $language,
+                ], refresh: true))) {
+                    return;
+                }
+
+                DB::transaction(function () use ($log): void {
+                    $resumed = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
+                        ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
+                        ->update(['error_code' => null, 'error' => null]);
+                    if ($resumed === 1) {
+                        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                    }
+                }, 3);
+            });
+    }
+
+    private function createFirstContact(Lead $lead, ?array $template = null): ?MessageLog
+    {
+        $referral = $lead->referrer_lead_id !== null;
+
         return $this->queueSend(
             lead: $lead,
-            logicalName: TemplateRegistry::FIRST_CONTACT,
+            logicalName: $referral ? TemplateRegistry::FIRST_CONTACT_REFERRAL : TemplateRegistry::FIRST_CONTACT,
             transitionKey: "lead_captured:{$lead->id}",
             placeholders: [
                 'driver_name' => $lead->name,
                 'stand_name' => $lead->stand?->name ?? '',
+                ...($referral ? ['referrer_name' => $lead->referrer?->name ?? 'A Mahindra UDO customer'] : []),
             ],
-            allowSession: false,
+            allowSession: ($template['name'] ?? null) === TemplateRegistry::FIRST_CONTACT_SESSION,
             targetStatusOnAccept: LeadStatus::WhatsappSent,
+            templateOverride: $template,
+        );
+    }
+
+    public function queueModelMenu(Lead $lead): ?MessageLog
+    {
+        if (! $this->hasOpenCustomerWindow($lead)) {
+            return null;
+        }
+
+        return $this->queueSend(
+            lead: $lead,
+            logicalName: TemplateRegistry::FIRST_CONTACT,
+            transitionKey: "vehicle_menu:{$lead->id}",
+            placeholders: [],
+            allowSession: true,
+            templateOverride: ['name' => TemplateRegistry::FIRST_CONTACT_SESSION, 'language' => $lead->language],
         );
     }
 
@@ -194,8 +313,33 @@ class OutboundMessageService
             placeholders: [
                 'driver_name' => $lead->name,
             ],
-            allowSession: false,
+            allowSession: $this->templates->managesFirstContactApproval(),
         );
+    }
+
+    public function queueBookingReferral(Lead $lead, int $driveId): void
+    {
+        if (! config('udo.referral_after_booking')) {
+            return;
+        }
+
+        $this->queueSend($lead, TemplateRegistry::BOOKING_REFERRAL, "booking_referral:{$driveId}", [
+            'driver_name' => $lead->name,
+        ], allowSession: true);
+    }
+
+    public function queueTestDriveSlots(Lead $lead, string $transitionKey): void
+    {
+        $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true);
+    }
+
+    public function queueReferrerNotice(Lead $referrer, string $template, string $eventKey, array $fields): void
+    {
+        if (! config('udo.referrer_whatsapp_notices') || $this->templates->resolve($template, $referrer->language) === null) {
+            return;
+        }
+
+        $this->queueSend($referrer, $template, $eventKey, $fields);
     }
 
     /**
@@ -210,6 +354,7 @@ class OutboundMessageService
         bool $allowSession = false,
         ?LeadStatus $targetStatusOnAccept = null,
         ?int $testDriveId = null,
+        ?array $templateOverride = null,
     ): ?MessageLog {
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
@@ -233,8 +378,9 @@ class OutboundMessageService
             ]);
         }
 
-        $template = $this->templates->resolve($logicalName, $lead->language, $asset?->file_type);
-        if ($template === null) {
+        $template = $templateOverride ?? $this->templates->resolve($logicalName, $lead->language, $asset?->file_type);
+        $sessionOnly = $template === null && $allowSession && $this->hasOpenCustomerWindow($lead);
+        if ($template === null && ! $sessionOnly) {
             return MessageLog::create([
                 'lead_id' => $lead->id,
                 'direction' => 'out',
@@ -252,6 +398,8 @@ class OutboundMessageService
             ]);
         }
 
+        $template ??= ['name' => $logicalName.'_session', 'language' => $lead->language];
+
         $existing = MessageLog::where('lead_id', $lead->id)
             ->where('template_name', $template['name'])
             ->where('transition_key', $transitionKey)
@@ -262,7 +410,7 @@ class OutboundMessageService
         }
 
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $targetStatusOnAccept, $testDriveId): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -275,6 +423,7 @@ class OutboundMessageService
                         'placeholders' => $placeholders,
                         'asset_id' => $asset?->id,
                         'allow_session' => $allowSession,
+                        'session_only' => $sessionOnly,
                         'target_status' => $targetStatusOnAccept?->value,
                         'test_drive_id' => $testDriveId,
                     ],

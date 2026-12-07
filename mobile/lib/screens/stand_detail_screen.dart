@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
@@ -23,18 +24,33 @@ class StandDetailScreen extends StatefulWidget {
 }
 
 class _StandDetailScreenState extends State<StandDetailScreen> {
+  static const _countsEnabled = bool.fromEnvironment(
+    'UDO_VISIT_OBSERVED_COUNT_ENABLED',
+  );
+  static const _gpsEnabled = bool.fromEnvironment('UDO_VISIT_GPS_ENABLED');
+  static const _locationChannel = MethodChannel('udo/visit_location');
   final _notesController = TextEditingController();
+  final _countController = TextEditingController();
   bool _working = false;
+  bool _locating = false;
+  Map<String, double>? _location;
   String? _error;
 
   @override
   void dispose() {
     _notesController.dispose();
+    _countController.dispose();
     super.dispose();
   }
 
   Future<void> _checkIn({required bool openQr}) async {
-    if (_working) return;
+    if (_working || _locating) return;
+    final count = int.tryParse(_countController.text.trim());
+    if (_countController.text.trim().isNotEmpty &&
+        (count == null || count < 0 || count > 1000000)) {
+      setState(() => _error = 'Enter a valid observed auto count.');
+      return;
+    }
 
     setState(() {
       _working = true;
@@ -46,6 +62,9 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
         widget.session.token,
         widget.stand.id,
         notes: _notesController.text,
+        observedCount: count,
+        latitude: _location?['lat'],
+        longitude: _location?['lng'],
       );
       if (!mounted) return;
 
@@ -61,8 +80,16 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
           ),
         );
       } else {
+        final started = visit.startedAtIst;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Checked in at ${widget.stand.name}.')),
+          SnackBar(
+            content: Text(
+              [
+                'Checked in at ${widget.stand.name} (stand #${visit.standId}).',
+                ?started,
+              ].join(' '),
+            ),
+          ),
         );
         Navigator.of(context).pop(true);
       }
@@ -70,6 +97,34 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
       if (mounted) setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _getLocation() async {
+    setState(() {
+      _locating = true;
+      _error = null;
+    });
+    try {
+      final position = await _locationChannel.invokeMapMethod<String, double>(
+        'currentLocation',
+      );
+      if (!mounted) return;
+      setState(() {
+        _location = position;
+        if (position == null)
+          _error = 'Location unavailable. You can still check in.';
+      });
+    } on PlatformException {
+      if (mounted)
+        setState(
+          () => _error = 'Location unavailable. You can still check in.',
+        );
+    } on MissingPluginException {
+      if (mounted)
+        setState(() => _error = 'Location unavailable on this device.');
+    } finally {
+      if (mounted) setState(() => _locating = false);
     }
   }
 
@@ -155,9 +210,36 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                             hintText: 'e.g. Morning stand visit',
                           ),
                         ),
+                        if (_countsEnabled)
+                          TextField(
+                            controller: _countController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Observed auto count (optional)',
+                            ),
+                          ),
+                        if (_gpsEnabled)
+                          TextButton.icon(
+                            onPressed: _locating || _working
+                                ? null
+                                : _location == null
+                                ? _getLocation
+                                : () => setState(() => _location = null),
+                            icon: const Icon(Icons.my_location),
+                            label: Text(
+                              _locating
+                                  ? 'Getting location…'
+                                  : _location == null
+                                  ? 'Add location'
+                                  : 'Remove location',
+                            ),
+                          ),
                         const SizedBox(height: UdoTheme.space4),
                         FilledButton.icon(
-                          onPressed: _working
+                          onPressed: _working || _locating
                               ? null
                               : () => _checkIn(openQr: true),
                           icon: const Icon(Icons.qr_code_2),
@@ -167,7 +249,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                         ),
                         const SizedBox(height: UdoTheme.space3),
                         OutlinedButton.icon(
-                          onPressed: _working
+                          onPressed: _working || _locating
                               ? null
                               : () => _checkIn(openQr: false),
                           icon: const Icon(Icons.login),

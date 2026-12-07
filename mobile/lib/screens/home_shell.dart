@@ -7,8 +7,10 @@ import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
 import 'lead_detail_screen.dart';
+import 'notification_screen.dart';
 import 'qr_display_screen.dart';
 import 'stand_detail_screen.dart';
+import 'stand_map_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -33,18 +35,29 @@ class _HomeShellState extends State<HomeShell> {
 
   // Stands state
   final _searchController = TextEditingController();
+  String _standQuery = '';
   String? _selectedCategory;
   List<AutoStand> _stands = const [];
+  int _standsPage = 1;
+  int _standsLastPage = 1;
+  int _standsRequest = 0;
   bool _standsLoading = true;
   String? _standsError;
 
   // Visits state
   List<VisitRecord> _visits = const [];
+  int _visitsPage = 1;
+  int _visitsLastPage = 1;
+  int _visitsRequest = 0;
   bool _visitsLoading = true;
   String? _visitsError;
 
   // Leads state
   List<LeadRecord> _leads = const [];
+  int _leadsPage = 1;
+  int _leadsLastPage = 1;
+  int _leadsRequest = 0;
+  bool _leadsInFlight = false;
   bool _leadsLoading = true;
   String? _leadsError;
   Timer? _leadsTimer;
@@ -63,7 +76,9 @@ class _HomeShellState extends State<HomeShell> {
     final interval = widget.leadsPollInterval;
     if (interval != null) {
       _leadsTimer = Timer.periodic(interval, (_) {
-        if (mounted && _tabIndex == 2) {
+        if (mounted &&
+            _tabIndex == 2 &&
+            ModalRoute.isCurrentOf(context) == true) {
           _loadLeads(silent: true);
         }
       });
@@ -85,7 +100,8 @@ class _HomeShellState extends State<HomeShell> {
     assign(error.message);
   }
 
-  Future<void> _loadStands() async {
+  Future<void> _loadStands({int page = 1}) async {
+    final request = ++_standsRequest;
     setState(() {
       _standsLoading = true;
       _standsError = null;
@@ -94,38 +110,63 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final result = await widget.api.fetchStands(
         widget.session.token,
-        query: _searchController.text,
+        query: _standQuery,
         category: _selectedCategory,
+        page: page,
       );
-      if (!mounted) return;
-      setState(() => _stands = result.items);
+      if (!mounted || request != _standsRequest) return;
+      setState(() {
+        _stands = result.items;
+        _standsPage = result.currentPage;
+        _standsLastPage = result.lastPage;
+      });
     } on UdoApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _standsRequest) return;
       setState(() => _handleApiError(error, (msg) => _standsError = msg));
     } finally {
-      if (mounted) setState(() => _standsLoading = false);
+      if (mounted && request == _standsRequest) {
+        setState(() => _standsLoading = false);
+      }
     }
   }
 
-  Future<void> _loadVisits() async {
+  Future<void> _searchStands() {
+    _standQuery = _searchController.text.trim();
+    return _loadStands();
+  }
+
+  Future<void> _loadVisits({int? page}) async {
+    final request = ++_visitsRequest;
     setState(() {
       _visitsLoading = true;
       _visitsError = null;
     });
 
     try {
-      final result = await widget.api.fetchVisits(widget.session.token);
-      if (!mounted) return;
-      setState(() => _visits = result.items);
+      final result = await widget.api.fetchVisits(
+        widget.session.token,
+        page: page ?? _visitsPage,
+      );
+      if (!mounted || request != _visitsRequest) return;
+      setState(() {
+        _visits = result.items;
+        _visitsPage = result.currentPage;
+        _visitsLastPage = result.lastPage;
+      });
     } on UdoApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _visitsRequest) return;
       setState(() => _handleApiError(error, (msg) => _visitsError = msg));
     } finally {
-      if (mounted) setState(() => _visitsLoading = false);
+      if (mounted && request == _visitsRequest) {
+        setState(() => _visitsLoading = false);
+      }
     }
   }
 
-  Future<void> _loadLeads({bool silent = false}) async {
+  Future<void> _loadLeads({int? page, bool silent = false}) async {
+    if (silent && _leadsInFlight) return;
+    final request = ++_leadsRequest;
+    _leadsInFlight = true;
     if (!silent) {
       setState(() {
         _leadsLoading = true;
@@ -134,17 +175,25 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     try {
-      final result = await widget.api.fetchLeads(widget.session.token);
-      if (!mounted) return;
+      final result = await widget.api.fetchLeads(
+        widget.session.token,
+        page: page ?? _leadsPage,
+      );
+      if (!mounted || request != _leadsRequest) return;
       setState(() {
         _leads = result.items;
+        _leadsPage = result.currentPage;
+        _leadsLastPage = result.lastPage;
         _leadsError = null;
       });
     } on UdoApiException catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _leadsRequest) return;
       setState(() => _handleApiError(error, (msg) => _leadsError = msg));
     } finally {
-      if (mounted && !silent) setState(() => _leadsLoading = false);
+      if (mounted && request == _leadsRequest) {
+        _leadsInFlight = false;
+        setState(() => _leadsLoading = false);
+      }
     }
   }
 
@@ -217,8 +266,23 @@ class _HomeShellState extends State<HomeShell> {
           'CAI Mahindra',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
-        actions: const [
-          Padding(
+        actions: [
+          IconButton(
+            tooltip: 'Notifications',
+            icon: const Icon(Icons.notifications_outlined),
+            onPressed: () async {
+              final expired = await Navigator.of(context).push<String>(
+                MaterialPageRoute(
+                  builder: (_) => NotificationScreen(
+                    api: widget.api,
+                    token: widget.session.token,
+                  ),
+                ),
+              );
+              if (mounted && expired != null) widget.onSignedOut(expired);
+            },
+          ),
+          const Padding(
             padding: EdgeInsets.symmetric(horizontal: UdoTheme.space5),
             child: Center(
               child: Text(
@@ -263,13 +327,26 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildStandsTab() {
     return RefreshIndicator(
-      onRefresh: _loadStands,
+      onRefresh: () => _loadStands(page: _standsPage),
       child: ListView(
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
-          Text(
-            "Today's stands",
-            style: Theme.of(context).textTheme.headlineSmall,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  "Today's stands",
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Stand map',
+                icon: const Icon(Icons.map_outlined),
+                onPressed: _standsLoading || _stands.isEmpty
+                    ? null
+                    : _openStandMap,
+              ),
+            ],
           ),
           const SizedBox(height: UdoTheme.space3),
           Row(
@@ -278,7 +355,7 @@ class _HomeShellState extends State<HomeShell> {
                 child: TextField(
                   controller: _searchController,
                   textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _loadStands(),
+                  onSubmitted: (_) => _searchStands(),
                   decoration: InputDecoration(
                     hintText: 'Search stand or locality',
                     prefixIcon: const Icon(Icons.search),
@@ -287,7 +364,7 @@ class _HomeShellState extends State<HomeShell> {
                             tooltip: 'Clear search',
                             onPressed: () {
                               _searchController.clear();
-                              _loadStands();
+                              _searchStands();
                             },
                             icon: const Icon(Icons.clear),
                           )
@@ -296,7 +373,7 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               const SizedBox(width: UdoTheme.space2),
-              FilledButton(onPressed: _loadStands, child: const Text('Go')),
+              FilledButton(onPressed: _searchStands, child: const Text('Go')),
             ],
           ),
           const SizedBox(height: UdoTheme.space3),
@@ -307,7 +384,8 @@ class _HomeShellState extends State<HomeShell> {
               for (final entry in <(String?, String)>[
                 (null, 'All'),
                 ('hot', 'Hot'),
-                ('warm', 'Warm'),
+                if (const bool.fromEnvironment('UDO_WARM_CATEGORY_ENABLED'))
+                  ('warm', 'Warm'),
                 ('weak', 'Weak'),
               ])
                 FilterChip(
@@ -315,7 +393,7 @@ class _HomeShellState extends State<HomeShell> {
                   selected: _selectedCategory == entry.$1,
                   onSelected: (_) {
                     setState(() => _selectedCategory = entry.$1);
-                    _loadStands();
+                    _searchStands();
                   },
                 ),
             ],
@@ -326,7 +404,7 @@ class _HomeShellState extends State<HomeShell> {
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_standsError != null && _stands.isEmpty)
+          else if (_standsError != null)
             ErrorStateCard(message: _standsError!, onRetry: _loadStands)
           else if (_stands.isEmpty)
             const EmptyStateCard(
@@ -339,20 +417,7 @@ class _HomeShellState extends State<HomeShell> {
               Card(
                 child: InkWell(
                   borderRadius: BorderRadius.circular(UdoTheme.radius),
-                  onTap: () async {
-                    await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => StandDetailScreen(
-                          api: widget.api,
-                          session: widget.session,
-                          stand: stand,
-                        ),
-                      ),
-                    );
-                    if (mounted) {
-                      _loadVisits();
-                    }
-                  },
+                  onTap: () => _openStand(stand),
                   child: Padding(
                     padding: const EdgeInsets.all(UdoTheme.space4),
                     child: Column(
@@ -393,9 +458,38 @@ class _HomeShellState extends State<HomeShell> {
               ),
               const SizedBox(height: UdoTheme.space3),
             ],
+          _PageControls(
+            name: 'stands',
+            page: _standsPage,
+            lastPage: _standsLastPage,
+            loading: _standsLoading,
+            onChange: (page) => _loadStands(page: page),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _openStandMap() async {
+    final stand = await Navigator.of(context).push<AutoStand>(
+      MaterialPageRoute<AutoStand>(
+        builder: (_) => StandMapScreen(stands: _stands),
+      ),
+    );
+    if (mounted && stand != null) await _openStand(stand);
+  }
+
+  Future<void> _openStand(AutoStand stand) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StandDetailScreen(
+          api: widget.api,
+          session: widget.session,
+          stand: stand,
+        ),
+      ),
+    );
+    if (mounted) await _loadVisits();
   }
 
   Widget _buildVisitsTab() {
@@ -414,7 +508,7 @@ class _HomeShellState extends State<HomeShell> {
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_visitsError != null && _visits.isEmpty)
+          else if (_visitsError != null)
             ErrorStateCard(message: _visitsError!, onRetry: _loadVisits)
           else if (_visits.isEmpty)
             const EmptyStateCard(
@@ -499,6 +593,13 @@ class _HomeShellState extends State<HomeShell> {
               ),
               const SizedBox(height: UdoTheme.space3),
             ],
+          _PageControls(
+            name: 'visits',
+            page: _visitsPage,
+            lastPage: _visitsLastPage,
+            loading: _visitsLoading,
+            onChange: (page) => _loadVisits(page: page),
+          ),
         ],
       ),
     );
@@ -525,17 +626,18 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ],
           ),
-          const Text(
-            'Auto-refreshes every 15 seconds while open.',
-            style: TextStyle(fontSize: 12, color: UdoTheme.muted),
-          ),
+          if (widget.leadsPollInterval case final interval?)
+            Text(
+              'Auto-refreshes every ${interval.inSeconds} seconds while open.',
+              style: const TextStyle(fontSize: 12, color: UdoTheme.muted),
+            ),
           const SizedBox(height: UdoTheme.space4),
           if (_leadsLoading && _leads.isEmpty)
             const Padding(
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_leadsError != null && _leads.isEmpty)
+          else if (_leadsError != null)
             ErrorStateCard(message: _leadsError!, onRetry: _loadLeads)
           else if (_leads.isEmpty)
             const EmptyStateCard(
@@ -548,12 +650,24 @@ class _HomeShellState extends State<HomeShell> {
               Card(
                 child: InkWell(
                   borderRadius: BorderRadius.circular(UdoTheme.radius),
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => LeadDetailScreen(lead: lead),
-                      ),
-                    );
+                  onTap: () async {
+                    final sessionError = await Navigator.of(context)
+                        .push<String>(
+                          MaterialPageRoute<String>(
+                            builder: (_) => LeadDetailScreen(
+                              lead: lead,
+                              api: widget.api,
+                              token: widget.session.token,
+                              pollInterval: widget.leadsPollInterval,
+                            ),
+                          ),
+                        );
+                    if (!mounted) return;
+                    if (sessionError != null) {
+                      widget.onSignedOut(sessionError);
+                      return;
+                    }
+                    await _loadLeads(silent: true);
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(UdoTheme.space4),
@@ -599,6 +713,13 @@ class _HomeShellState extends State<HomeShell> {
               ),
               const SizedBox(height: UdoTheme.space3),
             ],
+          _PageControls(
+            name: 'leads',
+            page: _leadsPage,
+            lastPage: _leadsLastPage,
+            loading: _leadsLoading,
+            onChange: (page) => _loadLeads(page: page),
+          ),
         ],
       ),
     );
@@ -650,6 +771,47 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PageControls extends StatelessWidget {
+  const _PageControls({
+    required this.name,
+    required this.page,
+    required this.lastPage,
+    required this.loading,
+    required this.onChange,
+  });
+
+  final String name;
+  final int page;
+  final int lastPage;
+  final bool loading;
+  final ValueChanged<int> onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    if (page == 1 && lastPage <= 1) return const SizedBox.shrink();
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          tooltip: 'Previous $name page',
+          onPressed: loading || page <= 1
+              ? null
+              : () => onChange(page > lastPage ? lastPage : page - 1),
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Text('Page $page of $lastPage'),
+        IconButton(
+          tooltip: 'Next $name page',
+          onPressed: loading || page >= lastPage
+              ? null
+              : () => onChange(page + 1),
+          icon: const Icon(Icons.chevron_right),
         ),
       ],
     );

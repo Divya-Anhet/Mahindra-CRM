@@ -49,6 +49,28 @@
             @endif
 
             @can('manage-master-data')
+                <h2 style="margin-block-start: var(--s5);">Referral and personal data</h2>
+                @if($lead->referrer)
+                    <p>Referred by <a href="{{ route('admin.leads.show', $lead->referrer) }}">{{ $lead->referrer->name }}</a></p>
+                @endif
+                <p><a href="{{ route('admin.referrals.tree', ['lead_id' => $lead->id]) }}">View referrals from this lead</a></p>
+                <p><a href="{{ route('admin.leads.export', $lead) }}">Download lead data</a></p>
+                @if($lead->anonymized_at === null)
+                    <form method="POST" action="{{ route('admin.leads.correct', $lead) }}">
+                        @csrf
+                        @method('PATCH')
+                        <x-ui.input name="name" label="Correct driver name" :value="$lead->name" maxlength="150" required />
+                        <button class="btn btn-outline" type="submit">Save corrected name</button>
+                    </form>
+                    <form method="POST" action="{{ route('admin.leads.anonymize', $lead) }}" style="margin-block-start: var(--s4);">
+                        @csrf
+                        <label class="checkbox-row">
+                            <input type="checkbox" name="confirmed" value="1" required>
+                            I verified the erasure request and understand the driver’s contact details will be removed.
+                        </label>
+                        <button class="btn btn-outline" type="submit">Anonymize lead</button>
+                    </form>
+                @endif
                 @if($lead->consents->whereNull('withdrawn_at')->isNotEmpty())
                     <form method="POST" action="{{ route('admin.leads.withdraw-consent', $lead) }}" style="margin-top: var(--s5);" data-busy-label="Withdrawing…">
                         @csrf

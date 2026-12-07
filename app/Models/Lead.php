@@ -19,6 +19,7 @@ class Lead extends Model
         'salesperson_id',
         'visit_id',
         'qr_code_id',
+        'referrer_lead_id',
         'model_id',
         'status',
         'submission_key',
@@ -30,6 +31,7 @@ class Lead extends Model
         return [
             'status' => LeadStatus::class,
             'last_activity_at' => 'datetime',
+            'anonymized_at' => 'datetime',
         ];
     }
 
@@ -41,6 +43,21 @@ class Lead extends Model
     public function salesperson(): BelongsTo
     {
         return $this->belongsTo(User::class, 'salesperson_id');
+    }
+
+    public function referrer(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'referrer_lead_id');
+    }
+
+    public function referrals(): HasMany
+    {
+        return $this->hasMany(Referral::class, 'referrer_lead_id');
+    }
+
+    public function receivedReferral(): HasOne
+    {
+        return $this->hasOne(Referral::class, 'referred_lead_id');
     }
 
     public function visit(): BelongsTo
@@ -85,7 +102,8 @@ class Lead extends Model
 
     public function latestOutboundMessage(): HasOne
     {
-        return $this->hasOne(MessageLog::class, 'lead_id')->where('direction', 'out')->latestOfMany('id');
+        return $this->hasOne(MessageLog::class, 'lead_id')
+            ->ofMany(['id' => 'max'], fn ($query) => $query->where('direction', 'out'));
     }
 
     public function purchase(): HasOne

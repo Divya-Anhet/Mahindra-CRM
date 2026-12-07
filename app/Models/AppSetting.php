@@ -13,13 +13,16 @@ class AppSetting extends Model
 
     protected $attributes = ['id' => self::ID];
 
-    protected $fillable = ['whatsapp_waba_ids', 'template_map', 'updated_by'];
+    protected $fillable = ['whatsapp_waba_ids', 'template_map', 'updated_by', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days'];
 
     protected function casts(): array
     {
         return [
             'whatsapp_waba_ids' => 'array',
             'template_map' => 'array',
+            'bonus_test_drive_amount' => 'decimal:2',
+            'bonus_purchase_amount' => 'decimal:2',
+            'retention_days' => 'integer',
         ];
     }
 

@@ -10,13 +10,16 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Visit extends Model
 {
-    protected $fillable = ['salesperson_id', 'stand_id', 'started_at', 'ended_at', 'notes'];
+    protected $fillable = ['salesperson_id', 'stand_id', 'started_at', 'ended_at', 'notes', 'observed_count', 'lat', 'lng'];
 
     protected function casts(): array
     {
         return [
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
+            'observed_count' => 'integer',
+            'lat' => 'float',
+            'lng' => 'float',
         ];
     }
 

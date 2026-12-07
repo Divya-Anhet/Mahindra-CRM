@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 
 class LeadStateMachine
 {
+    public function __construct(private readonly BonusService $bonuses) {}
+
     /**
      * Allowed lead status transitions per §06.
      *
@@ -73,6 +75,12 @@ class LeadStateMachine
                 after: array_merge(['status' => $target->value], $context),
                 action: 'lead.status',
             );
+
+            match ($target) {
+                LeadStatus::TestDriveCompleted => $this->bonuses->createForReferral($locked, 'test_drive'),
+                LeadStatus::Purchased => $this->bonuses->createForReferral($locked, 'purchase'),
+                default => null,
+            };
 
             return $locked->refresh();
         }, 3);

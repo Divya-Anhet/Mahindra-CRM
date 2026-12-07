@@ -187,6 +187,7 @@ class TestDriveInfo {
     this.showroomAddress,
     this.date,
     this.timeSlot,
+    this.confirmationStatus,
     this.attendance,
     this.bookedAt,
     this.attendedAt,
@@ -200,6 +201,7 @@ class TestDriveInfo {
       showroomAddress: showroom?['address'] as String?,
       date: json['date'] as String?,
       timeSlot: json['time_slot'] as String?,
+      confirmationStatus: json['confirmation_status'] as String?,
       attendance: json['attendance'] as String?,
       bookedAt: json['booked_at'] as String?,
       attendedAt: json['attended_at'] as String?,
@@ -211,6 +213,7 @@ class TestDriveInfo {
   final String? showroomAddress;
   final String? date;
   final String? timeSlot;
+  final String? confirmationStatus;
   final String? attendance;
   final String? bookedAt;
   final String? attendedAt;
@@ -229,9 +232,12 @@ class LeadRecord {
     this.standLocality,
     this.visitId,
     this.modelName,
+    this.referrerName,
     this.testDrive,
     this.messageStatus,
+    this.messagePurpose,
     this.consentGrantedAtIst,
+    this.consentWithdrawnAtIst,
     this.lastActivityAt,
     this.createdAt,
   });
@@ -243,7 +249,7 @@ class LeadRecord {
     return LeadRecord(
       id: (json['id'] as num).toInt(),
       name: json['name'] as String,
-      waNumber: json['wa_number'] as String,
+      waNumber: json['wa_number'] as String? ?? 'Unavailable',
       language: json['language'] as String? ?? 'en',
       source: json['source'] as String? ?? 'qr',
       status: json['status'] as String? ?? 'new',
@@ -252,9 +258,12 @@ class LeadRecord {
       standLocality: stand?['locality'] as String?,
       visitId: (json['visit_id'] as num?)?.toInt(),
       modelName: model?['display_name'] as String?,
+      referrerName: json['referrer_name'] as String?,
       testDrive: drive != null ? TestDriveInfo.fromJson(drive) : null,
       messageStatus: json['message_status'] as String?,
+      messagePurpose: json['message_purpose'] as String?,
       consentGrantedAtIst: json['consent_granted_at_ist'] as String?,
+      consentWithdrawnAtIst: json['consent_withdrawn_at_ist'] as String?,
       lastActivityAt: json['last_activity_at'] as String?,
       createdAt: json['created_at'] as String?,
     );
@@ -271,9 +280,12 @@ class LeadRecord {
   final String? standLocality;
   final int? visitId;
   final String? modelName;
+  final String? referrerName;
   final TestDriveInfo? testDrive;
   final String? messageStatus;
+  final String? messagePurpose;
   final String? consentGrantedAtIst;
+  final String? consentWithdrawnAtIst;
   final String? lastActivityAt;
   final String? createdAt;
 }
@@ -292,4 +304,32 @@ class PaginatedResult<T> {
   final int total;
 
   bool get hasMore => currentPage < lastPage;
+}
+
+class StaffNotification {
+  const StaffNotification({
+    required this.id,
+    required this.leadId,
+    required this.type,
+    required this.subject,
+    required this.createdAt,
+    required this.isRead,
+  });
+
+  factory StaffNotification.fromJson(Map<String, dynamic> json) =>
+      StaffNotification(
+        id: (json['id'] as num).toInt(),
+        leadId: (json['lead_id'] as num?)?.toInt(),
+        type: json['type'] as String,
+        subject: json['subject'] as String,
+        createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
+        isRead: json['read_at'] != null,
+      );
+
+  final int id;
+  final int? leadId;
+  final String type;
+  final String subject;
+  final DateTime? createdAt;
+  final bool isRead;
 }

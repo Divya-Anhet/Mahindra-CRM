@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\PublicQrLeadRequest;
 use App\Services\LeadCaptureService;
 use App\Services\QrTokenService;
+use App\Services\TemplateRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Str;
@@ -47,6 +48,15 @@ class PublicQrLeadController extends Controller
             ], 422);
         }
 
+        $message = 'A WhatsApp message will arrive shortly.';
+        $templates = app(TemplateRegistry::class);
+        if (isset($result['lead']) && $templates->managesFirstContactApproval()) {
+            $welcome = $templates->resolve(TemplateRegistry::FIRST_CONTACT, $result['lead']->language);
+            if ($welcome === null || ! $templates->templateApproved($welcome)) {
+                $message = 'Your WhatsApp updates will start when messaging is available.';
+            }
+        }
+
         return match ($result['outcome']) {
             'invalid_token' => $request->expectsJson()
                 ? response()->json(['message' => 'This QR link is no longer valid.'], 410)
@@ -58,14 +68,16 @@ class PublicQrLeadController extends Controller
                 ? response()->json(['message' => 'This number is already registered with CAI Mahindra.'], 409)
                 : response()->view('public.qr-already-registered', [], 409),
             'replay' => $request->expectsJson()
-                ? response()->json(['message' => 'Thank you. A WhatsApp message will arrive shortly.'], 200)
+                ? response()->json(['message' => 'Thank you. '.$message], 200)
                 : response()->view('public.qr-success', [
                     'standName' => $result['lead']->stand?->name,
+                    'message' => $message,
                 ], 200),
             'created' => $request->expectsJson()
-                ? response()->json(['message' => 'Thank you. A WhatsApp message will arrive shortly.'], 201)
+                ? response()->json(['message' => 'Thank you. '.$message], 201)
                 : response()->view('public.qr-success', [
                     'standName' => $result['lead']->stand?->name,
+                    'message' => $message,
                 ], 201),
         };
     }

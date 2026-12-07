@@ -121,6 +121,8 @@ class LeadCaptureService
                     action: 'consent.granted',
                 );
 
+                app(OperationsNotifications::class)->leadCaptured($lead);
+
                 return ['outcome' => 'created', 'lead' => $lead];
             }, 3);
         } catch (UniqueConstraintViolationException) {

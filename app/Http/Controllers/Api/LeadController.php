@@ -24,7 +24,7 @@ class LeadController extends Controller
         $user = $request->user();
 
         $leads = Lead::query()
-            ->with(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestOutboundMessage'])
+            ->with(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage'])
             ->when($user->role !== StaffRole::Admin, fn ($query) => $query->where('salesperson_id', $user->id))
             ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->when(isset($filters['updated_since']), function ($query) use ($filters): void {
@@ -43,7 +43,7 @@ class LeadController extends Controller
         $user = $request->user();
         abort_if($user->role !== StaffRole::Admin && $lead->salesperson_id !== $user->id, 404);
 
-        $lead->load(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestOutboundMessage']);
+        $lead->load(['stand:id,name,locality', 'referrer:id,name', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage']);
 
         return new LeadResource($lead);
     }
