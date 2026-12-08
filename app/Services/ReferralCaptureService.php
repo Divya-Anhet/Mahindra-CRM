@@ -51,7 +51,7 @@ class ReferralCaptureService
                 $reason = match (true) {
                     $locked->wa_number === $number => 'self_referral',
                     $existing !== null => 'already_registered',
-                    Suppression::where('number_hash', $hash)->exists() => 'suppressed',
+                    Suppression::active()->where('number_hash', $hash)->exists() => 'suppressed',
                     default => null,
                 };
                 if ($reason !== null) {

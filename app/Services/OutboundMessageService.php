@@ -53,7 +53,7 @@ class OutboundMessageService
         }
 
         $hash = MobileNumber::hashForSuppression($lead->wa_number);
-        if (Suppression::where('number_hash', $hash)->exists()) {
+        if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return 'suppressed';
         }
 
@@ -194,14 +194,19 @@ class OutboundMessageService
             });
     }
 
-    private function createFirstContact(Lead $lead, ?array $template = null): ?MessageLog
+    public function queueReturningWelcome(Lead $lead, int $consentId): ?MessageLog
+    {
+        return $this->createFirstContact($lead, transitionKey: "lead_reenrolled:{$consentId}");
+    }
+
+    private function createFirstContact(Lead $lead, ?array $template = null, ?string $transitionKey = null): ?MessageLog
     {
         $referral = $lead->referrer_lead_id !== null;
 
         return $this->queueSend(
             lead: $lead,
             logicalName: $referral ? TemplateRegistry::FIRST_CONTACT_REFERRAL : TemplateRegistry::FIRST_CONTACT,
-            transitionKey: "lead_captured:{$lead->id}",
+            transitionKey: $transitionKey ?? "lead_captured:{$lead->id}",
             placeholders: [
                 'driver_name' => $lead->name,
                 'stand_name' => $lead->stand?->name ?? '',
@@ -359,6 +364,11 @@ class OutboundMessageService
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
             return null;
+        }
+
+        $renewal = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+        if ($renewal !== null && ! str_starts_with($transitionKey, 'lead_reenrolled:')) {
+            $transitionKey = "renewed:{$renewal}:".hash('sha256', $transitionKey);
         }
 
         if ($asset !== null && ! $asset->approved) {

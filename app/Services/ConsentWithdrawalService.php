@@ -61,6 +61,14 @@ class ConsentWithdrawalService
                     after: ['reason' => $reason, 'source_lead_id' => $locked->id],
                     action: 'suppression.created',
                 );
+            } elseif ($suppression->released_at !== null) {
+                $releasedAt = $suppression->released_at;
+                $suppression->released_at = null;
+                $suppression->reason = $reason;
+                $suppression->save();
+                AuditLog::record($actor, $suppression, ['released_at' => $releasedAt->toIso8601String()], [
+                    'released_at' => null, 'reason' => $reason,
+                ], action: 'suppression.reactivated');
             }
 
             if ($locked->status === LeadStatus::Purchased) {

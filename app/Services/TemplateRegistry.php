@@ -46,7 +46,7 @@ class TemplateRegistry
         return config('udo.whatsapp_driver') === 'cloud' && ctype_digit((string) config('udo.whatsapp_waba_id'));
     }
 
-    public function templateApproved(array $template, bool $refresh = false): bool
+    public function templateApproved(array $template, bool $refresh = false, bool $checkOnCacheMiss = false): bool
     {
         $account = (string) config('udo.whatsapp_waba_id');
         $version = (string) config('udo.whatsapp_graph_version');
@@ -57,7 +57,10 @@ class TemplateRegistry
 
         $key = 'udo:template-approval:'.hash('sha256', json_encode([$account, $version, $token, $template['name'], $template['language']], JSON_THROW_ON_ERROR));
         if (! $refresh) {
-            return Cache::get($key) === true;
+            $cachedApproval = Cache::get($key);
+            if ($cachedApproval !== null || ! $checkOnCacheMiss) {
+                return $cachedApproval === true;
+            }
         }
 
         try {

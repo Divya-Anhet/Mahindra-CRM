@@ -321,7 +321,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $templates = app(TemplateRegistry::class);
         if ($templates->managesFirstContactApproval() && ! $templates->templateApproved([
             'name' => (string) $log->template_name, 'language' => $language,
-        ])) {
+        ], checkOnCacheMiss: true)) {
             return ['template', WhatsAppSendResult::permanentFailure(TemplateRegistry::APPROVAL_PENDING, 'Waiting for Meta to approve the WhatsApp template.')];
         }
 

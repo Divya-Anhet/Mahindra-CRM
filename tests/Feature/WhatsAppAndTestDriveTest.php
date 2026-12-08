@@ -49,6 +49,54 @@ class WhatsAppAndTestDriveTest extends TestCase
 
     protected $seed = true;
 
+    public function test_staging_reenrollment_preserves_withdrawal_and_sends_only_one_returning_welcome(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
+        $this->configureTemplates($admin);
+        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+        app(ConsentWithdrawalService::class)->withdraw($lead, 'test withdrawal', $admin);
+        $flags = ['lead-id' => $lead->id, '--consent-reference' => 'Explicit staging test consent'];
+        $this->artisan('udo:reenroll-staging-lead', $flags)->assertFailed();
+        $this->artisan('udo:reenroll-staging-lead', [...$flags, '--confirm-staging' => true])->assertSuccessful();
+        $this->artisan('udo:reenroll-staging-lead', [...$flags, '--confirm-staging' => true])->assertFailed();
+        $this->assertSame(LeadStatus::WhatsappSent, $lead->fresh()->status);
+        $this->assertSame(1, $lead->consents()->whereNotNull('withdrawn_at')->count());
+        $this->assertSame(1, $lead->messageLogs()->where('transition_key', 'like', 'lead_reenrolled:%')->count());
+        $this->assertFalse(Suppression::active()->exists());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'suppression.released', 'actor_id' => null]);
+        app(ConsentWithdrawalService::class)->withdraw($lead, 'test withdrawal again', $admin);
+        $this->assertTrue(Suppression::active()->exists());
+    }
+
+    public function test_staging_qr_reset_allows_same_number_to_capture_a_new_lead_and_welcome(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
+        $this->configureTemplates($admin);
+        config(['staging.qr_test_number' => '+919876543001']);
+        Queue::fake();
+        $old = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+
+        $flags = ['number' => '9876543001', '--confirm-staging' => true];
+        $this->artisan('udo:reset-staging-qr-lead', ['number' => '9876543001'])->assertFailed();
+        $this->artisan('udo:reset-staging-qr-lead', [...$flags, 'number' => '9876543002'])->assertFailed();
+        $this->artisan('udo:reset-staging-qr-lead', $flags)->assertSuccessful();
+        $this->artisan('udo:reset-staging-qr-lead', $flags)->assertSuccessful();
+
+        $this->assertNull($old->fresh()->wa_number);
+        $this->assertSame(LeadStatus::Lost, $old->fresh()->status);
+        $this->assertSame(1, $old->consents()->where('withdraw_reason', 'staging_qr_reset')->count());
+        $this->assertSame(1, $old->messageLogs()->where('error_code', 'staging_qr_reset')->where('status', 'failed')->count());
+
+        $new = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+        $this->assertNotSame($old->id, $new->id);
+        $this->assertSame(1, $new->consents()->whereNull('withdrawn_at')->count());
+        $this->assertSame(1, $new->messageLogs()->where('direction', 'out')->where('status', 'queued')->count());
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -236,6 +284,38 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $this->assertSame('wamid.confirmed-once', $drive->fresh()->confirmationMessage->provider_id);
         $this->assertCount(1, Http::recorded(fn ($request) => $request->url() === 'https://graph.facebook.com/v24.0/10002/messages'));
+    }
+
+    public function test_booking_confirmation_checks_uncached_approval_and_sends_without_the_scheduler(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Demo showroom', 'address' => 'Demo Road', 'active' => true]);
+        $this->configureTemplates($admin);
+        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+        $lead->update(['status' => LeadStatus::TestDriveRequested]);
+        $drive = TestDrive::create(['lead_id' => $lead->id, 'booked_at' => now('UTC')]);
+
+        config([
+            'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10003',
+            'udo.whatsapp_phone_number_id' => '10004', 'udo.whatsapp_graph_version' => 'v24.0',
+            'udo.whatsapp_access_token' => 'test-token',
+        ]);
+        app()->forgetInstance(WhatsAppGateway::class);
+        Http::fake([
+            'https://graph.facebook.com/v24.0/10003/message_templates*' => Http::response([
+                'data' => [['name' => 'udo_test_drive_confirmation', 'language' => 'en', 'status' => 'APPROVED']],
+            ]),
+            'https://graph.facebook.com/v24.0/10004/messages' => Http::response(['messages' => [['id' => 'wamid.confirmed-immediately']]]),
+        ]);
+
+        app(TestDriveService::class)->assignOrConfirm($drive, $showroom, '2026-12-08', '10:30 AM IST', $admin);
+
+        $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
+        $this->assertSame('wamid.confirmed-immediately', $drive->fresh()->confirmationMessage->provider_id);
+        $this->assertCount(1, Http::recorded(fn ($request) => str_contains($request->url(), '/10003/message_templates')));
+        $this->assertCount(1, Http::recorded(fn ($request) => $request->url() === 'https://graph.facebook.com/v24.0/10004/messages'));
     }
 
     public function test_full_happy_path_from_qr_capture_through_whatsapp_test_drive_attendance_and_purchase(): void
