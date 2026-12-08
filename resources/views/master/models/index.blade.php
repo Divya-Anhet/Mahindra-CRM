@@ -22,7 +22,7 @@
             </div>
 
             <div class="table-responsive">
-                <table class="resource-table" role="table" aria-label="Catalog assets for {{ $model->display_name }}">
+                <table class="resource-table catalog-assets-table" role="table" aria-label="Catalog assets for {{ $model->display_name }}">
                     <thead role="rowgroup">
                         <tr role="row">
                             <th scope="col">File</th>

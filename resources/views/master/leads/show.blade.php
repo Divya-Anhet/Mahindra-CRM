@@ -3,7 +3,9 @@
 @section('title', $lead->name)
 
 @section('content')
-    <a class="back-link" href="{{ route('admin.test-drives.index') }}"><x-ui.icon name="left" /> Back to test drives</a>
+    <a class="back-link" href="{{ auth()->user()->can('view-all-leads-reports') ? route('admin.leads.index') : route('admin.test-drives.index') }}">
+        <x-ui.icon name="left" /> {{ auth()->user()->can('view-all-leads-reports') ? 'Back to leads' : 'Back to test drives' }}
+    </a>
     <div class="page-heading">
         <div>
             <h1>{{ $lead->name }}</h1>
@@ -19,6 +21,8 @@
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
             <dl class="profile">
                 <div><dt>WhatsApp number</dt><dd>{{ config('udo.lead_number_visibility') === 'full' ? $lead->wa_number : \App\Support\MobileNumber::mask($lead->wa_number) }}</dd></div>
+                <div><dt>Source</dt><dd>{{ $lead->source === 'referral' ? 'Referral' : 'Visit QR' }}</dd></div>
+                <div><dt>Created</dt><dd>{{ \App\Support\DisplayTime::format($lead->created_at) }}</dd></div>
                 <div><dt>Source stand</dt><dd>{{ $lead->stand?->name ?? '—' }}</dd></div>
                 <div><dt>Salesperson</dt><dd>{{ $lead->salesperson?->name ?? '—' }}</dd></div>
                 <div><dt>Last activity</dt><dd>{{ \App\Support\DisplayTime::format($lead->last_activity_at) }}</dd></div>
@@ -40,7 +44,8 @@
                     <strong>Verified purchase recorded</strong> on {{ \App\Support\DisplayTime::format($lead->purchase->verified_at) }}
                     by {{ $lead->purchase->verifiedBy?->name ?? 'Staff' }}.
                 </x-ui.feedback>
-            @elseif($lead->status === \App\Enums\LeadStatus::TestDriveCompleted)
+            @elseif($lead->status === \App\Enums\LeadStatus::TestDriveCompleted
+                && (auth()->user()->can('manage-master-data') || $lead->testDrives->contains('attendance', 'attended')))
                 <form method="POST" action="{{ route('admin.leads.purchase', $lead) }}" style="margin-top: var(--s4);" data-busy-label="Recording…">
                     @csrf
                     <x-ui.input name="notes" label="Purchase verification notes (optional)" maxlength="2000" />
@@ -101,6 +106,34 @@
                             </tr>
                         @empty
                             <tr role="row"><td colspan="3" class="empty-cell"><x-ui.empty-state>No status transitions recorded yet.</x-ui.empty-state></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            <h2 id="test-drive-history" style="margin-block: var(--s5) var(--s3);">Test-drive history</h2>
+            <div class="table-responsive">
+                <table class="resource-table" aria-labelledby="test-drive-history">
+                    <thead><tr><th scope="col">Showroom and slot</th><th scope="col">Assigned staff</th><th scope="col">Attendance</th><th scope="col">Recorder</th></tr></thead>
+                    <tbody>
+                        @forelse($lead->testDrives as $drive)
+                            <tr>
+                                <td data-label="Showroom and slot">
+                                    <div>
+                                        {{ $drive->showroom?->name ?? 'Pending showroom' }}
+                                        <br><small>{{ $drive->date ? $drive->date->format('d M Y').' · '.$drive->time_slot : 'Pending slot' }}</small>
+                                    </div>
+                                </td>
+                                <td data-label="Assigned staff">{{ $drive->assignedStaff?->name ?? 'Unassigned' }}</td>
+                                <td data-label="Attendance">{{ match ($drive->attendance) {
+                                    'attended' => 'Attended',
+                                    'no_show' => 'No show',
+                                    default => 'Pending',
+                                } }}</td>
+                                <td data-label="Recorder">{{ $drive->recordedBy?->name ?? '—' }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4" class="empty-cell"><x-ui.empty-state>No test drives yet.</x-ui.empty-state></td></tr>
                         @endforelse
                     </tbody>
                 </table>

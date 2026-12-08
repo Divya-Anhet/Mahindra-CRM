@@ -22,6 +22,7 @@
                         <th scope="col">Showroom</th>
                         <th scope="col">Date &amp; slot</th>
                         <th scope="col">Attendance</th>
+                        <th scope="col">Assigned staff</th>
                         <th scope="col">Recorder</th>
                         <th scope="col">Actions</th>
                     </tr>
@@ -65,6 +66,7 @@
                                     @endif
                                 </div>
                             </td>
+                            <td data-label="Assigned staff">{{ $drive->assignedStaff?->name ?? 'Unassigned' }}</td>
                             <td data-label="Recorder">{{ $drive->recordedBy?->name ?? '—' }}</td>
                             <td data-label="Actions">
                                 <div>
@@ -81,6 +83,16 @@
                                                 </select>
                                                 <input name="date" type="date" aria-label="Test drive date" value="{{ $drive->date?->format('Y-m-d') }}" required>
                                                 <input name="time_slot" type="text" aria-label="Time slot" placeholder="10:00 AM - 11:00 AM" value="{{ $drive->time_slot }}" required>
+                                                @can('manage-master-data')
+                                                    <select name="assigned_staff_id" aria-label="Assigned staff">
+                                                        <option value="">Unassigned staff</option>
+                                                        @foreach($assignees as $assignee)
+                                                            <option value="{{ $assignee->id }}" @selected($drive->assigned_staff_id === $assignee->id)>
+                                                                {{ $assignee->name }}{{ $assignee->showroom ? ' · '.$assignee->showroom->name : '' }}
+                                                            </option>
+                                                        @endforeach
+                                                    </select>
+                                                @endcan
                                                 <button class="btn btn-outline" type="submit">
                                                     {{ $drive->attendance === 'no_show' ? 'Reschedule' : 'Assign / confirm' }}
                                                 </button>
@@ -107,7 +119,7 @@
                         </tr>
                     @empty
                         <tr role="row">
-                            <td colspan="6" class="empty-cell">
+                            <td colspan="7" class="empty-cell">
                                 <x-ui.empty-state>No test drives requested yet.</x-ui.empty-state>
                             </td>
                         </tr>

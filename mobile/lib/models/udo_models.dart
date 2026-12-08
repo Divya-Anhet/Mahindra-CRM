@@ -333,3 +333,63 @@ class StaffNotification {
   final DateTime? createdAt;
   final bool isRead;
 }
+
+class DashboardStandOption {
+  const DashboardStandOption({
+    required this.id,
+    required this.name,
+    required this.locality,
+  });
+
+  factory DashboardStandOption.fromJson(Map<String, dynamic> json) =>
+      DashboardStandOption(
+        id: (json['id'] as num).toInt(),
+        name: json['name'] as String,
+        locality: json['locality'] as String? ?? '',
+      );
+
+  final int id;
+  final String name;
+  final String locality;
+}
+
+class SalespersonDashboard {
+  const SalespersonDashboard({
+    required this.standId,
+    required this.totalLeads,
+    required this.todayLeads,
+    required this.todayTestDrives,
+    required this.upcomingTestDrives,
+    required this.totalReferrals,
+    required this.todayLabel,
+    required this.updatedAtIst,
+    required this.stands,
+  });
+
+  factory SalespersonDashboard.fromJson(Map<String, dynamic> json) {
+    final rawStands = json['stands'] as List<dynamic>? ?? const [];
+    return SalespersonDashboard(
+      standId: (json['stand_id'] as num?)?.toInt(),
+      totalLeads: (json['total_leads'] as num?)?.toInt() ?? 0,
+      todayLeads: (json['today_leads'] as num?)?.toInt() ?? 0,
+      todayTestDrives: (json['today_test_drives'] as num?)?.toInt() ?? 0,
+      upcomingTestDrives: (json['upcoming_test_drives'] as num?)?.toInt() ?? 0,
+      totalReferrals: (json['total_referrals'] as num?)?.toInt() ?? 0,
+      todayLabel: json['today_label'] as String? ?? 'Today',
+      updatedAtIst: json['updated_at_ist'] as String? ?? '',
+      stands: rawStands
+          .map((item) => DashboardStandOption.fromJson(item as Map<String, dynamic>))
+          .toList(growable: false),
+    );
+  }
+
+  final int? standId;
+  final int totalLeads;
+  final int todayLeads;
+  final int todayTestDrives;
+  final int upcomingTestDrives;
+  final int totalReferrals;
+  final String todayLabel;
+  final String updatedAtIst;
+  final List<DashboardStandOption> stands;
+}

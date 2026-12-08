@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StaffLoginRequest;
 use App\Http\Resources\StaffResource;
@@ -19,14 +18,12 @@ class StaffTokenController extends Controller
     {
         $user = $authentication->verify($request->validated());
 
-        return $this->issue($user, 'phase-one');
+        return $this->issue($user, StaffAuthentication::MOBILE_PASSWORD_TOKEN);
     }
 
     public function issue(User $user, string $name): JsonResponse
     {
-        if ($user->role === StaffRole::ShowroomStaff) {
-            abort(403, 'Showroom staff sign in through the staff website.');
-        }
+        abort_unless($user->role->supportsMobileSignIn(), 403, StaffAuthentication::INVALID_CREDENTIALS_MESSAGE);
 
         $expiresAt = now()->addMinutes(config('udo.token_lifetime_minutes'));
         $token = $user->createToken($name, ['*'], $expiresAt);

@@ -31,16 +31,21 @@ class OperationsReport
         return User::select(['id', 'name', 'active'])->where('role', StaffRole::Salesperson)
             ->when($filters['salesperson_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
             ->withCount([
-                'visits' => fn (Builder $query) => $this->within($query, 'started_at', $filters),
-                'leads' => fn (Builder $query) => $this->within($query, 'created_at', $filters),
-                'leads as referred_count' => fn (Builder $query) => $this->within($query->where('source', 'referral'), 'created_at', $filters),
-                'leads as booked_count' => fn (Builder $query) => $query->whereHas('testDrives.confirmationMessage',
+                'visits' => fn (Builder $query) => $this->within($this->forStand($query, $filters), 'started_at', $filters),
+                'leads' => fn (Builder $query) => $this->within($this->forStand($query, $filters), 'created_at', $filters),
+                'leads as referred_count' => fn (Builder $query) => $this->within($this->forStand($query, $filters)->where('source', 'referral'), 'created_at', $filters),
+                'leads as booked_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('testDrives.confirmationMessage',
                     fn (Builder $message) => $this->within($message->whereNotNull('sent_at'), 'sent_at', $filters)),
-                'leads as attended_count' => fn (Builder $query) => $query->whereHas('testDrives',
+                'leads as attended_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('testDrives',
                     fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
-                'leads as purchased_count' => fn (Builder $query) => $query->whereHas('purchase',
+                'leads as purchased_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('purchase',
                     fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
             ]);
+    }
+
+    private function forStand(Builder $query, array $filters): Builder
+    {
+        return $query->when(isset($filters['stand_id']), fn (Builder $records) => $records->where('stand_id', $filters['stand_id']));
     }
 
     private function within(Builder $query, string $column, array $filters): Builder

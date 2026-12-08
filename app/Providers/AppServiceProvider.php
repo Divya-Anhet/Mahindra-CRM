@@ -33,18 +33,21 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        Gate::define('manage-master-data', fn (User $user): bool => $user->role === StaffRole::Admin);
-        Gate::define('view-stands', fn (User $user): bool => in_array($user->role, [StaffRole::Admin, StaffRole::Salesperson], true));
-        Gate::define('field-capture', fn (User $user): bool => in_array($user->role, [StaffRole::Admin, StaffRole::Salesperson], true));
-        Gate::define('manage-test-drives', function (User $user): bool {
-            if ($user->role === StaffRole::Admin) {
-                return true;
-            }
+        $isAdmin = static fn (User $user): bool => $user->role === StaffRole::Admin;
+        $fieldStaff = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Salesperson;
+        $testDriveStaff = static fn (User $user): bool => $isAdmin($user)
+            || ($user->role === StaffRole::ShowroomStaff && $user->canSignIn());
 
-            return $user->role === StaffRole::ShowroomStaff
-                && (bool) config('udo.showroom_staff_enabled')
-                && $user->showroom_id !== null;
-        });
+        Gate::define('manage-master-data', $isAdmin);
+        Gate::define('view-stands', $fieldStaff);
+        Gate::define('field-capture', $fieldStaff);
+        Gate::define('view-own-leads', $fieldStaff);
+        Gate::define('view-all-leads-reports', $isAdmin);
+        Gate::define('manage-test-drives', $testDriveStaff);
+        Gate::define('confirm-attendance', $testDriveStaff);
+        Gate::define('mark-purchase', $testDriveStaff);
+        Gate::define('manage-bonuses', $isAdmin);
+        Gate::define('manage-data-rights', $isAdmin);
 
         Event::listen(LeadCaptured::class, QueueFirstContactWhatsApp::class);
 

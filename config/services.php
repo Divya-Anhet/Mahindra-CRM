@@ -14,6 +14,12 @@ return [
     |
     */
 
+    'fcm' => [
+        'enabled' => (bool) env('UDO_FCM_ENABLED', false),
+        'project_id' => env('UDO_FCM_PROJECT_ID'),
+        'credentials' => env('UDO_FCM_CREDENTIALS'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

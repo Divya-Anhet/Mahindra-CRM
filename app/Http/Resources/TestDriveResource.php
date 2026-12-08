@@ -36,6 +36,11 @@ class TestDriveResource extends JsonResource
             'attendance' => $this->attendance,
             'attended_at' => $this->attended_at?->toIso8601String(),
             'attended_at_ist' => DisplayTime::format($this->attended_at),
+            'assigned_staff_id' => $this->assigned_staff_id,
+            'assigned_staff' => $this->whenLoaded('assignedStaff', fn (): ?array => $this->assignedStaff ? [
+                'id' => $this->assignedStaff->id,
+                'name' => $this->assignedStaff->name,
+            ] : null),
             'recorded_by' => $this->recorded_by,
             'recorder' => $this->whenLoaded('recordedBy', fn (): ?array => $this->recordedBy ? [
                 'id' => $this->recordedBy->id,

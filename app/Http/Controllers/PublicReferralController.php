@@ -46,7 +46,23 @@ class PublicReferralController extends Controller
             return response()->view('public.referral-result', ['success' => false, 'message' => 'The consent wording changed. Open your original referral link again.'], 409);
         }
 
-        $outcome = $referrals->capture($referrer, $consent, $number, trim($payload['name']), $payload['submission_key']);
+        $validateOnly = $request->header('X-UDO-Referral-Check') === '1';
+        $outcome = $referrals->capture(
+            $referrer,
+            $consent,
+            $number,
+            trim($payload['name']),
+            $payload['submission_key'],
+            validateOnly: $validateOnly,
+        );
+
+        if ($validateOnly) {
+            return match ($outcome) {
+                'eligible', 'replay' => response()->noContent(),
+                'ineligible' => response()->json(['message' => 'This number could not be registered for this referral.'], 409),
+                default => response()->json(['message' => 'This referral link is no longer active.'], 410),
+            };
+        }
         $success = in_array($outcome, ['created', 'replay'], true);
 
         return response()->view('public.referral-result', [

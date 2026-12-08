@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\StaffRole;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -46,6 +47,15 @@ class User extends Authenticatable
     public function leads(): HasMany
     {
         return $this->hasMany(Lead::class, 'salesperson_id');
+    }
+
+    public function scopeTestDriveAssignees(Builder $query): Builder
+    {
+        $roles = config('udo.showroom_staff_enabled')
+            ? [StaffRole::Admin, StaffRole::ShowroomStaff]
+            : [StaffRole::Admin];
+
+        return $query->where('active', true)->whereIn('role', $roles);
     }
 
     public function canSignIn(): bool

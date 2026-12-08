@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Models\Purchase;
@@ -20,6 +21,11 @@ class PurchaseService
     {
         return DB::transaction(function () use ($lead, $actor, $notes): Purchase {
             $lockedLead = Lead::lockForUpdate()->findOrFail($lead->id);
+
+            if ($actor->role === StaffRole::ShowroomStaff) {
+                $showroomId = $lockedLead->testDrives()->latest('booked_at')->orderByDesc('id')->value('showroom_id');
+                abort_if($showroomId === null || $showroomId !== $actor->showroom_id, 404);
+            }
 
             if (Purchase::where('lead_id', $lockedLead->id)->exists() || $lockedLead->status === LeadStatus::Purchased) {
                 throw new ConflictHttpException('Verified purchase has already been recorded for this lead.');

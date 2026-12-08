@@ -114,7 +114,10 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
 
     final lead = _lead;
     final drive = lead.testDrive;
-    final canCopy = RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(lead.waNumber);
+    final hasFullNumber = RegExp(r'^\+[1-9][0-9]{7,14}$')
+        .hasMatch(lead.waNumber);
+    final contactBlocked =
+        lead.status == 'lost' || lead.consentWithdrawnAtIst != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -165,7 +168,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           DetailRow(
                             label: 'WhatsApp number',
                             value: lead.waNumber,
-                            trailing: canCopy
+                            trailing: hasFullNumber && !contactBlocked
                                 ? IconButton(
                                     tooltip: 'Copy number',
                                     onPressed: () => _copyNumber(context),
@@ -201,29 +204,43 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               label: 'Referred by',
                               value: lead.referrerName!,
                             ),
-                          if (canCopy && lead.consentWithdrawnAtIst == null)
+                          if (hasFullNumber || contactBlocked) ...[
                             Wrap(
                               spacing: 12,
                               children: [
                                 OutlinedButton.icon(
-                                  onPressed: () => _openContact(
-                                    Uri(scheme: 'tel', path: lead.waNumber),
-                                  ),
+                                  onPressed: contactBlocked
+                                      ? null
+                                      : () => _openContact(
+                                          Uri(
+                                            scheme: 'tel',
+                                            path: lead.waNumber,
+                                          ),
+                                        ),
                                   icon: const Icon(Icons.call_outlined),
                                   label: const Text('Call'),
                                 ),
                                 OutlinedButton.icon(
-                                  onPressed: () => _openContact(
-                                    Uri.https(
-                                      'wa.me',
-                                      lead.waNumber.substring(1),
-                                    ),
-                                  ),
+                                  onPressed: contactBlocked
+                                      ? null
+                                      : () => _openContact(
+                                          Uri.https(
+                                            'wa.me',
+                                            lead.waNumber.substring(1),
+                                          ),
+                                        ),
                                   icon: const Icon(Icons.chat_outlined),
                                   label: const Text('Open WhatsApp'),
                                 ),
                               ],
                             ),
+                            if (contactBlocked)
+                              Text(
+                                lead.consentWithdrawnAtIst != null
+                                    ? 'Contact is unavailable because consent was withdrawn.'
+                                    : 'Contact is unavailable because this lead is closed.',
+                              ),
+                          ],
                           if (lead.consentGrantedAtIst != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(

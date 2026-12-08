@@ -9,6 +9,7 @@ use App\Http\Requests\TestDriveUpdateRequest;
 use App\Http\Resources\TestDriveResource;
 use App\Models\Showroom;
 use App\Models\TestDrive;
+use App\Models\User;
 use App\Services\TestDriveService;
 use Illuminate\Http\Request;
 
@@ -19,7 +20,7 @@ class TestDriveController extends Controller
         $user = $request->user();
 
         $drives = TestDrive::query()
-            ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'recordedBy:id,name', 'confirmationMessage:id,status'])
+            ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'assignedStaff:id,name', 'recordedBy:id,name', 'confirmationMessage:id,status'])
             ->when($user->role === StaffRole::ShowroomStaff, fn ($query) => $query->where('showroom_id', $user->showroom_id))
             ->orderByDesc('booked_at')
             ->orderByDesc('id')
@@ -35,7 +36,11 @@ class TestDriveController extends Controller
             ->orderBy('name')
             ->get(['id', 'name', 'address']);
 
-        return view('master.test_drives.index', compact('drives', 'showrooms'));
+        $assignees = $user->role === StaffRole::Admin
+            ? User::testDriveAssignees()->with('showroom:id,name')->orderBy('name')->get(['id', 'name', 'role', 'showroom_id'])
+            : collect();
+
+        return view('master.test_drives.index', compact('drives', 'showrooms', 'assignees'));
     }
 
     public function update(TestDriveUpdateRequest $request, TestDrive $testDrive, TestDriveService $service)
@@ -48,6 +53,9 @@ class TestDriveController extends Controller
             abort_if((int) $validated['showroom_id'] !== $user->showroom_id, 403, 'Showroom staff can manage only their own showroom.');
         }
 
+        $assignStaff = array_key_exists('assigned_staff_id', $validated);
+        abort_if($assignStaff && $user->role !== StaffRole::Admin, 403);
+
         $showroom = Showroom::findOrFail((int) $validated['showroom_id']);
         $updated = $service->assignOrConfirm(
             testDrive: $testDrive,
@@ -56,9 +64,11 @@ class TestDriveController extends Controller
             timeSlot: $validated['time_slot'],
             actor: $user,
             notes: $validated['notes'] ?? null,
+            assignedStaffId: isset($validated['assigned_staff_id']) ? (int) $validated['assigned_staff_id'] : null,
+            assignStaff: $assignStaff,
         );
 
-        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name', 'confirmationMessage:id,status']);
+        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'assignedStaff:id,name', 'recordedBy:id,name', 'confirmationMessage:id,status']);
 
         return $request->routeIs('api.*')
             ? (new TestDriveResource($updated))->response()->setStatusCode(200)
@@ -80,7 +90,7 @@ class TestDriveController extends Controller
             notes: $validated['notes'] ?? null,
         );
 
-        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'recordedBy:id,name', 'confirmationMessage:id,status']);
+        $updated->load(['lead:id,name,wa_number,status', 'showroom:id,name,address', 'assignedStaff:id,name', 'recordedBy:id,name', 'confirmationMessage:id,status']);
 
         return $request->routeIs('api.*')
             ? new TestDriveResource($updated)

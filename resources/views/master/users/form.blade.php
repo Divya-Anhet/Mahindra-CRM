@@ -1,9 +1,9 @@
 @extends('layouts.contentNavbarLayout')
 
-@section('title', $user->exists ? 'Edit staff user' : 'Add staff user')
+@section('title', $user->exists ? 'Edit user' : 'Add user')
 
 @section('content')
-    <a class="back-link" href="{{ route('admin.users.index') }}"><x-ui.icon name="left" /> Staff users</a>
+    <a class="back-link" href="{{ route('admin.users.index') }}"><x-ui.icon name="left" /> Users</a>
     <div class="page-heading"><h1>@yield('title')</h1></div>
     <section class="card narrow">
         @if($user->exists && $user->created_at)
@@ -36,7 +36,7 @@
                 @endif
             </div>
             <div class="actions">
-                <button class="btn" type="submit">Save staff user</button>
+                <button class="btn" type="submit">Save user</button>
                 <a href="{{ route('admin.users.index') }}">Cancel</a>
             </div>
         </form>

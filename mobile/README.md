@@ -1,6 +1,6 @@
 # CAI Mahindra UDO for Android
 
-Set `UDO_API_BASE_URL` with `--dart-define` to point the staff app at Laravel. Plain HTTP is accepted only for local Android debug connections. The app holds the session token in memory.
+Set `UDO_API_BASE_URL` with `--dart-define` to point the staff app at Laravel. Plain HTTP is accepted only for local Android debug connections. The app stores the bearer token in encrypted device storage and checks it with Laravel when reopened. Signing out revokes the token and clears it from the device. Server expiry and revocation still apply.
 
 The app supports stand check-in, visit QR display, visit history, and automatic lead status refresh. The stands, visits, and leads screens can open further result pages. Filters and stand searches start at the first page.
 

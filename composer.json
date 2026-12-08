@@ -5,6 +5,7 @@
     "description": "CAI Mahindra UDO lead generation",
     "require": {
         "php": "^8.2",
+        "google/auth": "^1.55",
         "laravel/framework": "^12.0",
         "laravel/sanctum": "^4.0"
     },

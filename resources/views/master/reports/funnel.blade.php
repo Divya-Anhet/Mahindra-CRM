@@ -1,12 +1,6 @@
-@extends('layouts.contentNavbarLayout')
-
-@section('title', 'Lead funnel')
-
-@section('content')
-    <div class="page-heading"><div><h1>Lead funnel</h1><p>Current status of leads created in the selected period.</p></div></div>
-    @include('master.reports.filters')
-    <section class="card">
-        <h2>{{ $counts->sum() }} leads</h2>
+    <section class="card" id="lead-funnel" aria-labelledby="lead-funnel-title">
+        <h2 id="lead-funnel-title">Lead funnel</h2>
+        <p>{{ $counts->sum() }} leads by current status</p>
         <div class="table-responsive">
             <table class="resource-table" aria-label="Lead status counts">
                 <thead><tr><th scope="col">Status</th><th scope="col">Leads</th><th scope="col">Share</th></tr></thead>
@@ -22,4 +16,3 @@
             </table>
         </div>
     </section>
-@endsection

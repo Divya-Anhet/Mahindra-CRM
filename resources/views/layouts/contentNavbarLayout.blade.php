@@ -13,7 +13,7 @@
         <div class="app-shell">
             <aside class="staff-sidebar">
                 <a class="brand" href="{{ route('dashboard') }}">CAI Mahindra<span>UDO</span></a>
-                <nav class="side-nav" aria-label="Staff navigation">
+                <nav class="side-nav" aria-label="Main navigation">
                     <a href="{{ route('dashboard') }}" @if(request()->routeIs('dashboard')) aria-current="page" @endif>
                         <x-ui.icon name="home" /> Overview
                     </a>
@@ -39,16 +39,16 @@
                         <a href="{{ route('admin.settings.show') }}" @if(request()->routeIs('admin.settings.*')) aria-current="page" @endif>
                             <x-ui.icon name="tune" /> Settings
                         </a>
-                        @foreach([
-                            ['admin.leads.index', 'Leads', 'users'],
-                            ['admin.funnel', 'Funnel', 'tune'],
-                            ['admin.performance', 'Performance', 'stand'],
-                            ['admin.referrals.tree', 'Referrals', 'users'],
-                            ['admin.bonuses.index', 'Referral bonuses', 'check'],
-                        ] as [$route, $label, $icon])
-                            <a href="{{ route($route) }}" @if(request()->routeIs($route)) aria-current="page" @endif><x-ui.icon :name="$icon" /> {{ $label }}</a>
-                        @endforeach
                     @endcan
+                    @can('view-all-leads-reports')
+                        <a href="{{ route('admin.leads.index') }}" @if(request()->routeIs('admin.leads.index')) aria-current="page" @endif><x-ui.icon name="users" /> Leads</a>
+                        <a href="{{ route('admin.analytics') }}" @if(request()->routeIs('admin.analytics', 'admin.funnel', 'admin.performance')) aria-current="page" @endif><x-ui.icon name="tune" /> Analytics</a>
+                    @endcan
+                    @canany(['view-all-leads-reports', 'manage-bonuses'])
+                        <a href="{{ route(auth()->user()->can('view-all-leads-reports') ? 'admin.referrals.tree' : 'admin.bonuses.index') }}" @if(request()->routeIs('admin.referrals.*', 'admin.bonuses.*')) aria-current="page" @endif>
+                            <x-ui.icon name="users" /> Referrals
+                        </a>
+                    @endcanany
                     @can('manage-test-drives')
                         <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*')) aria-current="page" @endif>
                             <x-ui.icon name="stand" /> Test drives
@@ -58,9 +58,8 @@
             </aside>
             <div class="app-body">
                 <header class="workspace-header">
-                    <span class="workspace-label">Staff workspace</span>
+                    <span class="workspace-label">{{ auth()->user()->role->label() }}</span>
                     <div class="workspace-actions">
-                        <span class="workspace-role">{{ auth()->user()->role->label() }}</span>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button class="btn btn-outline" type="submit"><x-ui.icon name="logout" /> Sign out</button>

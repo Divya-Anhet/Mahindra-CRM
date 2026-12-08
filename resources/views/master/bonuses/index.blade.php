@@ -1,13 +1,10 @@
-@extends('layouts.contentNavbarLayout')
-
-@section('title', 'Referral bonuses')
-
-@section('content')
-    <div class="page-heading"><h1>Referral bonuses</h1></div>
+<section class="module-section" id="bonus-approvals" aria-labelledby="bonus-approvals-heading">
+    <div class="page-heading"><h2 id="bonus-approvals-heading">Bonus approvals</h2></div>
     @if($unconfigured)
         <x-ui.feedback type="warning">Some bonuses are waiting for an amount. Set the approved amounts in <a href="{{ route('admin.settings.show') }}">Workspace settings</a>.</x-ui.feedback>
     @endif
-    <form method="GET" class="card form-grid">
+    <form method="GET" action="{{ route(request()->routeIs('admin.bonuses.index') ? 'admin.bonuses.index' : 'admin.referrals.tree') }}#bonus-approvals" class="card form-grid">
+        @if(request()->filled('lead_id'))<input type="hidden" name="lead_id" value="{{ request('lead_id') }}">@endif
         <x-ui.select name="status" label="Status">
             <option value="">All statuses</option>
             @foreach($statuses as $status)
@@ -69,4 +66,4 @@
         <x-ui.empty-state>No referral bonuses match this view.</x-ui.empty-state>
     @endforelse
     {{ $bonuses->links() }}
-@endsection
+</section>

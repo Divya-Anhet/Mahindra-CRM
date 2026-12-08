@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Api\StaffTokenController;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StaffOtpRequest;
+use App\Services\StaffAuthentication;
 use App\Services\StaffOtp;
 use Illuminate\Support\Facades\Auth;
 
@@ -26,7 +27,7 @@ class StaffOtpController extends Controller
     {
         $user = $otp->verify($request->validated('mobile'), $request->validated('otp'));
         if ($request->routeIs('api.*')) {
-            return $tokens->issue($user, 'staff-otp');
+            return $tokens->issue($user, StaffAuthentication::MOBILE_OTP_TOKEN);
         }
 
         Auth::guard('web')->login($user);

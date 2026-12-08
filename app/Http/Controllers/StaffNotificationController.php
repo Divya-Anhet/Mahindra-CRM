@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\StaffNotification;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -15,6 +16,13 @@ class StaffNotificationController extends Controller
         return $request->routeIs('api.*')
             ? JsonResource::collection($notifications)
             : view('master.notifications.index', ['notifications' => $notifications]);
+    }
+
+    public function unreadCount(Request $request): JsonResponse
+    {
+        return response()->json(['data' => [
+            'unread_count' => StaffNotification::where('user_id', $request->user()->id)->whereNull('read_at')->count(),
+        ]]);
     }
 
     public function read(Request $request, int $notification)

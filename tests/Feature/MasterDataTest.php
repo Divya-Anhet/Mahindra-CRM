@@ -283,7 +283,7 @@ class MasterDataTest extends TestCase
         $this->postJson('/api/v1/admin/showrooms', [])->assertForbidden();
         $this->patchJson("/api/v1/admin/stands/{$stand->id}", ['active' => false])->assertForbidden();
         $this->patchJson('/api/v1/admin/settings/stand-thresholds', [])->assertForbidden();
-        $this->actingAs($salesperson, 'web')->get('/admin/stands')->assertForbidden();
+        $this->actingAs($salesperson, 'web')->get('/admin/stands')->assertRedirect('/login');
     }
 
     public function test_last_admin_is_retained_and_deactivating_another_user_revokes_access(): void
@@ -347,7 +347,7 @@ class MasterDataTest extends TestCase
     public function test_admin_can_submit_master_data_forms_in_the_browser(): void
     {
         $this->actingAs($this->staff());
-        $this->get('/admin/users/create')->assertOk()->assertSee('Add staff user');
+        $this->get('/admin/users/create')->assertOk()->assertSee('Add user');
         $this->get('/admin/showrooms/create')->assertOk()->assertSee('Add showroom');
         $this->get('/admin/stands/create')->assertOk()->assertSee('Add auto stand');
         $this->get('/admin/settings/stand-thresholds')->assertOk()->assertSee('Hot minimum');

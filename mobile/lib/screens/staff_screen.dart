@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
@@ -27,7 +29,52 @@ class _StaffScreenState extends State<StaffScreen> {
   String? _error;
   bool _working = false;
   bool _showPassword = false;
+  bool _restoring = false;
+  bool _clearingSession = false;
+  String? _restoreError;
   String? _codeMobile;
+
+  static const _storage = FlutterSecureStorage();
+  String get _sessionKey => 'udo.session:${widget.api.baseUrl}';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api.isConfigured) _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    setState(() {
+      _restoring = true;
+      _restoreError = null;
+    });
+
+    try {
+      final token = await _storage.read(key: _sessionKey);
+      if (!mounted || token == null || token.isEmpty) return;
+
+      try {
+        final session = await widget.api.restoreSession(token);
+        if (session.role != 'salesperson') {
+          throw const UdoApiException('Please sign in again.', 403);
+        }
+        if (mounted) setState(() => _session = session);
+      } on UdoApiException catch (error) {
+        if (error.status == 401 || error.status == 403) {
+          await _storage.delete(key: _sessionKey);
+          if (mounted) setState(() => _error = error.message);
+        } else if (mounted) {
+          setState(() => _restoreError = error.message);
+        }
+      }
+    } on PlatformException {
+      if (mounted) {
+        setState(() => _restoreError = 'Could not restore your saved sign-in.');
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -59,25 +106,54 @@ class _StaffScreenState extends State<StaffScreen> {
       if (!mounted) return;
       _password.clear();
       _showPassword = false;
+      if (session.role != 'salesperson') {
+        throw const UdoApiException('Invalid mobile number or password.', 403);
+      }
+      await _storage.write(key: _sessionKey, value: session.token);
+      if (!mounted) return;
       setState(() {
         _codeMobile = null;
         _session = session;
       });
+    } on PlatformException {
+      if (mounted) {
+        setState(
+          () => _error = 'Could not save your sign-in securely. Try again.',
+        );
+      }
     } on UdoApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(
+          () => _error = error.status == 403
+              ? 'Invalid mobile number or password.'
+              : error.message,
+        );
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }
   }
 
-  void _handleSignedOut(String? reason) {
+  Future<void> _handleSignedOut(String? reason) async {
+    if (_clearingSession) return;
     setState(() {
+      _clearingSession = true;
       _session = null;
       _error = reason;
-      if (reason == null) {
-        _mobile.clear();
-      }
+      if (reason == null) _mobile.clear();
     });
+
+    try {
+      await _storage.delete(key: _sessionKey);
+    } on PlatformException {
+      if (mounted) {
+        setState(
+          () => _error = 'Could not remove the saved sign-in from this device.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _clearingSession = false);
+    }
   }
 
   @override
@@ -120,21 +196,14 @@ class _StaffScreenState extends State<StaffScreen> {
             constraints: const BoxConstraints(maxWidth: 520),
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(UdoTheme.space4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const _WorkspaceBanner(),
-                  const SizedBox(height: UdoTheme.space4),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(UdoTheme.space5),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: _signInContent(context),
-                      ),
-                    ),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(UdoTheme.space5),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _signInContent(context),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -148,16 +217,21 @@ class _StaffScreenState extends State<StaffScreen> {
       Semantics(
         header: true,
         child: Text(
-          'Staff sign-in',
+          'Sign-in',
           style: Theme.of(context).textTheme.headlineSmall,
         ),
       ),
       const SizedBox(height: UdoTheme.space3),
-      if (widget.api.isConfigured) ...[
+      if (_restoring || _clearingSession)
+        const LinearProgressIndicator(semanticsLabel: 'Checking sign-in')
+      else if (_restoreError case final error?) ...[
+        UdoNotice(error, isError: true),
+        TextButton(onPressed: _restoreSession, child: const Text('Retry')),
+      ] else if (widget.api.isConfigured) ...[
         const Text(
           UdoApi.otpSignInEnabled
-              ? 'Use the sign-in code sent to your staff mobile number.'
-              : 'Use your staff mobile number and password.',
+              ? 'Use the sign-in code sent to your mobile number.'
+              : 'Sign in with your mobile number and password.',
           style: TextStyle(color: UdoTheme.muted),
         ),
         const SizedBox(height: UdoTheme.space5),
@@ -167,7 +241,7 @@ class _StaffScreenState extends State<StaffScreen> {
         ],
         _signInForm(),
       ] else
-        const UdoNotice('Staff sign-in is pending configuration.'),
+        const UdoNotice('Sign-in is pending configuration.'),
     ];
   }
 
@@ -185,7 +259,7 @@ class _StaffScreenState extends State<StaffScreen> {
               autofillHints: const [AutofillHints.username],
               textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
-                labelText: 'Staff mobile number',
+                labelText: 'Mobile number',
                 hintText: '10-digit number or +91…',
                 prefixIcon: Icon(Icons.phone_outlined),
               ),
@@ -228,8 +302,9 @@ class _StaffScreenState extends State<StaffScreen> {
                 validator: (value) {
                   if (UdoApi.otpSignInEnabled) {
                     if (_codeMobile !=
-                        UdoApi.normalizeStaffMobile(_mobile.text))
+                        UdoApi.normalizeStaffMobile(_mobile.text)) {
                       return null;
+                    }
                     return RegExp(r'^\d{6}$').hasMatch(value ?? '')
                         ? null
                         : 'Enter the six-digit code.';
@@ -284,49 +359,6 @@ class _BusyIndicator extends StatelessWidget {
       width: 18,
       height: 18,
       child: CircularProgressIndicator(strokeWidth: 2.2),
-    );
-  }
-}
-
-class _WorkspaceBanner extends StatelessWidget {
-  const _WorkspaceBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(UdoTheme.space5),
-      decoration: BoxDecoration(
-        color: UdoTheme.frame,
-        borderRadius: BorderRadius.circular(UdoTheme.radius),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'SALESPERSON WORKSPACE',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            ),
-          ),
-          const SizedBox(height: UdoTheme.space2),
-          const Text(
-            'Mahindra UDO Field Capture',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Sign in to manage stand visits, display QR codes, and track your leads.',
-            style: TextStyle(color: Colors.white70),
-          ),
-        ],
-      ),
     );
   }
 }
