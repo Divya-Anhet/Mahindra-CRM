@@ -71,14 +71,24 @@ class UdoApi {
   }
 
   Future<StaffSession> signIn(String mobile, String password) async {
-    final payload = await _request(
-      'POST',
-      'auth/login',
-      body: {'mobile': mobile, 'password': password},
-    );
-
     try {
+      final payload = await _request(
+        'POST',
+        'auth/login',
+        body: {'mobile': mobile, 'password': password},
+      );
+
       return StaffSession.fromJson(payload!['data'] as Map<String, dynamic>);
+    } on UdoApiException catch (error) {
+      if (error.status == HttpStatus.unauthorized ||
+          error.status == HttpStatus.forbidden ||
+          error.status == HttpStatus.unprocessableEntity) {
+        throw UdoApiException(
+          'Incorrect mobile number or password.',
+          error.status,
+        );
+      }
+      rethrow;
     } on TypeError {
       throw const UdoApiException('The server returned an invalid response.');
     }
@@ -101,6 +111,15 @@ class UdoApi {
     );
     try {
       return StaffSession.fromJson(payload!['data'] as Map<String, dynamic>);
+    } on TypeError {
+      throw const UdoApiException('The server returned an invalid response.');
+    }
+  }
+
+  Future<StaffSession> restoreSession(String token) async {
+    final payload = await _request('GET', 'me', token: token);
+    try {
+      return StaffSession.fromJson({'token': token, 'user': payload!['data']});
     } on TypeError {
       throw const UdoApiException('The server returned an invalid response.');
     }
@@ -155,6 +174,21 @@ class UdoApi {
       'notifications/$id/read',
       token: token,
       allowedStatuses: const {HttpStatus.noContent},
+    );
+  }
+
+  Future<SalespersonDashboard> fetchDashboard(
+    String token, {
+    int? standId,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'dashboard',
+      token: token,
+      query: standId != null ? {'stand_id': '$standId'} : null,
+    );
+    return SalespersonDashboard.fromJson(
+      payload!['data'] as Map<String, dynamic>,
     );
   }
 
@@ -218,12 +252,13 @@ class UdoApi {
   Future<PaginatedResult<VisitRecord>> fetchVisits(
     String token, {
     int page = 1,
+    int? standId,
   }) async {
     final payload = await _request(
       'GET',
       'visits',
       token: token,
-      query: {'page': '$page'},
+      query: {'page': '$page', if (standId != null) 'stand_id': '$standId'},
     );
     return _parsePaginated(payload!, VisitRecord.fromJson);
   }
@@ -282,12 +317,13 @@ class UdoApi {
   Future<PaginatedResult<LeadRecord>> fetchLeads(
     String token, {
     int page = 1,
+    int? standId,
   }) async {
     final payload = await _request(
       'GET',
       'leads',
       token: token,
-      query: {'page': '$page'},
+      query: {'page': '$page', if (standId != null) 'stand_id': '$standId'},
     );
     return _parsePaginated(payload!, LeadRecord.fromJson);
   }

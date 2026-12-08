@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\LeadController;
+use App\Http\Controllers\Api\SalespersonDashboardController;
 use App\Http\Controllers\Api\StaffTokenController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
@@ -42,6 +43,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::apiResource('stands', AutoStandController::class)->only(['index', 'show'])->middleware('staff.access:view-stands');
 
         Route::middleware('staff.access:field-capture')->group(function () {
+            Route::get('dashboard', SalespersonDashboardController::class)->name('dashboard');
             Route::post('stands/{stand}/visits', [VisitController::class, 'store'])->name('stands.visits.store');
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');
             Route::get('visits/{visit}', [VisitController::class, 'show'])->name('visits.show');

@@ -11,7 +11,6 @@ import 'lead_detail_screen.dart';
 import 'notification_screen.dart';
 import 'qr_display_screen.dart';
 import 'stand_detail_screen.dart';
-import 'stand_map_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -32,20 +31,23 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  int _tabIndex = 0;
+  static const _dashboardTab = 0;
+  static const _visitsTab = 1;
+  static const _leadsTab = 2;
 
-  // Stands state
-  final _searchController = TextEditingController();
-  String _standQuery = '';
-  String? _selectedCategory;
-  List<AutoStand> _stands = const [];
-  int _standsPage = 1;
-  int _standsLastPage = 1;
-  int _standsRequest = 0;
-  bool _standsLoading = true;
-  String? _standsError;
+  int _tabIndex = _dashboardTab;
+
+  // Dashboard state
+  int? _selectedDashboardStandId;
+  SalespersonDashboard? _dashboard;
+  bool _dashboardLoading = true;
+  String? _dashboardError;
+  int _dashboardRequest = 0;
+  bool _openingQr = false;
+  bool _openingStand = false;
 
   // Visits state
+  int? _visitStandId;
   List<VisitRecord> _visits = const [];
   int _visitsPage = 1;
   int _visitsLastPage = 1;
@@ -54,6 +56,7 @@ class _HomeShellState extends State<HomeShell> {
   String? _visitsError;
 
   // Leads state
+  int? _leadStandId;
   List<LeadRecord> _leads = const [];
   int _leadsPage = 1;
   int _leadsLastPage = 1;
@@ -74,7 +77,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    _loadStands();
+    _loadDashboard();
     _loadVisits();
     _loadLeads();
     _refreshUnread();
@@ -85,7 +88,8 @@ class _HomeShellState extends State<HomeShell> {
       _leadsTimer = Timer.periodic(interval, (_) {
         if (mounted && ModalRoute.isCurrentOf(context) == true) {
           _refreshUnread();
-          if (_tabIndex == 2) _loadLeads(silent: true);
+          if (_tabIndex == _dashboardTab) _loadDashboard(silent: true);
+          if (_tabIndex == _leadsTab) _loadLeads(silent: true);
         }
       });
     }
@@ -95,7 +99,6 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     _leadsTimer?.cancel();
     _push.dispose();
-    _searchController.dispose();
     super.dispose();
   }
 
@@ -124,39 +127,103 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _loadStands({int page = 1}) async {
-    final request = ++_standsRequest;
-    setState(() {
-      _standsLoading = true;
-      _standsError = null;
-    });
+  Future<void> _loadDashboard({bool silent = false}) async {
+    if (silent && _dashboardLoading) return;
+    final request = ++_dashboardRequest;
+    if (!silent) {
+      setState(() {
+        _dashboardLoading = true;
+        _dashboardError = null;
+      });
+    }
 
     try {
-      final result = await widget.api.fetchStands(
+      final data = await widget.api.fetchDashboard(
         widget.session.token,
-        query: _standQuery,
-        category: _selectedCategory,
-        page: page,
+        standId: _selectedDashboardStandId,
       );
-      if (!mounted || request != _standsRequest) return;
+      if (!mounted || request != _dashboardRequest) return;
+      final selectedStandId = _selectedDashboardStandId;
+      if (selectedStandId != null &&
+          !data.stands.any((stand) => stand.id == selectedStandId)) {
+        _selectedDashboardStandId = null;
+        await _loadDashboard();
+        return;
+      }
       setState(() {
-        _stands = result.items;
-        _standsPage = result.currentPage;
-        _standsLastPage = result.lastPage;
+        _dashboard = data;
+        _dashboardError = null;
       });
     } on UdoApiException catch (error) {
-      if (!mounted || request != _standsRequest) return;
-      setState(() => _handleApiError(error, (msg) => _standsError = msg));
+      if (!mounted || request != _dashboardRequest) return;
+      setState(() => _handleApiError(error, (msg) => _dashboardError = msg));
     } finally {
-      if (mounted && request == _standsRequest) {
-        setState(() => _standsLoading = false);
+      if (mounted && request == _dashboardRequest && !silent) {
+        setState(() => _dashboardLoading = false);
       }
     }
   }
 
-  Future<void> _searchStands() {
-    _standQuery = _searchController.text.trim();
-    return _loadStands();
+  Future<void> _openQr(int standId) async {
+    if (_openingQr) return;
+
+    setState(() => _openingQr = true);
+    try {
+      final visit = await widget.api.startOrGetVisit(
+        widget.session.token,
+        standId,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => QrDisplayScreen(
+            api: widget.api,
+            session: widget.session,
+            visit: visit,
+          ),
+        ),
+      );
+      if (mounted) {
+        _loadDashboard(silent: true);
+        _loadVisits();
+      }
+    } on UdoApiException catch (error) {
+      if (mounted) _showDashboardActionError(error);
+    } finally {
+      if (mounted) setState(() => _openingQr = false);
+    }
+  }
+
+  Future<void> _openDashboardStand() async {
+    final standId = _selectedDashboardStandId;
+    if (standId == null || _openingStand) return;
+
+    setState(() => _openingStand = true);
+    try {
+      final stand = await widget.api.fetchStand(widget.session.token, standId);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => StandDetailScreen(
+            api: widget.api,
+            session: widget.session,
+            stand: stand,
+          ),
+        ),
+      );
+      if (mounted) _loadVisits();
+    } on UdoApiException catch (error) {
+      if (mounted) _showDashboardActionError(error);
+    } finally {
+      if (mounted) setState(() => _openingStand = false);
+    }
+  }
+
+  void _showDashboardActionError(UdoApiException error) {
+    _handleApiError(error, (message) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    });
   }
 
   Future<void> _loadVisits({int? page}) async {
@@ -170,6 +237,7 @@ class _HomeShellState extends State<HomeShell> {
       final result = await widget.api.fetchVisits(
         widget.session.token,
         page: page ?? _visitsPage,
+        standId: _visitStandId,
       );
       if (!mounted || request != _visitsRequest) return;
       setState(() {
@@ -202,6 +270,7 @@ class _HomeShellState extends State<HomeShell> {
       final result = await widget.api.fetchLeads(
         widget.session.token,
         page: page ?? _leadsPage,
+        standId: _leadStandId,
       );
       if (!mounted || request != _leadsRequest) return;
       setState(() {
@@ -221,22 +290,12 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _endVisit(VisitRecord visit) async {
-    try {
-      await widget.api.endVisit(widget.session.token, visit.id);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Visit ended.')));
-      await _loadVisits();
-    } on UdoApiException catch (error) {
-      if (!mounted) return;
-      if (error.status == 401) {
-        widget.onSignedOut(error.message);
-        return;
-      }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
-    }
+  void _showLeads({int? standId}) {
+    setState(() {
+      _tabIndex = _leadsTab;
+      _leadStandId = standId;
+    });
+    _loadLeads(page: 1);
   }
 
   Future<void> _signOut() async {
@@ -263,13 +322,13 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final destinations = const [
       NavigationDestination(
-        icon: Icon(Icons.storefront_outlined),
-        selectedIcon: Icon(Icons.storefront),
-        label: 'Stands',
+        icon: Icon(Icons.dashboard_outlined),
+        selectedIcon: Icon(Icons.dashboard),
+        label: 'Dashboard',
       ),
       NavigationDestination(
-        icon: Icon(Icons.qr_code_scanner_outlined),
-        selectedIcon: Icon(Icons.qr_code_scanner),
+        icon: Icon(Icons.history_outlined),
+        selectedIcon: Icon(Icons.history),
         label: 'Visits',
       ),
       NavigationDestination(
@@ -339,7 +398,7 @@ class _HomeShellState extends State<HomeShell> {
             child: IndexedStack(
               index: _tabIndex,
               children: [
-                _buildStandsTab(),
+                _buildDashboardTab(),
                 _buildVisitsTab(),
                 _buildLeadsTab(),
                 _buildProfileTab(),
@@ -351,180 +410,304 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (index) {
+          if (index == _leadsTab) {
+            _showLeads();
+            return;
+          }
           setState(() => _tabIndex = index);
-          if (index == 1) _loadVisits();
-          if (index == 2) _loadLeads();
+          if (index == _dashboardTab) _loadDashboard(silent: true);
+          if (index == _visitsTab) _loadVisits();
         },
         destinations: destinations,
       ),
     );
   }
 
-  Widget _buildStandsTab() {
+  String _greetingText() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good Morning,';
+    if (hour < 17) return 'Good Afternoon,';
+    return 'Good Evening,';
+  }
+
+  Widget _buildDashboardTab() {
+    final dash = _dashboard;
+    final stands = dash?.stands ?? const <DashboardStandOption>[];
+    final selectedStandId = _selectedDashboardStandId;
+
     return RefreshIndicator(
-      onRefresh: () => _loadStands(page: _standsPage),
+      onRefresh: () => _loadDashboard(),
       child: ListView(
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  "Today's stands",
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Stand map',
-                icon: const Icon(Icons.map_outlined),
-                onPressed: _standsLoading || _stands.isEmpty
-                    ? null
-                    : _openStandMap,
-              ),
-            ],
+          _DashboardHeader(
+            title: widget.session.name,
+            eyebrow: _greetingText(),
+            subtitle: widget.session.role == 'admin'
+                ? 'Admin / Manager'
+                : 'Sales Executive',
           ),
           const SizedBox(height: UdoTheme.space3),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _searchStands(),
-                  decoration: InputDecoration(
-                    hintText: 'Search stand or locality',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Clear search',
-                            onPressed: () {
-                              _searchController.clear();
-                              _searchStands();
-                            },
-                            icon: const Icon(Icons.clear),
-                          )
-                        : null,
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: UdoTheme.space3,
+                vertical: 4,
+              ),
+              child: DropdownButtonFormField<int?>(
+                key: ValueKey(_selectedDashboardStandId),
+                initialValue: _selectedDashboardStandId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Select Auto Stand',
+                  prefixIcon: Icon(
+                    Icons.location_on_outlined,
+                    color: Color(0xff1d72f3),
                   ),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.symmetric(vertical: 8),
                 ),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('All Auto Stands'),
+                  ),
+                  for (final s in stands)
+                    DropdownMenuItem<int?>(
+                      value: s.id,
+                      child: Text(s.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (value) {
+                  setState(() => _selectedDashboardStandId = value);
+                  _loadDashboard();
+                },
               ),
-              const SizedBox(width: UdoTheme.space2),
-              FilledButton(onPressed: _searchStands, child: const Text('Go')),
-            ],
+            ),
+          ),
+          if (_selectedDashboardStandId != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _openingStand ? null : _openDashboardStand,
+                icon: const Icon(Icons.storefront_outlined),
+                label: const Text('View stand details'),
+              ),
+            ),
+          const SizedBox(height: UdoTheme.space3),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: UdoTheme.space4,
+                vertical: UdoTheme.space2,
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.calendar_today_outlined,
+                    size: 16,
+                    color: Color(0xff1d72f3),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      dash?.todayLabel ?? 'Today',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (dash != null && dash.updatedAtIst.isNotEmpty)
+                    Text(
+                      'Updated ${dash.updatedAtIst}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: UdoTheme.muted,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: 'Refresh dashboard',
+                    onPressed: _dashboardLoading
+                        ? null
+                        : () => _loadDashboard(),
+                    icon: const Icon(Icons.refresh, size: 18),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: UdoTheme.space3),
-          Wrap(
-            spacing: UdoTheme.space2,
-            runSpacing: UdoTheme.space2,
-            children: [
-              for (final entry in <(String?, String)>[
-                (null, 'All'),
-                ('hot', 'Hot'),
-                if (const bool.fromEnvironment('UDO_WARM_CATEGORY_ENABLED'))
-                  ('warm', 'Warm'),
-                ('weak', 'Weak'),
-              ])
-                FilterChip(
-                  label: Text(entry.$2),
-                  selected: _selectedCategory == entry.$1,
-                  onSelected: (_) {
-                    setState(() => _selectedCategory = entry.$1);
-                    _searchStands();
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: UdoTheme.space4),
-          if (_standsLoading && _stands.isEmpty)
+          if (_dashboardLoading && dash == null)
             const Padding(
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_standsError != null)
-            ErrorStateCard(message: _standsError!, onRetry: _loadStands)
-          else if (_stands.isEmpty)
-            const EmptyStateCard(
-              icon: Icons.storefront_outlined,
-              title: 'No stands found',
-              message: 'Try clearing your search or category filter.',
-            )
-          else
-            for (final stand in _stands) ...[
-              Card(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(UdoTheme.radius),
-                  onTap: () => _openStand(stand),
-                  child: Padding(
-                    padding: const EdgeInsets.all(UdoTheme.space4),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                stand.name,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                            ),
-                            const SizedBox(width: UdoTheme.space2),
-                            CategoryBadge(category: stand.category),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${stand.locality} · ${stand.autoCount} autos',
-                          style: const TextStyle(color: UdoTheme.muted),
-                        ),
-                        if (stand.lastVisitAt != null) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            'Last visit: ${stand.lastVisitAt}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: UdoTheme.muted,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+          else if (_dashboardError != null && dash == null)
+            ErrorStateCard(message: _dashboardError!, onRetry: _loadDashboard)
+          else if (dash != null) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _DashKpiCard(
+                    label: 'Total Leads',
+                    value: '${dash.totalLeads}',
+                    icon: Icons.groups_outlined,
+                    bg: const Color(0xffeef5ff),
+                    fg: const Color(0xff1d72f3),
                   ),
                 ),
+                const SizedBox(width: UdoTheme.space3),
+                Expanded(
+                  child: _DashKpiCard(
+                    label: "Today's Leads",
+                    value: '${dash.todayLeads}',
+                    icon: Icons.event_available_outlined,
+                    bg: const Color(0xffecfbf1),
+                    fg: const Color(0xff16a34a),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: UdoTheme.space3),
+            Row(
+              children: [
+                Expanded(
+                  child: _DashKpiCard(
+                    label: 'Booked Test Drive (Today)',
+                    value: '${dash.todayTestDrives}',
+                    icon: Icons.directions_car_outlined,
+                    bg: const Color(0xfff5efff),
+                    fg: const Color(0xff7c3aed),
+                  ),
+                ),
+                const SizedBox(width: UdoTheme.space3),
+                Expanded(
+                  child: _DashKpiCard(
+                    label: 'Next Booked',
+                    value: '${dash.upcomingTestDrives}',
+                    icon: Icons.schedule_outlined,
+                    bg: const Color(0xfffff5e8),
+                    fg: const Color(0xffd97706),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: UdoTheme.space3),
+            InkWell(
+              borderRadius: BorderRadius.circular(UdoTheme.radius),
+              onTap: _showLeads,
+              child: _DashKpiCard(
+                label: 'Total Referrals',
+                value: '${dash.totalReferrals}',
+                icon: Icons.group_add_outlined,
+                bg: const Color(0xfffff0f4),
+                fg: UdoTheme.accent,
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  color: UdoTheme.muted,
+                ),
               ),
-              const SizedBox(height: UdoTheme.space3),
-            ],
-          _PageControls(
-            name: 'stands',
-            page: _standsPage,
-            lastPage: _standsLastPage,
-            loading: _standsLoading,
-            onChange: (page) => _loadStands(page: page),
-          ),
+            ),
+            const SizedBox(height: UdoTheme.space5),
+            Text(
+              'Quick Actions',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: UdoTheme.space2),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: selectedStandId == null || _openingQr
+                        ? null
+                        : () => _openQr(selectedStandId),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xff1d72f3),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 12,
+                      ),
+                    ),
+                    icon: const Icon(Icons.qr_code_2),
+                    label: Text(_openingQr ? 'Opening QR...' : 'Show QR Code'),
+                  ),
+                ),
+                const SizedBox(width: UdoTheme.space3),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showLeads(standId: selectedStandId),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 12,
+                      ),
+                    ),
+                    icon: const Icon(Icons.people_outline),
+                    label: const Text('My Leads'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: UdoTheme.space5),
+            Text(
+              "Today's Activity",
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: UdoTheme.space2),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(
+                      Icons.check_circle_outline,
+                      color: Color(0xff16a34a),
+                    ),
+                    title: const Text('Leads Added'),
+                    trailing: Text(
+                      '${dash.todayLeads}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1, color: UdoTheme.line),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.directions_car_outlined,
+                      color: Color(0xff1d72f3),
+                    ),
+                    title: const Text('Test Drives Booked'),
+                    trailing: Text(
+                      '${dash.todayTestDrives}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1, color: UdoTheme.line),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.event_note_outlined,
+                      color: Color(0xff7c3aed),
+                    ),
+                    title: const Text('Next Bookings'),
+                    trailing: Text(
+                      '${dash.upcomingTestDrives}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
-  }
-
-  Future<void> _openStandMap() async {
-    final stand = await Navigator.of(context).push<AutoStand>(
-      MaterialPageRoute<AutoStand>(
-        builder: (_) => StandMapScreen(stands: _stands),
-      ),
-    );
-    if (mounted && stand != null) await _openStand(stand);
-  }
-
-  Future<void> _openStand(AutoStand stand) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => StandDetailScreen(
-          api: widget.api,
-          session: widget.session,
-          stand: stand,
-        ),
-      ),
-    );
-    if (mounted) await _loadVisits();
   }
 
   Widget _buildVisitsTab() {
@@ -533,12 +716,18 @@ class _HomeShellState extends State<HomeShell> {
       child: ListView(
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
-          Text(
-            'Visit history',
-            style: Theme.of(context).textTheme.headlineSmall,
+          const _DashboardHeader(title: 'Visits', icon: Icons.history),
+          const SizedBox(height: UdoTheme.space3),
+          _StandFilter(
+            selectedStandId: _visitStandId,
+            stands: _dashboard?.stands ?? const [],
+            onChanged: (standId) {
+              setState(() => _visitStandId = standId);
+              _loadVisits(page: 1);
+            },
           ),
           const SizedBox(height: UdoTheme.space4),
-          if (_visitsLoading && _visits.isEmpty)
+          if (_visitsLoading)
             const Padding(
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
@@ -546,88 +735,43 @@ class _HomeShellState extends State<HomeShell> {
           else if (_visitsError != null)
             ErrorStateCard(message: _visitsError!, onRetry: _loadVisits)
           else if (_visits.isEmpty)
-            const EmptyStateCard(
-              icon: Icons.qr_code_scanner_outlined,
-              title: 'No visits yet',
-              message: 'Open a stand from Today\'s stands to check in and display a QR code.',
+            EmptyStateCard(
+              icon: Icons.history_outlined,
+              title: _visitStandId == null
+                  ? 'No visits yet'
+                  : 'No matching visits',
+              message: _visitStandId == null
+                  ? 'Select an auto stand on the dashboard to check in.'
+                  : 'Select another auto stand or choose All Auto Stands.',
             )
           else
-            for (final visit in _visits) ...[
+            for (final visit in _visits)
               Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(UdoTheme.space4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              visit.standName ?? 'Stand #${visit.standId}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          UdoBadge(
-                            label: visit.isOpen ? 'Open visit' : 'Ended',
-                            foreground: visit.isOpen
-                                ? UdoTheme.positive
-                                : UdoTheme.muted,
-                            background: visit.isOpen
-                                ? UdoTheme.positiveSurface
-                                : UdoTheme.canvas,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${visit.standLocality ?? ''} · ${visit.leadsCount} leads · ${visit.durationMinutes} min',
-                        style: const TextStyle(color: UdoTheme.muted),
-                      ),
-                      if (visit.startedAtIst != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Started: ${visit.startedAtIst}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: UdoTheme.muted,
-                          ),
-                        ),
-                      ],
-                      if (visit.isOpen) ...[
-                        const SizedBox(height: UdoTheme.space3),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => QrDisplayScreen(
-                                        api: widget.api,
-                                        session: widget.session,
-                                        visit: visit,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.qr_code_2),
-                                label: const Text('Show QR'),
-                              ),
-                            ),
-                            const SizedBox(width: UdoTheme.space2),
-                            OutlinedButton(
-                              onPressed: () => _endVisit(visit),
-                              child: const Text('End visit'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
+                margin: const EdgeInsets.only(bottom: UdoTheme.space3),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.all(UdoTheme.space4),
+                  leading: const _DashboardTileIcon(
+                    icon: Icons.location_on_outlined,
                   ),
+                  title: Text(
+                    visit.standName ?? 'Stand #${visit.standId}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  subtitle: Text(
+                    [
+                      ?visit.standLocality,
+                      ?visit.startedAtIst,
+                      '${visit.leadsCount} leads',
+                      '${visit.durationMinutes} min',
+                    ].join(' · '),
+                  ),
+                  trailing: const Icon(
+                    Icons.qr_code_2,
+                    color: _DashboardTileIcon.foreground,
+                  ),
+                  onTap: _openingQr ? null : () => _openQr(visit.standId),
                 ),
               ),
-              const SizedBox(height: UdoTheme.space3),
-            ],
           _PageControls(
             name: 'visits',
             page: _visitsPage,
@@ -646,28 +790,30 @@ class _HomeShellState extends State<HomeShell> {
       child: ListView(
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'My leads',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Refresh leads',
-                onPressed: () => _loadLeads(),
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
-          ),
-          if (widget.leadsPollInterval case final interval?)
-            Text(
-              'Auto-refreshes every ${interval.inSeconds} seconds while open.',
-              style: const TextStyle(fontSize: 12, color: UdoTheme.muted),
+          _DashboardHeader(
+            title: 'My leads',
+            icon: Icons.groups_outlined,
+            subtitle: widget.leadsPollInterval == null
+                ? null
+                : 'Auto-refreshes every ${widget.leadsPollInterval!.inSeconds} seconds while open.',
+            trailing: IconButton(
+              tooltip: 'Refresh leads',
+              color: Colors.white,
+              onPressed: _loadLeads,
+              icon: const Icon(Icons.refresh),
             ),
+          ),
+          const SizedBox(height: UdoTheme.space3),
+          _StandFilter(
+            selectedStandId: _leadStandId,
+            stands: _dashboard?.stands ?? const [],
+            onChanged: (standId) {
+              setState(() => _leadStandId = standId);
+              _loadLeads(page: 1);
+            },
+          ),
           const SizedBox(height: UdoTheme.space4),
-          if (_leadsLoading && _leads.isEmpty)
+          if (_leadsLoading)
             const Padding(
               padding: EdgeInsets.all(UdoTheme.space8),
               child: Center(child: CircularProgressIndicator()),
@@ -675,10 +821,14 @@ class _HomeShellState extends State<HomeShell> {
           else if (_leadsError != null)
             ErrorStateCard(message: _leadsError!, onRetry: _loadLeads)
           else if (_leads.isEmpty)
-            const EmptyStateCard(
+            EmptyStateCard(
               icon: Icons.people_outline,
-              title: 'No leads captured yet',
-              message: 'Leads captured through your visit QR codes will appear here.',
+              title: _leadStandId == null
+                  ? 'No leads captured yet'
+                  : 'No matching leads',
+              message: _leadStandId == null
+                  ? 'Leads captured through your visit QR codes will appear here.'
+                  : 'Select another auto stand or choose All Auto Stands.',
             )
           else
             for (final lead in _leads) ...[
@@ -710,18 +860,25 @@ class _HomeShellState extends State<HomeShell> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            const _DashboardTileIcon(
+                              icon: Icons.person_outline,
+                            ),
+                            const SizedBox(width: UdoTheme.space3),
                             Expanded(
                               child: Text(
                                 lead.name,
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                             ),
-                            const SizedBox(width: UdoTheme.space2),
-                            LeadStatusBadge(status: lead.status),
+                            const Icon(
+                              Icons.chevron_right,
+                              color: _DashboardTileIcon.foreground,
+                            ),
                           ],
                         ),
+                        const SizedBox(height: UdoTheme.space2),
+                        LeadStatusBadge(status: lead.status),
                         const SizedBox(height: 4),
                         Text(
                           [
@@ -766,27 +923,29 @@ class _HomeShellState extends State<HomeShell> {
     return ListView(
       padding: const EdgeInsets.all(UdoTheme.space4),
       children: [
+        _DashboardHeader(title: session.name, icon: Icons.person_outline),
+        const SizedBox(height: UdoTheme.space3),
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(UdoTheme.space5),
+            padding: const EdgeInsets.all(UdoTheme.space4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  session.name,
-                  style: Theme.of(context).textTheme.headlineSmall,
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const _DashboardTileIcon(icon: Icons.badge_outlined),
+                  title: const Text('Role'),
+                  subtitle: Text(
+                    session.role == 'admin' ? 'Admin / manager' : 'Salesperson',
+                  ),
                 ),
-                const SizedBox(height: UdoTheme.space4),
-                DetailRow(
-                  label: 'Role',
-                  value: session.role == 'admin'
-                      ? 'Admin / manager'
-                      : 'Salesperson',
+                const Divider(height: 1, color: UdoTheme.line),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const _DashboardTileIcon(icon: Icons.phone_outlined),
+                  title: const Text('Mobile number'),
+                  subtitle: Text(session.mobile),
                 ),
-                const Divider(color: UdoTheme.line),
-                DetailRow(label: 'Mobile number', value: session.mobile),
-                const Divider(color: UdoTheme.line),
-                DetailRow(label: 'API server', value: widget.api.baseUrl),
                 const SizedBox(height: UdoTheme.space5),
                 if (_profileError != null) ...[
                   UdoNotice(_profileError!, isError: true),
@@ -808,6 +967,154 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DashboardHeader extends StatelessWidget {
+  const _DashboardHeader({
+    required this.title,
+    this.eyebrow,
+    this.subtitle,
+    this.icon,
+    this.trailing,
+  });
+
+  final String title;
+  final String? eyebrow;
+  final String? subtitle;
+  final IconData? icon;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(UdoTheme.space5),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xff1e3a8a), Color(0xff2563eb)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(UdoTheme.radius),
+      ),
+      child: Row(
+        children: [
+          if (icon case final headerIcon?) ...[
+            _DashboardTileIcon(icon: headerIcon, onHeader: true),
+            const SizedBox(width: UdoTheme.space3),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (eyebrow case final label?) ...[
+                  Text(
+                    label,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (subtitle case final detail?) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
+class _DashboardTileIcon extends StatelessWidget {
+  const _DashboardTileIcon({required this.icon, this.onHeader = false});
+
+  static const foreground = Color(0xff1d72f3);
+  final IconData icon;
+  final bool onHeader;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(UdoTheme.space2),
+      decoration: BoxDecoration(
+        color: onHeader ? Colors.white24 : const Color(0xffeef5ff),
+        borderRadius: BorderRadius.circular(UdoTheme.space2),
+      ),
+      child: Icon(icon, color: onHeader ? Colors.white : foreground),
+    );
+  }
+}
+
+class _StandFilter extends StatelessWidget {
+  const _StandFilter({
+    required this.selectedStandId,
+    required this.stands,
+    required this.onChanged,
+  });
+
+  final int? selectedStandId;
+  final List<DashboardStandOption> stands;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: UdoTheme.space3,
+          vertical: 4,
+        ),
+        child: DropdownButtonFormField<int?>(
+          key: ValueKey(selectedStandId),
+          initialValue: selectedStandId,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Auto stand',
+            prefixIcon: Icon(
+              Icons.location_on_outlined,
+              color: _DashboardTileIcon.foreground,
+            ),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+          ),
+          items: [
+            const DropdownMenuItem<int?>(
+              value: null,
+              child: Text('All Auto Stands'),
+            ),
+            if (selectedStandId != null &&
+                !stands.any((stand) => stand.id == selectedStandId))
+              DropdownMenuItem<int?>(
+                value: selectedStandId,
+                child: Text('Stand #$selectedStandId'),
+              ),
+            for (final stand in stands)
+              DropdownMenuItem<int?>(
+                value: stand.id,
+                child: Text(stand.name, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: onChanged,
+        ),
+      ),
     );
   }
 }
@@ -849,6 +1156,75 @@ class _PageControls extends StatelessWidget {
           icon: const Icon(Icons.chevron_right),
         ),
       ],
+    );
+  }
+}
+
+class _DashKpiCard extends StatelessWidget {
+  const _DashKpiCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.bg,
+    required this.fg,
+    this.trailing,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color bg;
+  final Color fg;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(UdoTheme.space4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(UdoTheme.radius),
+        border: Border.all(color: fg.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.85),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: fg, size: 22),
+          ),
+          const SizedBox(width: UdoTheme.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: UdoTheme.muted,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: UdoTheme.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
     );
   }
 }

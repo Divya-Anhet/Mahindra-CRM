@@ -198,6 +198,18 @@ paths:
       summary: List scoped visit history
       description: Salespeople receive only their own visits; admins receive all visits.
       parameters:
+        - name: stand_id
+          in: query
+          description: Filter records by auto stand ID.
+          schema:
+            type: integer
+            minimum: 1
+        - name: stand_query
+          in: query
+          description: Filter records by a partial auto stand name.
+          schema:
+            type: string
+            maxLength: 100
         - name: page
           in: query
           schema:
@@ -214,6 +226,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
 
   /visits/{id}:
     get:
@@ -367,8 +381,21 @@ paths:
       summary: List scoped leads
       description: >
         Salespeople see only leads attributed to them; admins see all leads.
-        `wa_number` is masked unless `UDO_LEAD_NUMBER_VISIBILITY=full`.
+        Salespeople receive the full WhatsApp number for their assigned leads.
+        Admin visibility follows `UDO_LEAD_NUMBER_VISIBILITY`.
       parameters:
+        - name: stand_id
+          in: query
+          description: Filter records by auto stand ID.
+          schema:
+            type: integer
+            minimum: 1
+        - name: stand_query
+          in: query
+          description: Filter records by a partial auto stand name.
+          schema:
+            type: string
+            maxLength: 100
         - name: status
           in: query
           schema:
@@ -1086,7 +1113,8 @@ components:
           type: string
         wa_number:
           type: string
-          description: Masked unless `UDO_LEAD_NUMBER_VISIBILITY=full`.
+          nullable: true
+          description: Full for the assigned salesperson. Admin visibility follows configuration.
         language:
           type: string
         source:

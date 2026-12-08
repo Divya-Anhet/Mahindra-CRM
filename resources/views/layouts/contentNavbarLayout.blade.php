@@ -41,20 +41,14 @@
                         </a>
                     @endcan
                     @can('view-all-leads-reports')
-                        @foreach([
-                            ['admin.leads.index', 'Leads', 'users'],
-                            ['admin.funnel', 'Funnel', 'tune'],
-                            ['admin.performance', 'Performance', 'stand'],
-                            ['admin.referrals.tree', 'Referrals', 'users'],
-                        ] as [$route, $label, $icon])
-                            <a href="{{ route($route) }}" @if(request()->routeIs($route)) aria-current="page" @endif><x-ui.icon :name="$icon" /> {{ $label }}</a>
-                        @endforeach
+                        <a href="{{ route('admin.leads.index') }}" @if(request()->routeIs('admin.leads.index')) aria-current="page" @endif><x-ui.icon name="users" /> Leads</a>
+                        <a href="{{ route('admin.analytics') }}" @if(request()->routeIs('admin.analytics', 'admin.funnel', 'admin.performance')) aria-current="page" @endif><x-ui.icon name="tune" /> Analytics</a>
                     @endcan
-                    @can('manage-bonuses')
-                        <a href="{{ route('admin.bonuses.index') }}" @if(request()->routeIs('admin.bonuses.*')) aria-current="page" @endif>
-                            <x-ui.icon name="check" /> Referral bonuses
+                    @canany(['view-all-leads-reports', 'manage-bonuses'])
+                        <a href="{{ route(auth()->user()->can('view-all-leads-reports') ? 'admin.referrals.tree' : 'admin.bonuses.index') }}" @if(request()->routeIs('admin.referrals.*', 'admin.bonuses.*')) aria-current="page" @endif>
+                            <x-ui.icon name="users" /> Referrals
                         </a>
-                    @endcan
+                    @endcanany
                     @can('manage-test-drives')
                         <a href="{{ route('admin.test-drives.index') }}" @if(request()->routeIs('admin.test-drives.*')) aria-current="page" @endif>
                             <x-ui.icon name="stand" /> Test drives

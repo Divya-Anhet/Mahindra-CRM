@@ -11,22 +11,11 @@ use Illuminate\Validation\Rule;
 
 class BonusController extends Controller
 {
-    private const STATUSES = ['pending', 'approved', 'on_hold', 'rejected', 'paid'];
-
-    public function index(Request $request)
+    public function index(Request $request, BonusService $bonuses)
     {
-        $filters = $request->validate(['status' => ['nullable', Rule::in(self::STATUSES)]]);
-        $bonuses = Bonus::with(['referrer:id,name', 'referral.referred:id,name', 'adjustments'])
-            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
-            ->latest('id')->paginate(25)->withQueryString();
+        $filters = $request->validate(['status' => ['nullable', Rule::in(BonusService::STATUSES)]]);
 
-        return $request->routeIs('api.*')
-            ? response()->json($bonuses)
-            : view('master.bonuses.index', [
-                'bonuses' => $bonuses,
-                'statuses' => self::STATUSES,
-                'unconfigured' => Bonus::whereNull('amount')->whereIn('status', ['pending', 'on_hold'])->exists(),
-            ]);
+        return response()->json($bonuses->paginate($filters['status'] ?? null));
     }
 
     public function update(BonusDecisionRequest $request, Bonus $bonus, BonusService $bonuses)
@@ -36,7 +25,7 @@ class BonusController extends Controller
 
         return $request->routeIs('api.*')
             ? response()->json(['data' => $saved])
-            : redirect()->route('admin.bonuses.index')->with('success', 'Bonus status updated.');
+            : redirect()->to(route('admin.referrals.tree').'#bonus-approvals')->with('success', 'Bonus status updated.');
     }
 
     public function reverse(Request $request, Bonus $bonus, BonusService $bonuses)
@@ -50,6 +39,6 @@ class BonusController extends Controller
 
         return $request->routeIs('api.*')
             ? response()->json(['data' => $reversal])
-            : redirect()->route('admin.bonuses.index')->with('success', 'Payment reversal recorded.');
+            : redirect()->to(route('admin.referrals.tree').'#bonus-approvals')->with('success', 'Payment reversal recorded.');
     }
 }

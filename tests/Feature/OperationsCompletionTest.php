@@ -87,11 +87,14 @@ class OperationsCompletionTest extends TestCase
         ]);
         $this->assertDatabaseCount('bonuses', 0);
         $this->actingAs($seller)->get(route('admin.bonuses.index'))->assertRedirect('/login');
+        $this->get(route('admin.referrals.tree'))->assertRedirect('/login');
         $this->actingAs($admin)->post(route('admin.test-drives.attendance', $drive), ['attendance' => 'attended'])->assertRedirect();
         $bonus = $referral->bonuses()->sole();
         $this->assertNull($bonus->amount);
         $this->assertSame('pending', $bonus->status);
         $this->actingAs($admin)->get(route('admin.bonuses.index'))->assertOk()->assertSee('Amount pending');
+        $this->get(route('admin.referrals.tree', ['status' => 'pending']))
+            ->assertOk()->assertSeeInOrder(['Referral connections', $lead->name, 'Bonus approvals', 'Amount pending']);
         $this->patch(route('admin.bonuses.update', $bonus), ['status' => 'approved'])->assertSessionHasErrors('amount');
         AppSetting::singleton()->update(['bonus_test_drive_amount' => '125.50', 'bonus_purchase_amount' => '250.00']);
         $this->patch(route('admin.bonuses.update', $bonus), ['status' => 'on_hold'])->assertSessionHasErrors('notes');
@@ -119,14 +122,27 @@ class OperationsCompletionTest extends TestCase
         $admin = $this->staff(StaffRole::Admin, '+919333435020');
         $seller = $this->staff(StaffRole::Salesperson, '+919333435021');
         $lead = $this->lead($seller, '+919333435022');
+        $stand = AutoStand::create(['name' => 'Sample reporting stand', 'locality' => 'Test locality', 'auto_count' => 2, 'active' => true]);
+        $lead->update(['stand_id' => $stand->id]);
         $notice = StaffNotification::create(['user_id' => $seller->id, 'lead_id' => $lead->id, 'type' => 'lead_created',
             'subject' => 'New lead', 'event_key' => 'new-lead:'.$lead->id]);
 
         $this->actingAs($seller)->get(route('admin.leads.export', $lead))->assertRedirect('/login');
+        $this->get(route('admin.analytics'))->assertRedirect('/login');
         $this->actingAs($admin)->post(route('notifications.read', $notice->id))->assertNotFound();
         $this->get(route('admin.leads.index', ['query' => '9333435022']))->assertOk()->assertSee($lead->name);
         $this->get(route('admin.funnel'))->assertOk()->assertSee('1 leads');
         $this->get(route('admin.performance'))->assertOk()->assertSee($seller->name);
+        $this->get(route('admin.analytics', ['stand_id' => $lead->stand_id]))
+            ->assertOk()
+            ->assertSeeInOrder(['Lead funnel', '1 leads', 'Salesperson performance', 'Visits', 'Leads', 'Test Drives', 'Attended', 'Purchased', $seller->name])
+            ->assertDontSee('data-label="Referrals"', false)
+            ->assertViewHas('people', fn ($people) => $people->first()->leads_count === 1);
+        $otherStand = AutoStand::create(['name' => 'Empty reporting stand', 'locality' => 'Test locality', 'auto_count' => 0, 'active' => true]);
+        $this->get(route('admin.analytics', ['stand_id' => $otherStand->id]))
+            ->assertOk()
+            ->assertViewHas('counts', fn ($counts) => $counts->sum() === 0)
+            ->assertViewHas('people', fn ($people) => $people->first()->leads_count === 0);
         $this->get(route('admin.referrals.tree'))->assertOk();
         $this->get(route('admin.leads.export', $lead))->assertOk()->assertJsonPath('data.lead.wa_number', $lead->wa_number);
         $this->patch(route('admin.leads.correct', $lead), ['name' => 'Corrected Driver'])->assertRedirect();

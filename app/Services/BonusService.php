@@ -8,12 +8,27 @@ use App\Models\Bonus;
 use App\Models\BonusAdjustment;
 use App\Models\Lead;
 use App\Models\User;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class BonusService
 {
+    public const STATUSES = ['pending', 'approved', 'on_hold', 'rejected', 'paid'];
+
     public function __construct(private readonly OutboundMessageService $outbound) {}
+
+    public function paginate(?string $status, string $pageName = 'page'): LengthAwarePaginator
+    {
+        return Bonus::with(['referrer:id,name', 'referral.referred:id,name', 'adjustments'])
+            ->when($status, fn ($query) => $query->where('status', $status))
+            ->latest('id')->paginate(25, pageName: $pageName)->withQueryString();
+    }
+
+    public function hasUnconfiguredAmounts(): bool
+    {
+        return Bonus::whereNull('amount')->whereIn('status', ['pending', 'on_hold'])->exists();
+    }
 
     public function createForReferral(Lead $lead, string $type): void
     {

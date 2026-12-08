@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\StaffRole;
 use App\Support\DisplayTime;
 use App\Support\MobileNumber;
 use Illuminate\Http\Request;
@@ -11,7 +12,9 @@ class LeadResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $showFull = config('udo.lead_number_visibility') === 'full';
+        $user = $request->user();
+        $ownsLead = $user?->role === StaffRole::Salesperson && $this->salesperson_id === $user->id;
+        $showFull = $ownsLead || config('udo.lead_number_visibility') === 'full';
         $consent = $this->whenLoaded('latestConsent', fn () => $this->latestConsent);
         $consentGrantedAt = $consent?->granted_at;
         $latestDrive = $this->whenLoaded('latestTestDrive', fn () => $this->latestTestDrive);

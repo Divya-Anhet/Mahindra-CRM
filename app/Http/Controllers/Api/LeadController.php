@@ -19,6 +19,8 @@ class LeadController extends Controller
         $filters = $request->validate([
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
             'updated_since' => ['nullable', 'date'],
+            'stand_query' => ['nullable', 'string', 'max:100'],
+            'stand_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         $user = $request->user();
@@ -26,6 +28,11 @@ class LeadController extends Controller
         $leads = Lead::query()
             ->with(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage'])
             ->when($user->role !== StaffRole::Admin, fn ($query) => $query->where('salesperson_id', $user->id))
+            ->when(isset($filters['stand_id']), fn ($query) => $query->where('stand_id', $filters['stand_id']))
+            ->when(isset($filters['stand_query']), fn ($query) => $query->whereHas(
+                'stand',
+                fn ($stand) => $stand->whereLike('name', '%'.$filters['stand_query'].'%'),
+            ))
             ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->when(isset($filters['updated_since']), function ($query) use ($filters): void {
                 $since = CarbonImmutable::parse($filters['updated_since'])->utc();

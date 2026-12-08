@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
@@ -27,7 +29,52 @@ class _StaffScreenState extends State<StaffScreen> {
   String? _error;
   bool _working = false;
   bool _showPassword = false;
+  bool _restoring = false;
+  bool _clearingSession = false;
+  String? _restoreError;
   String? _codeMobile;
+
+  static const _storage = FlutterSecureStorage();
+  String get _sessionKey => 'udo.session:${widget.api.baseUrl}';
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api.isConfigured) _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    setState(() {
+      _restoring = true;
+      _restoreError = null;
+    });
+
+    try {
+      final token = await _storage.read(key: _sessionKey);
+      if (!mounted || token == null || token.isEmpty) return;
+
+      try {
+        final session = await widget.api.restoreSession(token);
+        if (session.role != 'salesperson') {
+          throw const UdoApiException('Please sign in again.', 403);
+        }
+        if (mounted) setState(() => _session = session);
+      } on UdoApiException catch (error) {
+        if (error.status == 401 || error.status == 403) {
+          await _storage.delete(key: _sessionKey);
+          if (mounted) setState(() => _error = error.message);
+        } else if (mounted) {
+          setState(() => _restoreError = error.message);
+        }
+      }
+    } on PlatformException {
+      if (mounted) {
+        setState(() => _restoreError = 'Could not restore your saved sign-in.');
+      }
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -62,10 +109,18 @@ class _StaffScreenState extends State<StaffScreen> {
       if (session.role != 'salesperson') {
         throw const UdoApiException('Invalid mobile number or password.', 403);
       }
+      await _storage.write(key: _sessionKey, value: session.token);
+      if (!mounted) return;
       setState(() {
         _codeMobile = null;
         _session = session;
       });
+    } on PlatformException {
+      if (mounted) {
+        setState(
+          () => _error = 'Could not save your sign-in securely. Try again.',
+        );
+      }
     } on UdoApiException catch (error) {
       if (mounted) {
         setState(
@@ -79,14 +134,26 @@ class _StaffScreenState extends State<StaffScreen> {
     }
   }
 
-  void _handleSignedOut(String? reason) {
+  Future<void> _handleSignedOut(String? reason) async {
+    if (_clearingSession) return;
     setState(() {
+      _clearingSession = true;
       _session = null;
       _error = reason;
-      if (reason == null) {
-        _mobile.clear();
-      }
+      if (reason == null) _mobile.clear();
     });
+
+    try {
+      await _storage.delete(key: _sessionKey);
+    } on PlatformException {
+      if (mounted) {
+        setState(
+          () => _error = 'Could not remove the saved sign-in from this device.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _clearingSession = false);
+    }
   }
 
   @override
@@ -155,7 +222,12 @@ class _StaffScreenState extends State<StaffScreen> {
         ),
       ),
       const SizedBox(height: UdoTheme.space3),
-      if (widget.api.isConfigured) ...[
+      if (_restoring || _clearingSession)
+        const LinearProgressIndicator(semanticsLabel: 'Checking sign-in')
+      else if (_restoreError case final error?) ...[
+        UdoNotice(error, isError: true),
+        TextButton(onPressed: _restoreSession, child: const Text('Retry')),
+      ] else if (widget.api.isConfigured) ...[
         const Text(
           UdoApi.otpSignInEnabled
               ? 'Use the sign-in code sent to your mobile number.'
