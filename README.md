@@ -29,7 +29,7 @@ flutter test
 flutter build apk --debug --dart-define=UDO_API_BASE_URL=http://10.0.2.2:8000
 ```
 
-PHP tests refresh the dedicated test schema and check its identity before migrations. The Android emulator reaches a host-local Laravel server at `10.0.2.2`. The APK is written to `mobile/build/app/outputs/flutter-apk/app-debug.apk`. The mobile screen uses the Phase 1 local sign-in contract and keeps its bearer token in memory.
+PHP tests refresh the dedicated test schema and check its identity before migrations. The Android emulator reaches a host-local Laravel server at `10.0.2.2`. The APK is written to `mobile/build/app/outputs/flutter-apk/app-debug.apk`. The mobile app uses the local sign-in contract and stores its bearer token in encrypted device storage. It validates the saved session when reopened and clears it on sign-out or server rejection.
 
 ## Phase 1 REST contracts
 

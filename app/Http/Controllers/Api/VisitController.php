@@ -18,12 +18,21 @@ class VisitController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        $filters = $request->validate([
+            'stand_query' => ['nullable', 'string', 'max:100'],
+            'stand_id' => ['nullable', 'integer', 'min:1'],
+        ]);
         $user = $request->user();
 
         $visits = Visit::query()
             ->with('stand:id,name,locality')
             ->withCount('leads')
             ->when($user->role !== StaffRole::Admin, fn ($query) => $query->where('salesperson_id', $user->id))
+            ->when(isset($filters['stand_id']), fn ($query) => $query->where('stand_id', $filters['stand_id']))
+            ->when(isset($filters['stand_query']), fn ($query) => $query->whereHas(
+                'stand',
+                fn ($stand) => $stand->whereLike('name', '%'.$filters['stand_query'].'%'),
+            ))
             ->orderByDesc('started_at')
             ->orderByDesc('id')
             ->paginate(20);

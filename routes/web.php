@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\StaffOtpController;
 use App\Http\Controllers\Auth\StaffSessionController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Master\AdminLeadController;
 use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
@@ -37,7 +38,7 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
-    Route::view('/', 'dashboard')->name('dashboard');
+    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::post('logout', [StaffSessionController::class, 'destroy'])->name('logout');
     Route::get('notifications', [StaffNotificationController::class, 'index'])->name('notifications.index');
     Route::post('notifications/{notification}/read', [StaffNotificationController::class, 'read'])->whereNumber('notification')->name('notifications.read');
@@ -62,6 +63,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+        Route::get('analytics', [ReportingController::class, 'analytics'])->name('analytics');
         Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
         Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
         Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
@@ -75,7 +77,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     });
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-bonuses')->group(function () {
-        Route::get('bonuses', [BonusController::class, 'index'])->name('bonuses.index');
+        Route::get('bonuses', [ReportingController::class, 'referrals'])->name('bonuses.index');
         Route::patch('bonuses/{bonus}', [BonusController::class, 'update'])->name('bonuses.update');
         Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
     });

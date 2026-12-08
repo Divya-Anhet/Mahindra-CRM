@@ -283,8 +283,33 @@ class VisitAndQrTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $leadA->id)
-            ->assertJsonPath('data.0.wa_number', '+91********01');
+            ->assertJsonPath('data.0.wa_number', '+919888888801');
+        $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()
+            ->assertJsonPath('data.wa_number', '+919888888801');
         $this->getJson("/api/v1/leads/{$leadB->id}")->assertNotFound();
+
+        foreach (['visits' => $visitA->id, 'leads' => $leadA->id] as $endpoint => $id) {
+            $this->getJson("/api/v1/{$endpoint}?stand_query=peelamedu")
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $id);
+            $this->getJson("/api/v1/{$endpoint}?stand_query=Missing")
+                ->assertOk()
+                ->assertJsonCount(0, 'data');
+            $this->getJson("/api/v1/{$endpoint}?stand_query=".str_repeat('x', 101))
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('stand_query');
+            $this->getJson("/api/v1/{$endpoint}?stand_id={$stand->id}")
+                ->assertOk()
+                ->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.id', $id);
+            $this->getJson("/api/v1/{$endpoint}?stand_id=999999")
+                ->assertOk()
+                ->assertJsonCount(0, 'data');
+            $this->getJson("/api/v1/{$endpoint}?stand_id=0")
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors('stand_id');
+        }
 
         // Admin sees all visits and leads, and can toggle full number visibility via config.
         $this->authenticate($admin);
@@ -294,6 +319,9 @@ class VisitAndQrTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $leadB->id);
+
+        $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()
+            ->assertJsonPath('data.wa_number', '+91********01');
 
         config(['udo.lead_number_visibility' => 'full']);
         $this->getJson("/api/v1/leads/{$leadA->id}")

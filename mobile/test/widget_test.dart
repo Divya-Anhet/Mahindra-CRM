@@ -5,6 +5,7 @@ import 'package:cai_mahindra_udo/main.dart';
 import 'package:cai_mahindra_udo/screens/stand_map_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -13,11 +14,14 @@ class FakeUdoApi extends UdoApi {
 
   String? revokedToken;
   int? revokedVisitId;
-  int? endedVisitId;
-  String? lastStandQuery;
-  String? lastStandCategory;
-  bool paginateStands = false;
+  int? issuedVisitId;
+  int? visitStandFilter;
+  int? leadStandFilter;
+  bool visitHasEnded = false;
+  int? checkedInStandId;
   Future<StaffSession>? nextSignIn;
+  UdoApiException? restoreError;
+  final restoredTokens = <String>[];
   LeadRecord? updatedLead;
   List<StaffNotification> notifications = const [];
   final readNotices = <int>{};
@@ -37,6 +41,30 @@ class FakeUdoApi extends UdoApi {
       role: 'salesperson',
     );
   }
+
+  @override
+  Future<StaffSession> restoreSession(String token) async {
+    restoredTokens.add(token);
+    if (restoreError case final error?) throw error;
+    return StaffSession(
+      token: token,
+      name: 'Field Staff',
+      mobile: '+919000000001',
+      role: 'salesperson',
+    );
+  }
+
+  @override
+  Future<SalespersonDashboard> fetchDashboard(
+    String token, {
+    int? standId,
+  }) async => SalespersonDashboard.fromJson({
+    'stand_id': standId,
+    'stands': [
+      {'id': 1, 'name': 'Marathahalli Auto Stand', 'locality': 'Marathahalli'},
+      {'id': 2, 'name': 'Central Auto Stand', 'locality': 'Central'},
+    ],
+  });
 
   @override
   Future<void> signOut(String token) async {
@@ -75,49 +103,14 @@ class FakeUdoApi extends UdoApi {
   }
 
   @override
-  Future<PaginatedResult<AutoStand>> fetchStands(
-    String token, {
-    String? query,
-    String? category,
-    int page = 1,
-  }) async {
-    lastStandQuery = query;
-    lastStandCategory = category;
-
-    if (paginateStands && page == 2) {
-      return const PaginatedResult<AutoStand>(
-        items: [
-          AutoStand(
-            id: 2,
-            name: 'Second-page auto stand',
-            locality: 'Demo locality',
-            autoCount: 3,
-            active: true,
-          ),
-        ],
-        currentPage: 2,
-        lastPage: 2,
-        total: 2,
-      );
-    }
-
-    return PaginatedResult<AutoStand>(
-      items: const [
-        AutoStand(
-          id: 1,
-          name: 'Marathahalli Auto Stand',
-          locality: 'Marathahalli',
-          autoCount: 12,
-          active: true,
-          category: 'hot',
-          notes: 'Near Outer Ring Road junction',
-        ),
-      ],
-      currentPage: 1,
-      lastPage: paginateStands ? 2 : 1,
-      total: paginateStands ? 2 : 1,
-    );
-  }
+  Future<AutoStand> fetchStand(String token, int standId) async => AutoStand(
+    id: standId,
+    name: 'Marathahalli Auto Stand',
+    locality: 'Marathahalli',
+    autoCount: 12,
+    active: true,
+    category: 'hot',
+  );
 
   @override
   Future<VisitRecord> startOrGetVisit(
@@ -128,6 +121,7 @@ class FakeUdoApi extends UdoApi {
     double? latitude,
     double? longitude,
   }) async {
+    checkedInStandId = standId;
     return VisitRecord(
       id: 10,
       salespersonId: 4,
@@ -147,8 +141,18 @@ class FakeUdoApi extends UdoApi {
   Future<PaginatedResult<VisitRecord>> fetchVisits(
     String token, {
     int page = 1,
+    int? standId,
   }) async {
-    return const PaginatedResult<VisitRecord>(
+    visitStandFilter = standId;
+    if (standId != null && standId != 1) {
+      return const PaginatedResult<VisitRecord>(
+        items: [],
+        currentPage: 1,
+        lastPage: 1,
+        total: 0,
+      );
+    }
+    return PaginatedResult<VisitRecord>(
       items: [
         VisitRecord(
           id: 10,
@@ -158,6 +162,7 @@ class FakeUdoApi extends UdoApi {
           standLocality: 'Marathahalli',
           startedAt: '2026-12-04T05:30:00+00:00',
           startedAtIst: '04 Dec 2026, 11:00 AM IST',
+          endedAt: visitHasEnded ? '2026-12-04T06:00:00+00:00' : null,
           durationSeconds: 120,
           durationMinutes: 2,
           leadsCount: 1,
@@ -170,30 +175,8 @@ class FakeUdoApi extends UdoApi {
   }
 
   @override
-  Future<VisitRecord> endVisit(
-    String token,
-    int visitId, {
-    String? notes,
-  }) async {
-    endedVisitId = visitId;
-    return const VisitRecord(
-      id: 10,
-      salespersonId: 4,
-      standId: 1,
-      standName: 'Marathahalli Auto Stand',
-      standLocality: 'Marathahalli',
-      startedAt: '2026-12-04T05:30:00+00:00',
-      endedAt: '2026-12-04T06:00:00+00:00',
-      startedAtIst: '04 Dec 2026, 11:00 AM IST',
-      endedAtIst: '04 Dec 2026, 11:30 AM IST',
-      durationSeconds: 1800,
-      durationMinutes: 30,
-      leadsCount: 1,
-    );
-  }
-
-  @override
   Future<QrTokenIssue> issueVisitQr(String token, int visitId) async {
+    issuedVisitId = visitId;
     return const QrTokenIssue(
       qrUrl: 'https://staff.example.test/p/q/sample-token-123',
       publicId: '01M8XW6KHMR72B1FXZY7RR0XZP',
@@ -218,7 +201,17 @@ class FakeUdoApi extends UdoApi {
   Future<PaginatedResult<LeadRecord>> fetchLeads(
     String token, {
     int page = 1,
+    int? standId,
   }) async {
+    leadStandFilter = standId;
+    if (standId != null && standId != 1) {
+      return const PaginatedResult<LeadRecord>(
+        items: [],
+        currentPage: 1,
+        lastPage: 1,
+        total: 0,
+      );
+    }
     return const PaginatedResult<LeadRecord>(
       items: [
         LeadRecord(
@@ -258,6 +251,7 @@ class FakeUdoApi extends UdoApi {
 
 Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
   await tester.pumpWidget(UdoApp(api: api));
+  await tester.pumpAndSettle();
   final fields = find.byType(TextFormField);
   await tester.enterText(fields.at(0), '9000000001');
   await tester.enterText(fields.at(1), 'test-password-only');
@@ -266,6 +260,8 @@ Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
   testWidgets('shows pending configuration when no server URL is set', (
     tester,
   ) async {
@@ -279,6 +275,7 @@ void main() {
   ) async {
     final api = FakeUdoApi();
     await tester.pumpWidget(UdoApp(api: api));
+    await tester.pumpAndSettle();
     expect(
       tester.widget<Text>(find.text('Sign-in')).style?.color,
       UdoTheme.ink,
@@ -306,7 +303,7 @@ void main() {
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
 
-    expect(find.text("Today's stands"), findsOneWidget);
+    expect(find.text('Dashboard'), findsOneWidget);
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
 
@@ -319,6 +316,57 @@ void main() {
     expect(api.revokedToken, 'test-token');
     expect(find.text('Sign-in'), findsOneWidget);
   });
+
+  testWidgets(
+    'restores an encrypted sign-in after restart and clears it on sign-out',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      const storage = FlutterSecureStorage();
+      expect((await storage.readAll()).values, ['test-token']);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(UdoApp(api: api));
+      await tester.pumpAndSettle();
+      expect(api.restoredTokens, ['test-token']);
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.byType(TextFormField), findsNothing);
+
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(api.revokedToken, 'test-token');
+      expect(await storage.readAll(), isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(UdoApp(api: api));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign-in'), findsOneWidget);
+      expect(api.restoredTokens, ['test-token']);
+    },
+  );
+
+  testWidgets(
+    'keeps the saved sign-in on network errors and clears revoked tokens',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      await tester.pumpWidget(const SizedBox.shrink());
+      api.restoreError = const UdoApiException('Connection unavailable.');
+      await tester.pumpWidget(UdoApp(api: api));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection unavailable.'), findsOneWidget);
+      const storage = FlutterSecureStorage();
+      expect((await storage.readAll()).values, ['test-token']);
+
+      api.restoreError = const UdoApiException('Please sign in again.', 401);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign-in'), findsOneWidget);
+      expect(await storage.readAll(), isEmpty);
+    },
+  );
 
   testWidgets('rejects an admin session returned by an older server', (
     tester,
@@ -345,6 +393,7 @@ void main() {
     final response = Completer<StaffSession>();
     api.nextSignIn = response.future;
     await tester.pumpWidget(UdoApp(api: api));
+    await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), '9000000001');
     await tester.enterText(fields.at(1), 'test-password-only');
@@ -359,51 +408,118 @@ void main() {
     expect(find.text('This account cannot access this action.'), findsNothing);
   });
 
-  testWidgets('checks in to a stand and displays visit QR code', (
+  testWidgets('selects a dashboard stand and shows the visit QR', (
     tester,
   ) async {
     final api = FakeUdoApi();
     await _signInAsTestStaff(tester, api);
+    expect(find.text('Stands'), findsNothing);
 
-    expect(find.text('Marathahalli Auto Stand'), findsWidgets);
-    await tester.tap(find.text('Marathahalli Auto Stand').first);
+    await tester.tap(find.text('All Auto Stands'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marathahalli Auto Stand').last);
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('View stand details'));
+    await tester.pumpAndSettle();
     expect(find.text('12 autos'), findsOneWidget);
-    await tester.ensureVisible(find.text('Check in & Show QR'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Check in & Show QR'));
+    await tester.pageBack();
     await tester.pumpAndSettle();
 
+    final dashboard = find.byType(ListView).first;
+    final showQr = find.text('Show QR Code');
+    await tester.drag(dashboard, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(showQr);
+    await tester.tap(showQr);
+    await tester.pumpAndSettle();
+
+    expect(api.checkedInStandId, 1);
     expect(find.byType(QrImageView), findsOneWidget);
     expect(find.text('01M8XW6KHMR72B1FXZY7RR0XZP'), findsOneWidget);
     expect(find.text('04 Dec 2026, 11:01 AM IST'), findsOneWidget);
   });
 
-  testWidgets('opens a stand on the next page and resets paging on search', (
+  testWidgets('filters visits with a dropdown and opens QR from a visit row', (
     tester,
   ) async {
-    final api = FakeUdoApi()..paginateStands = true;
+    final api = FakeUdoApi();
     await _signInAsTestStaff(tester, api);
-    final next = find.byTooltip('Next stands page');
-    await tester.ensureVisible(next);
-    await tester.tap(next);
+    await tester.tap(find.text('Visits'));
     await tester.pumpAndSettle();
-    expect(find.text('Page 2 of 2'), findsOneWidget);
-    expect(find.text('Second-page auto stand'), findsOneWidget);
+    expect(find.text('Open visit'), findsNothing);
+    expect(find.text('End visit'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
 
-    await tester.tap(find.text('Second-page auto stand'));
+    await tester.tap(find.byType(DropdownButtonFormField<int?>));
     await tester.pumpAndSettle();
-    expect(find.text('Check in & Show QR'), findsOneWidget);
+    await tester.tap(find.text('Central Auto Stand').last);
+    await tester.pumpAndSettle();
+    expect(api.visitStandFilter, 2);
+    expect(find.text('No matching visits'), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButtonFormField<int?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marathahalli Auto Stand').last);
+    await tester.pumpAndSettle();
+    expect(api.visitStandFilter, 1);
+
+    final visit = find.widgetWithText(ListTile, 'Marathahalli Auto Stand');
+    await tester.tap(visit);
+    await tester.pumpAndSettle();
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(api.issuedVisitId, 10);
+    expect(api.checkedInStandId, 1);
+
     await tester.pageBack();
+    api.checkedInStandId = null;
+    api.visitHasEnded = true;
     await tester.pumpAndSettle();
-    final search = find.byType(TextField);
-    await tester.ensureVisible(search);
-    await tester.enterText(search, 'Marathahalli');
-    await tester.tap(find.text('Go'));
+    final visitsTab = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Visits'),
+    );
+    await tester.tap(visitsTab);
     await tester.pumpAndSettle();
-    expect(api.lastStandQuery, 'Marathahalli');
-    expect(find.text('Page 1 of 2'), findsOneWidget);
+    await tester.tap(visit);
+    await tester.pumpAndSettle();
+    expect(api.checkedInStandId, 1);
+    expect(find.byType(QrImageView), findsOneWidget);
+  });
+
+  testWidgets('uses dashboard stand for its My Leads shortcut only', (
+    tester,
+  ) async {
+    final api = FakeUdoApi();
+    await _signInAsTestStaff(tester, api);
+
+    await tester.tap(find.text('All Auto Stands'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Central Auto Stand').last);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('My Leads'));
+    await tester.tap(find.text('My Leads'));
+    await tester.pumpAndSettle();
+    expect(api.leadStandFilter, 2);
+    expect(find.text('No matching leads'), findsOneWidget);
+
+    final leadsTab = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('My leads'),
+    );
+    await tester.tap(leadsTab);
+    await tester.pumpAndSettle();
+    expect(api.leadStandFilter, isNull);
+    expect(find.text('Ramesh Driver'), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButtonFormField<int?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Marathahalli Auto Stand').last);
+    await tester.pumpAndSettle();
+    expect(api.leadStandFilter, 1);
+    expect(find.text('Ramesh Driver'), findsOneWidget);
   });
 
   testWidgets('offers the mapped stand list while map tiles are unconfigured', (
@@ -455,18 +571,9 @@ void main() {
     expect(selected, same(mapped));
   });
 
-  testWidgets('views leads list, lead detail, and visit history', (
-    tester,
-  ) async {
+  testWidgets('views the leads list and lead detail', (tester) async {
     final api = FakeUdoApi();
     await _signInAsTestStaff(tester, api);
-
-    await tester.tap(find.text('Visits'));
-    await tester.pumpAndSettle();
-    expect(find.text('Open visit'), findsOneWidget);
-    await tester.tap(find.text('End visit'));
-    await tester.pumpAndSettle();
-    expect(api.endedVisitId, 10);
 
     await tester.tap(find.text('My leads'));
     await tester.pumpAndSettle();
@@ -626,6 +733,7 @@ void main() {
     final response = Completer<StaffSession>();
     final api = FakeUdoApi()..nextSignIn = response.future;
     await tester.pumpWidget(UdoApp(api: api));
+    await tester.pumpAndSettle();
 
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), '+919000000001');
@@ -653,7 +761,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign in'));
     await tester.pumpAndSettle();
-    expect(find.text("Today's stands"), findsOneWidget);
+    expect(find.text('Dashboard'), findsOneWidget);
   });
 
   testWidgets('keeps sign-in reachable on a narrow screen with larger text', (
@@ -668,10 +776,39 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     await tester.pumpWidget(UdoApp(api: FakeUdoApi()));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keeps the updated tabs usable on a narrow screen', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(360, 740);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await _signInAsTestStaff(tester, FakeUdoApi());
+    for (final (tab, label) in [
+      ('Visits', 'Marathahalli Auto Stand'),
+      ('My leads', 'Ramesh Driver'),
+      ('Profile', 'Mobile number'),
+    ]) {
+      final destination = find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text(tab),
+      );
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      expect(find.text(label).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   test('normalizes 10-digit Indian mobile inputs and rejects invalid ones', () {
