@@ -1,5 +1,5 @@
     <section class="card" id="lead-funnel" aria-labelledby="lead-funnel-title">
-        <h2 id="lead-funnel-title">Lead funnel</h2>
+        <h2 id="lead-funnel-title">Lead Status</h2>
         <p>{{ $counts->sum() }} leads by current status</p>
         <div class="table-responsive">
             <table class="resource-table" aria-label="Lead status counts">

@@ -55,7 +55,9 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::get('models/create', [VehicleModelController::class, 'create'])->name('models.create');
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
         Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
+        Route::get('assets/{asset}/preview', [CatalogAssetController::class, 'preview'])->name('assets.preview');
         Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
+        Route::delete('assets/{asset}', [CatalogAssetController::class, 'destroy'])->name('assets.destroy');
         Route::get('test-drive-slots', [TestDriveSlotController::class, 'index'])->name('test-drive-slots.index');
         Route::post('test-drive-slots', [TestDriveSlotController::class, 'store'])->name('test-drive-slots.store');
         Route::patch('test-drive-slots/{slot}', [TestDriveSlotController::class, 'update'])->name('test-drive-slots.update');

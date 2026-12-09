@@ -36,7 +36,9 @@ class CatalogAssetController extends Controller
                 'storage_key' => $storageKey,
                 'language' => $request->validated('language'),
                 'version' => $request->validated('version'),
-                'approved' => false,
+                'approved' => true,
+                'approved_by' => $request->user()->id,
+                'approved_at' => CarbonImmutable::now('UTC'),
                 'original_name' => $file->getClientOriginalName(),
                 'mime' => $file->getMimeType() ?? $file->getClientMimeType(),
                 'size' => (int) $file->getSize(),
@@ -51,7 +53,7 @@ class CatalogAssetController extends Controller
                     'file_type' => $asset->file_type,
                     'language' => $asset->language,
                     'version' => $asset->version,
-                    'approved' => false,
+                    'approved' => true,
                 ],
                 action: 'catalog_asset.uploaded',
             );
@@ -61,7 +63,7 @@ class CatalogAssetController extends Controller
 
         return $request->routeIs('api.*')
             ? (new CatalogAssetResource($asset))->response()->setStatusCode(201)
-            : redirect()->route('admin.models.index')->with('success', 'Catalog asset uploaded. Approve it before sending.');
+            : redirect()->route('admin.models.index')->with('success', 'Catalog asset uploaded.');
     }
 
     public function update(Request $request, CatalogAsset $asset)
@@ -100,5 +102,58 @@ class CatalogAssetController extends Controller
         return $request->routeIs('api.*')
             ? new CatalogAssetResource($updated)
             : redirect()->route('admin.models.index')->with('success', $approved ? 'Catalog asset approved.' : 'Catalog asset unapproved.');
+    }
+
+    public function preview(CatalogAsset $asset)
+    {
+        $disk = (string) config('udo.catalog_disk', 'local');
+        abort_unless(Storage::disk($disk)->exists($asset->storage_key), 404);
+
+        $safeName = str_replace(['"', "\r", "\n"], '', $asset->original_name ?: basename($asset->storage_key));
+
+        return Storage::disk($disk)->response(
+            $asset->storage_key,
+            $safeName,
+            [
+                'Content-Type' => $asset->mime ?: 'application/octet-stream',
+                'Content-Disposition' => 'inline; filename="'.$safeName.'"',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+        );
+    }
+
+    public function destroy(Request $request, CatalogAsset $asset)
+    {
+        $disk = (string) config('udo.catalog_disk', 'local');
+        $storageKey = null;
+
+        DB::transaction(function () use ($request, $asset, &$storageKey): void {
+            $locked = CatalogAsset::lockForUpdate()->findOrFail($asset->id);
+            $storageKey = $locked->storage_key;
+
+            AuditLog::record(
+                actor: $request->user(),
+                record: $locked,
+                before: [
+                    'model_id' => $locked->model_id,
+                    'file_type' => $locked->file_type,
+                    'language' => $locked->language,
+                    'version' => $locked->version,
+                    'approved' => $locked->approved,
+                ],
+                after: ['deleted' => true],
+                action: 'catalog_asset.deleted',
+            );
+
+            $locked->delete();
+        }, 3);
+
+        if ($storageKey !== null && Storage::disk($disk)->exists($storageKey)) {
+            Storage::disk($disk)->delete($storageKey);
+        }
+
+        return $request->routeIs('api.*')
+            ? response()->noContent()
+            : redirect()->route('admin.models.index')->with('success', 'Catalog asset deleted.');
     }
 }

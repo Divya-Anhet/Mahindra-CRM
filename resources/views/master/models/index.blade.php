@@ -29,7 +29,6 @@
                             <th scope="col">Type</th>
                             <th scope="col">Language</th>
                             <th scope="col">Version</th>
-                            <th scope="col">Approval</th>
                             <th scope="col">Action</th>
                         </tr>
                     </thead>
@@ -40,28 +39,23 @@
                                 <td data-label="Type">{{ strtoupper($asset->file_type) }}</td>
                                 <td data-label="Language">{{ $asset->language }}</td>
                                 <td data-label="Version">{{ $asset->version }}</td>
-                                <td data-label="Approval">
-                                    <x-ui.badge :tone="$asset->approved ? 'positive' : 'warm'">
-                                        {{ $asset->approved ? 'Approved' : 'Pending approval' }}
-                                    </x-ui.badge>
-                                    @if($asset->approved_at)
-                                        <br><small>{{ \App\Support\DisplayTime::format($asset->approved_at) }}</small>
-                                    @endif
-                                </td>
                                 <td data-label="Action">
-                                    <form method="POST" action="{{ route('admin.assets.update', $asset) }}" data-busy-label="Saving…">
-                                        @csrf
-                                        @method('PATCH')
-                                        <input type="hidden" name="approved" value="{{ $asset->approved ? '0' : '1' }}">
-                                        <button class="btn btn-outline" type="submit">
-                                            {{ $asset->approved ? 'Unapprove' : 'Approve' }}
-                                        </button>
-                                    </form>
+                                    <details class="action-menu">
+                                        <summary class="action-menu__trigger" aria-label="Actions for {{ $asset->original_name }}">&#8942;</summary>
+                                        <div class="action-menu__list">
+                                            <a class="action-menu__item" href="{{ route('admin.assets.preview', $asset) }}" target="_blank" rel="noopener">Preview</a>
+                                            <form method="POST" action="{{ route('admin.assets.destroy', $asset) }}" onsubmit="return confirm('Delete this catalog asset?');" data-busy-label="Deleting…">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button class="action-menu__item action-menu__item--danger" type="submit">Delete</button>
+                                            </form>
+                                        </div>
+                                    </details>
                                 </td>
                             </tr>
                         @empty
                             <tr role="row">
-                                <td colspan="6" class="empty-cell">
+                                <td colspan="5" class="empty-cell">
                                     <x-ui.empty-state>No catalog assets uploaded for {{ $model->display_name }}.</x-ui.empty-state>
                                 </td>
                             </tr>
