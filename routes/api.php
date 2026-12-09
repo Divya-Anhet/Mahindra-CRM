@@ -67,6 +67,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
             Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
             Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
+            Route::delete('assets/{asset}', [CatalogAssetController::class, 'destroy'])->name('assets.destroy');
         });
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
