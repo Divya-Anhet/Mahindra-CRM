@@ -1,4 +1,4 @@
-9562123<?php
+<?php
 
 namespace App\Models;
 
