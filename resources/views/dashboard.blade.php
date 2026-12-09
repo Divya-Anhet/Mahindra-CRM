@@ -239,7 +239,7 @@
             <section class="card" aria-labelledby="status-donut-heading">
                 <div class="section-head">
                     <h2 id="status-donut-heading">Lead Status Overview</h2>
-                    <a href="{{ route('admin.analytics').'#lead-funnel' }}">Funnel &rarr;</a>
+                    <a href="{{ route('admin.analytics').'#lead-funnel' }}">Lead Status &rarr;</a>
                 </div>
                 @php
                     $radius = 56;

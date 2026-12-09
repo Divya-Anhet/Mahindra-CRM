@@ -117,6 +117,7 @@ textarea { min-height: 6rem; resize: vertical; }
 .filters .field { flex: 1 1 10rem; margin: 0; }
 .filters .field:first-child { flex-grow: 2; }
 .table-responsive { overflow-x: auto; }
+.table-responsive:has(.action-menu[open]) { overflow: visible; }
 .resource-table { width: 100%; border-spacing: 0; text-align: start; overflow-wrap: anywhere; }
 .resource-table thead th { white-space: nowrap; }
 .catalog-assets-table :is(td:not(:first-child), .badge, .btn) { white-space: nowrap; }
@@ -210,6 +211,26 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
 .analytics-grid--bottom { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-block-end: var(--s4); }
 .section-head a { font-size: .85rem; font-weight: 680; }
+.action-menu { position: relative; display: inline-block; }
+.action-menu__trigger {
+    list-style: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 2.25rem; height: 2.25rem; border: 0; border-radius: .45rem; background: transparent;
+    color: var(--ink); font-size: 1.25rem; line-height: 1; cursor: pointer;
+}
+.action-menu__trigger:hover { background: var(--canvas); }
+.action-menu__trigger::-webkit-details-marker { display: none; }
+.action-menu__list {
+    position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 8.5rem;
+    background: var(--surface); border: 1px solid var(--line); border-radius: .55rem;
+    box-shadow: 0 10px 24px #1f23281c; padding: .3rem; display: grid; gap: 2px;
+}
+.action-menu__item {
+    display: block; width: 100%; text-align: start; padding: .5rem .75rem; border: 0; background: transparent;
+    border-radius: .38rem; font: inherit; font-weight: 650; color: var(--ink); text-decoration: none; cursor: pointer;
+    min-height: 0; white-space: nowrap;
+}
+.action-menu__item:hover { background: var(--canvas); }
+.action-menu__item--danger { color: var(--accent); }
 .chart-legend { display: flex; align-items: center; gap: var(--s4); font-size: .8rem; font-weight: 650; color: var(--muted); }
 .chart-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-inline-end: .35rem; }
 .trend-svg { width: 100%; height: auto; display: block; overflow: visible; }
