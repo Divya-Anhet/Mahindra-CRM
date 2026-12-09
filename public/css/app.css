@@ -84,6 +84,15 @@ small, .muted { color: var(--muted); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(1rem, 3vw, 1.75rem); }
 .narrow { max-width: 48rem; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s5); }
+.filter-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s3);
+    align-items: end; padding: var(--s4);
+}
+.filter-grid .field { margin-block-end: 0; gap: .25rem; }
+.filter-grid label { font-size: .8rem; }
+.filter-grid :is(input, select) { min-height: 2.35rem; padding: .38rem .65rem; font-size: .9rem; }
+.filter-grid .actions { margin: 0; }
+.filter-grid .btn { min-height: 2.35rem; width: 100%; }
 .span-all { grid-column: 1 / -1; }
 .field { display: grid; align-content: start; gap: .35rem; margin-block-end: var(--s4); min-width: 0; }
 label, dt { font-weight: 650; }
@@ -255,6 +264,9 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
 .donut-swatch { width: .75rem; height: .75rem; border-radius: .22rem; flex: 0 0 auto; }
 .donut-legend-val { font-weight: 750; }
 .donut-legend-pct { color: var(--muted); font-weight: 600; font-size: .82rem; margin-inline-start: .25rem; }
+@media (max-width: 64rem) {
+    .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 72rem) {
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .analytics-grid, .analytics-grid--bottom { grid-template-columns: minmax(0, 1fr); }

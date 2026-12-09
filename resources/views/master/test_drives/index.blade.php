@@ -8,9 +8,6 @@
             <h1>Test drives</h1>
             <p>Assign showrooms and slots, record explicit attendance or no-show, and manage reschedules.</p>
         </div>
-        @can('manage-master-data')
-            <a class="btn btn-outline" href="{{ route('admin.test-drive-slots.index') }}">Available slots</a>
-        @endcan
     </div>
 
     <section class="card" aria-label="Test drive records">

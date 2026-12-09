@@ -1,4 +1,4 @@
-<form method="GET" action="{{ request()->routeIs('admin.leads.index') ? route('admin.leads.index') : route('admin.analytics') }}" class="card form-grid" style="margin-block-end: var(--s4);">
+<form method="GET" action="{{ request()->routeIs('admin.leads.index') ? route('admin.leads.index') : route('admin.analytics') }}" class="card filter-grid" style="margin-block-end: var(--s4);">
     @if(request()->routeIs('admin.leads.index'))
         <x-ui.input name="query" label="Search name or WhatsApp number" :value="request('query')" />
         <x-ui.select name="source" label="Source">
