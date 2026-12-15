@@ -39,6 +39,51 @@
                 @endforeach
             </dl>
 
+            @can('view-all-leads-reports')
+                @if($lead->anonymized_at === null)
+                    <form method="POST" action="{{ route('admin.leads.classification', $lead) }}">
+                        @csrf
+                        @method('PATCH')
+                        <x-ui.select name="classification" label="Lead classification" required>
+                            @foreach(\App\Enums\LeadClassification::cases() as $classification)
+                                <option value="{{ $classification->value }}" @selected($lead->classification === $classification)>{{ $classification->label() }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <button class="btn btn-outline" type="submit">Save classification</button>
+                    </form>
+                @endif
+            @endcan
+
+            @can('view-all-leads-reports')
+                @if(config('udo.order_status_source') === 'staff' && $lead->anonymized_at === null)
+                    <h2>Order status</h2>
+                    <form method="POST" action="{{ route('admin.leads.order-status', $lead) }}">
+                        @csrf
+                        @if($lead->advance_payment_received_at)
+                            <p>Advance received {{ \App\Support\DisplayTime::format($lead->advance_payment_received_at) }}</p>
+                        @else
+                            <button class="btn btn-outline" type="submit" name="event" value="advance_payment_received">Record advance received</button>
+                        @endif
+                        @if($lead->order_confirmed_at)
+                            <p>Order confirmed {{ \App\Support\DisplayTime::format($lead->order_confirmed_at) }}</p>
+                        @else
+                            <button class="btn btn-outline" type="submit" name="event" value="order_confirmed">Record order confirmation</button>
+                        @endif
+                    </form>
+                @endif
+            @endcan
+
+            @if($plateMatches->isNotEmpty())
+                <section aria-labelledby="plate-review-heading">
+                    <h2 id="plate-review-heading">Matching vehicle registration</h2>
+                    <ul>
+                        @foreach($plateMatches as $match)
+                            <li><a href="{{ route('admin.leads.show', $match) }}">{{ $match->name }}</a></li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endif
+
             @if($lead->purchase)
                 <x-ui.feedback type="success" style="margin-top: var(--s4);">
                     <strong>Verified purchase recorded</strong> on {{ \App\Support\DisplayTime::format($lead->purchase->verified_at) }}
@@ -52,6 +97,30 @@
                     <button class="btn" type="submit">Record verified purchase</button>
                 </form>
             @endif
+
+            @can('view-all-leads-reports')
+                @if($lead->salesperson && $lead->anonymized_at === null)
+                    <h2 style="margin-block-start: var(--s5);">Assign follow-up task</h2>
+                    <form method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">
+                        @csrf
+                        <x-ui.input name="subject" label="Task" maxlength="120" required />
+                        <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
+                        <x-ui.select name="test_drive_id" label="Test drive">
+                            <option value="">General follow-up</option>
+                            @foreach($lead->testDrives as $drive)
+                                <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <x-ui.select name="manager_id" label="Escalation recipient">
+                            <option value="">Unassigned</option>
+                            @foreach($taskManagers as $manager)
+                                <option value="{{ $manager->id }}">{{ $manager->name }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <button class="btn btn-outline" type="submit">Assign task</button>
+                    </form>
+                @endif
+            @endcan
 
             @can('manage-master-data')
                 <h2 style="margin-block-start: var(--s5);">Referral and personal data</h2>
@@ -101,7 +170,7 @@
                         @forelse($lead->statusHistory as $entry)
                             <tr role="row">
                                 <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($entry->created_at) }}</td>
-                                <td data-label="Transition">{{ $entry->before_json['status'] ?? '—' }} → {{ $entry->after_json['status'] ?? '—' }}</td>
+                                <td data-label="Transition">{{ $entry->before_json['classification'] ?? $entry->before_json['status'] ?? '—' }} → {{ $entry->after_json['classification'] ?? $entry->after_json['status'] ?? '—' }}</td>
                                 <td data-label="Actor">{{ $entry->actor?->name ?? 'System' }}</td>
                             </tr>
                         @empty
@@ -130,7 +199,15 @@
                                     'no_show' => 'No show',
                                     default => 'Pending',
                                 } }}</td>
-                                <td data-label="Recorder">{{ $drive->recordedBy?->name ?? '—' }}</td>
+                                <td data-label="Recorder">
+                                    {{ $drive->recordedBy?->name ?? '—' }}
+                                    @if($drive->customer_rating !== null)
+                                        <p>Customer rating {{ $drive->customer_rating }} / 5</p>
+                                    @endif
+                                    @if($drive->customer_feedback)
+                                        <p>{{ $drive->customer_feedback }}</p>
+                                    @endif
+                                </td>
                             </tr>
                         @empty
                             <tr><td colspan="4" class="empty-cell"><x-ui.empty-state>No test drives yet.</x-ui.empty-state></td></tr>

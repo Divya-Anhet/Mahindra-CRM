@@ -306,6 +306,57 @@ class UdoApi {
     return VisitRecord.fromJson(payload!['data'] as Map<String, dynamic>);
   }
 
+  Future<PaginatedResult<FollowUpTask>> fetchTasks(
+    String token, {
+    required String status,
+    required int page,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'tasks',
+      token: token,
+      query: {'status': status, 'page': '$page'},
+    );
+    return _parsePaginated(payload!, FollowUpTask.fromJson);
+  }
+
+  Future<void> updateTask(
+    String token,
+    int id,
+    Map<String, dynamic> input,
+  ) async {
+    await _request('PATCH', 'tasks/$id', token: token, body: input);
+  }
+
+  Future<QrTokenIssue> issueGeneralQr(String token) async {
+    final payload = await _request(
+      'POST',
+      'qr/general',
+      token: token,
+      allowedStatuses: const {HttpStatus.created},
+    );
+    return QrTokenIssue.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
+  Future<void> revokeGeneralQr(String token) async {
+    await _request('DELETE', 'qr/general', token: token);
+  }
+
+  Future<LeadRecord> saveManualLead(
+    String token,
+    Map<String, dynamic> input, {
+    int? leadId,
+  }) async {
+    final payload = await _request(
+      leadId == null ? 'POST' : 'PATCH',
+      leadId == null ? 'leads' : 'leads/$leadId/manual',
+      token: token,
+      body: input,
+      allowedStatuses: const {HttpStatus.ok, HttpStatus.created},
+    );
+    return LeadRecord.fromJson(payload!['data'] as Map<String, dynamic>);
+  }
+
   Future<QrTokenIssue> issueVisitQr(String token, int visitId) async {
     final payload = await _request(
       'POST',
@@ -340,14 +391,32 @@ class UdoApi {
     String token, {
     int page = 1,
     int? standId,
+    String? classification,
   }) async {
     final payload = await _request(
       'GET',
       'leads',
       token: token,
-      query: {'page': '$page', if (standId != null) 'stand_id': '$standId'},
+      query: {
+        'page': '$page',
+        if (standId != null) 'stand_id': '$standId',
+        'classification': ?classification,
+      },
     );
     return _parsePaginated(payload!, LeadRecord.fromJson);
+  }
+
+  Future<void> updateLeadLocation(
+    String token,
+    int leadId,
+    String description,
+  ) async {
+    await _request(
+      'PATCH',
+      'leads/$leadId/location',
+      token: token,
+      body: {'location_description': description},
+    );
   }
 
   Future<LeadRecord> fetchLead(String token, int leadId) async {

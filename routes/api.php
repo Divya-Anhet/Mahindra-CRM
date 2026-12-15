@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\GeneralQrController;
 use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\SalespersonDashboardController;
 use App\Http\Controllers\Api\StaffTokenController;
@@ -8,10 +9,13 @@ use App\Http\Controllers\Api\VisitQrController;
 use App\Http\Controllers\Api\WhatsAppFollowUpTaskController;
 use App\Http\Controllers\Api\WhatsAppWebhookController;
 use App\Http\Controllers\Auth\StaffOtpController;
+use App\Http\Controllers\FollowUpTaskController;
 use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\LeadClassificationController;
+use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
 use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
@@ -52,11 +56,16 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');
             Route::get('visits/{visit}', [VisitController::class, 'show'])->name('visits.show');
             Route::patch('visits/{visit}', [VisitController::class, 'update'])->name('visits.update');
+            Route::post('qr/general', [GeneralQrController::class, 'store'])->name('qr.general.store');
+            Route::delete('qr/general', [GeneralQrController::class, 'revoke'])->name('qr.general.revoke');
             Route::post('visits/{visit}/qr', [VisitQrController::class, 'store'])->name('visits.qr.store');
             Route::get('visits/{visit}/qr', [VisitQrController::class, 'show'])->name('visits.qr.show');
             Route::post('visits/{visit}/qr/revoke', [VisitQrController::class, 'revoke'])->name('visits.qr.revoke');
             Route::get('leads', [LeadController::class, 'index'])->name('leads.index');
+            Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
             Route::get('leads/{lead}', [LeadController::class, 'show'])->name('leads.show');
+            Route::patch('leads/{lead}/location', [LeadController::class, 'updateLocation'])->name('leads.location.update');
+            Route::patch('leads/{lead}/manual', [LeadController::class, 'updateManual'])->name('leads.manual.update');
         });
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-master-data')->group(function () {
@@ -76,6 +85,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
             Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+            Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
+            Route::post('leads/{lead}/order-status', [LeadOrderStatusController::class, 'store'])->name('leads.order-status');
+            Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
             Route::get('leads/{lead}', [ReportingController::class, 'lead'])->name('leads.show');
             Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
             Route::get('performance', [ReportingController::class, 'performance'])->name('performance');

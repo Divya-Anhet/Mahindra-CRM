@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/main.dart';
+import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_map_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
@@ -174,6 +175,69 @@ class FakeUdoApi extends UdoApi {
     );
   }
 
+  bool issuedGeneralQr = false;
+  Map<String, dynamic>? submittedLead;
+  Map<String, dynamic>? submittedTask;
+
+  @override
+  Future<LeadRecord> saveManualLead(
+    String token,
+    Map<String, dynamic> input, {
+    int? leadId,
+  }) async {
+    submittedLead = input;
+    return LeadRecord(
+      id: leadId ?? 100,
+      name: input['name'] as String,
+      waNumber: input['wa_number'] as String,
+      language: 'en',
+      source: 'manual',
+      status: 'new',
+    );
+  }
+
+  @override
+  Future<PaginatedResult<FollowUpTask>> fetchTasks(
+    String token, {
+    required String status,
+    required int page,
+  }) async {
+    return const PaginatedResult(
+      items: [
+        FollowUpTask(
+          id: 10,
+          subject: 'Call demo driver',
+          status: 'pending',
+          escalated: false,
+          canEscalate: true,
+        ),
+      ],
+      currentPage: 1,
+      lastPage: 1,
+      total: 1,
+    );
+  }
+
+  @override
+  Future<void> updateTask(
+    String token,
+    int id,
+    Map<String, dynamic> input,
+  ) async {
+    submittedTask = input;
+  }
+
+  @override
+  Future<QrTokenIssue> issueGeneralQr(String token) async {
+    issuedGeneralQr = true;
+    return const QrTokenIssue(
+      qrUrl: 'https://staff.example.test/p/q/general-sample',
+      publicId: '01M8XW6KHMR72B1FXZY7RR0XZQ',
+      issuedAt: '2026-12-04T05:31:00+00:00',
+      expiresAt: '2026-12-04T18:29:59+00:00',
+    );
+  }
+
   @override
   Future<QrTokenIssue> issueVisitQr(String token, int visitId) async {
     issuedVisitId = visitId;
@@ -202,6 +266,7 @@ class FakeUdoApi extends UdoApi {
     String token, {
     int page = 1,
     int? standId,
+    String? classification,
   }) async {
     leadStandFilter = standId;
     if (standId != null && standId != 1) {
@@ -406,6 +471,136 @@ void main() {
 
     expect(find.text('Invalid mobile number or password.'), findsOneWidget);
     expect(find.text('This account cannot access this action.'), findsNothing);
+  });
+
+  testWidgets(
+    'issues a general QR from the same dashboard button without starting a visit',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+
+      final dashboard = find.byType(ListView).first;
+      final button = find.text('Show QR Code');
+      await tester.drag(dashboard, const Offset(0, -450));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+
+      expect(api.issuedGeneralQr, isTrue);
+      expect(api.checkedInStandId, isNull);
+      expect(api.issuedVisitId, isNull);
+      expect(find.text('General QR Code'), findsOneWidget);
+      expect(find.byType(QrImageView), findsOneWidget);
+    },
+  );
+
+  testWidgets('captures a phone lead from the dashboard', (tester) async {
+    final api = FakeUdoApi();
+    await _signInAsTestStaff(tester, api);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -480));
+    await tester.pumpAndSettle();
+    final manual = find.text('Add manual lead').last;
+    await tester.ensureVisible(manual);
+    await tester.tap(manual);
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Demo Manual');
+    await tester.enterText(fields.at(1), '9876543210');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save lead');
+    await tester.scrollUntilVisible(
+      save,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(api.submittedLead?['name'], 'Demo Manual');
+    expect(api.submittedLead?['wa_number'], '9876543210');
+    expect(api.submittedLead?['consent'], isNull);
+    expect(find.text('My leads'), findsWidgets);
+  });
+
+  testWidgets(
+    'spaces manual lead inputs and reveals validation on a narrow screen',
+    (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final api = FakeUdoApi();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UdoTheme.light(),
+          home: ManualLeadScreen(
+            api: api,
+            token: 'test-token',
+            stands: const [],
+          ),
+        ),
+      );
+
+      for (final heading in [
+        'Driver details',
+        'Location',
+        'Existing vehicle',
+        'Purchase preferences',
+      ]) {
+        expect(find.text(heading), findsOneWidget);
+      }
+      final fields = find.byType(TextFormField);
+      expect(
+        tester.getTopLeft(fields.at(1)).dy -
+            tester.getBottomLeft(fields.at(0)).dy,
+        greaterThanOrEqualTo(UdoTheme.space3),
+      );
+
+      final save = find.widgetWithText(FilledButton, 'Save lead');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      expect(save.hitTestable(), findsOneWidget);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter the driver name.').hitTestable(), findsOneWidget);
+      expect(api.submittedLead, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('requires remarks before saving a pending task', (tester) async {
+    final api = FakeUdoApi();
+    await _signInAsTestStaff(tester, api);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -480));
+    await tester.pumpAndSettle();
+    final tasks = find.text('Tasks');
+    await tester.ensureVisible(tasks);
+    await tester.tap(tasks);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Call demo driver'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter remarks for this task.'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextFormField),
+      'Call again this evening.',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(api.submittedTask?['status'], 'pending');
+    expect(api.submittedTask?['remarks'], 'Call again this evening.');
   });
 
   testWidgets('selects a dashboard stand and shows the visit QR', (
@@ -780,6 +975,64 @@ void main() {
     await tester.ensureVisible(find.text('Sign in'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('spaces quick actions and stacks them with larger text', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(393, 852);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await _signInAsTestStaff(tester, FakeUdoApi());
+    await tester.scrollUntilVisible(
+      find.text('Quick Actions'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final qr = find.widgetWithText(FilledButton, 'Show QR Code');
+    final leads = find.widgetWithText(OutlinedButton, 'My Leads');
+    final manual = find.widgetWithText(OutlinedButton, 'Add manual lead');
+    final tasks = find.widgetWithText(OutlinedButton, 'Tasks');
+    final qrRect = tester.getRect(qr);
+    final leadsRect = tester.getRect(leads);
+    final manualRect = tester.getRect(manual);
+    expect(qrRect.top, closeTo(leadsRect.top, 0.5));
+    expect(leadsRect.left - qrRect.right, closeTo(UdoTheme.space3, 0.5));
+    expect(manualRect.top - qrRect.bottom, closeTo(UdoTheme.space3, 0.5));
+    expect(qrRect.height, greaterThanOrEqualTo(UdoTheme.targetSize));
+    expect(tester.getRect(tasks).top, closeTo(manualRect.top, 0.5));
+
+    tester.view.physicalSize = const Size(360, 740);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    await tester.pumpAndSettle();
+    final dashboardScroll = find.byType(Scrollable).first;
+    tester.state<ScrollableState>(dashboardScroll).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Quick Actions'),
+      240,
+      scrollable: dashboardScroll,
+    );
+
+    for (final (above, below) in [
+      (qr, leads),
+      (leads, manual),
+      (manual, tasks),
+    ]) {
+      expect(
+        tester.getRect(above).left,
+        closeTo(tester.getRect(below).left, 0.5),
+      );
+      expect(
+        tester.getRect(below).top - tester.getRect(above).bottom,
+        closeTo(UdoTheme.space3, 0.5),
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 

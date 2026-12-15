@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Models\AuditLog;
 use App\Models\Lead;
@@ -65,6 +66,16 @@ class LeadStateMachine
 
             $now = now('UTC');
             $locked->status = $target;
+            $classification = $locked->classification;
+            if ($target === LeadStatus::Purchased) {
+                $locked->classification = LeadClassification::Retail;
+            } elseif ($target === LeadStatus::TestDriveRequested && $classification === LeadClassification::Enquiry) {
+                $locked->classification = LeadClassification::TestDrive;
+            }
+            if ($locked->isDirty('classification')) {
+                AuditLog::record($actor, $locked, ['classification' => $classification->value],
+                    ['classification' => $locked->classification->value], action: 'lead.classification');
+            }
             $locked->last_activity_at = $now;
             $locked->save();
 

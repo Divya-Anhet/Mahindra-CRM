@@ -104,7 +104,7 @@ class ReportingController extends Controller
 
     private function funnelCounts(OperationsReport $reports, array $filters)
     {
-        $counts = $reports->leads(Arr::except($filters, ['status', 'source', 'query']))
+        $counts = $reports->leads(Arr::except($filters, ['status', 'source', 'query', 'test_drive_stage']))
             ->select('status', DB::raw('COUNT(*) AS total'))->groupBy('status')->toBase()->pluck('total', 'status');
 
         return collect(LeadStatus::cases())->mapWithKeys(fn (LeadStatus $status) => [$status->value => (int) ($counts[$status->value] ?? 0)]);

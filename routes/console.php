@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\FollowUpTasks;
 use App\Services\OutboundMessageService;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsApp\DeliveryStatuses;

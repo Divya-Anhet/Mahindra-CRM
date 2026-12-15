@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Support\MobileNumber;
@@ -12,7 +13,22 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Lead extends Model
 {
+    protected $attributes = ['classification' => 'E'];
+
     protected $fillable = [
+        'classification',
+        'driver_vehicle_details',
+        'latitude',
+        'longitude',
+        'location_description',
+        'exchange_follow_up',
+        'purchase_interest',
+        'test_drive_response',
+        'finance_assistance',
+        'booking_response',
+        'advance_payment_received_at',
+        'order_confirmed_at',
+        'phone_follow_up_status',
         'name',
         'wa_number',
         'language',
@@ -99,6 +115,11 @@ class Lead extends Model
         return $this->belongsTo(VehicleModel::class, 'model_id');
     }
 
+    public function followUpTasks(): HasMany
+    {
+        return $this->hasMany(FollowUpTask::class);
+    }
+
     public function testDrives(): HasMany
     {
         return $this->hasMany(TestDrive::class, 'lead_id');
@@ -125,11 +146,22 @@ class Lead extends Model
         return $this->hasOne(Purchase::class, 'lead_id');
     }
 
+    public function sourceLabel(): string
+    {
+        return match ($this->source) {
+            'manual' => 'Manual entry',
+            'website' => 'Website sales enquiry',
+            'general_qr' => 'General QR',
+            'referral' => 'Referral',
+            default => 'Visit QR',
+        };
+    }
+
     public function statusHistory(): HasMany
     {
         return $this->hasMany(AuditLog::class, 'record_id')
             ->where('record_type', 'leads')
-            ->where('action', 'lead.status')
+            ->whereIn('action', ['lead.status', 'lead.classification'])
             ->orderBy('id');
     }
 }

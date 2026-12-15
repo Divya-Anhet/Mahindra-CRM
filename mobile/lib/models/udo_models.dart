@@ -221,6 +221,10 @@ class TestDriveInfo {
 
 class LeadRecord {
   const LeadRecord({
+    this.classificationLabel,
+    this.driverVehicleDetails,
+    this.locationDescription,
+    this.phoneFollowUpStatus,
     required this.id,
     required this.name,
     required this.waNumber,
@@ -247,6 +251,11 @@ class LeadRecord {
     final model = json['model'] as Map<String, dynamic>?;
     final drive = json['test_drive'] as Map<String, dynamic>?;
     return LeadRecord(
+      classificationLabel: json['classification_label'] as String?,
+      driverVehicleDetails: (json['driver_vehicle_details'] as Map?)
+          ?.cast<String, dynamic>(),
+      locationDescription: json['location_description'] as String?,
+      phoneFollowUpStatus: json['phone_follow_up_status'] as String?,
       id: (json['id'] as num).toInt(),
       name: json['name'] as String,
       waNumber: json['wa_number'] as String? ?? 'Unavailable',
@@ -288,6 +297,43 @@ class LeadRecord {
   final String? consentWithdrawnAtIst;
   final String? lastActivityAt;
   final String? createdAt;
+  final String? classificationLabel;
+  final Map<String, dynamic>? driverVehicleDetails;
+  final String? locationDescription;
+  final String? phoneFollowUpStatus;
+}
+
+class FollowUpTask {
+  const FollowUpTask({
+    required this.id,
+    required this.subject,
+    required this.status,
+    required this.escalated,
+    required this.canEscalate,
+    this.leadName,
+    this.dueAt,
+    this.remarks,
+  });
+
+  factory FollowUpTask.fromJson(Map<String, dynamic> json) => FollowUpTask(
+    id: (json['id'] as num).toInt(),
+    subject: json['subject'] as String,
+    status: json['status'] as String,
+    escalated: json['escalated_at'] != null,
+    canEscalate: json['manager_id'] != null && json['escalated_at'] == null,
+    leadName: (json['lead'] as Map?)?['name'] as String?,
+    dueAt: DateTime.tryParse(json['due_at'] as String? ?? ''),
+    remarks: json['remarks'] as String?,
+  );
+
+  final int id;
+  final String subject;
+  final String status;
+  final bool escalated;
+  final bool canEscalate;
+  final String? leadName;
+  final DateTime? dueAt;
+  final String? remarks;
 }
 
 class PaginatedResult<T> {

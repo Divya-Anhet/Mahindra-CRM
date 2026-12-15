@@ -1,0 +1,163 @@
+@extends('layouts.contentNavbarLayout')
+
+@section('title', 'Follow-up tasks')
+
+@section('content')
+    <div class="page-heading">
+        <div>
+            <h1>Follow-up tasks</h1>
+            <p>Track driver follow-ups, remarks, D+1 reminders, and escalations.</p>
+        </div>
+    </div>
+
+    @php
+        $pendingCount = $tasks->getCollection()->where('status', 'pending')->count();
+        $delayedCount = $tasks->getCollection()->where('status', 'delayed')->count();
+        $completedCount = $tasks->getCollection()->where('status', 'completed')->count();
+        $escalatedCount = $tasks->getCollection()->whereNotNull('escalated_at')->count();
+    @endphp
+
+    <div class="kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-block-end: var(--s4);" aria-label="Task summary">
+        <div class="kpi-card kpi-card--amber">
+            <span class="kpi-icon"><x-ui.icon name="tune" /></span>
+            <div class="kpi-body">
+                <span class="kpi-label">Pending</span>
+                <span class="kpi-value">{{ $pendingCount }}</span>
+            </div>
+        </div>
+        <div class="kpi-card kpi-card--rose">
+            <span class="kpi-icon"><x-ui.icon name="stand" /></span>
+            <div class="kpi-body">
+                <span class="kpi-label">Delayed</span>
+                <span class="kpi-value">{{ $delayedCount }}</span>
+            </div>
+        </div>
+        <div class="kpi-card kpi-card--purple">
+            <span class="kpi-icon"><x-ui.icon name="users" /></span>
+            <div class="kpi-body">
+                <span class="kpi-label">Escalated</span>
+                <span class="kpi-value">{{ $escalatedCount }}</span>
+            </div>
+        </div>
+        <div class="kpi-card kpi-card--green">
+            <span class="kpi-icon"><x-ui.icon name="check" /></span>
+            <div class="kpi-body">
+                <span class="kpi-label">Completed</span>
+                <span class="kpi-value">{{ $completedCount }}</span>
+            </div>
+        </div>
+    </div>
+
+    <form method="GET" action="{{ route('admin.tasks.index') }}" class="card filter-grid filter-grid--3" style="margin-block-end: var(--s4);">
+        <x-ui.select name="status" label="Task status">
+            <option value="">All tasks</option>
+            @foreach(['today' => 'Due today', 'open' => 'Open', 'pending' => 'Pending', 'delayed' => 'Delayed', 'completed' => 'Completed', 'overdue' => 'Overdue', 'd1' => 'D+1 reminded', 'd2' => 'D+2 escalated', 'escalated' => 'All escalations'] as $value => $label)
+                <option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>
+            @endforeach
+        </x-ui.select>
+        <x-ui.select name="salesperson_id" label="Salesperson">
+            <option value="">All salespeople</option>
+            @foreach($salespeople as $person)
+                <option value="{{ $person->id }}" @selected((string) $person->id === request('salesperson_id'))>{{ $person->name }}</option>
+            @endforeach
+        </x-ui.select>
+        <div class="actions"><button class="btn" type="submit">Apply filters</button></div>
+    </form>
+
+    <section class="card table-responsive" aria-label="Follow-up tasks list">
+        <table class="resource-table" aria-label="Follow-up tasks">
+            <thead>
+                <tr>
+                    <th scope="col">Task &amp; lead</th>
+                    <th scope="col">Salesperson</th>
+                    <th scope="col">Due (IST)</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Remarks</th>
+                    <th scope="col">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($tasks as $task)
+                    @php
+                        $statusTone = match ($task->status) {
+                            'completed' => 'positive',
+                            'delayed' => 'hot',
+                            default => 'warm',
+                        };
+                    @endphp
+                    <tr>
+                        <td data-label="Task &amp; lead">
+                            <div>{{ $task->subject }}</div>
+                            <small class="muted">
+                                Lead: <a href="{{ route('admin.leads.show', $task->lead) }}">{{ $task->lead->name }}</a>
+                            </small>
+                        </td>
+                        <td data-label="Salesperson">{{ $task->salesperson->name }}</td>
+                        <td data-label="Due (IST)">{{ \App\Support\DisplayTime::format($task->due_at) }}</td>
+                        <td data-label="Status">
+                            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                                <x-ui.badge :tone="$statusTone">{{ ucfirst($task->status) }}</x-ui.badge>
+                                @if($task->reminded_at)
+                                    <x-ui.badge tone="neutral">D+1</x-ui.badge>
+                                @endif
+                                @if($task->escalated_at)
+                                    <x-ui.badge tone="hot">Escalated</x-ui.badge>
+                                @endif
+                            </div>
+                        </td>
+                        <td data-label="Remarks">
+                            <span class="muted">{{ $task->remarks ? \Illuminate\Support\Str::limit($task->remarks, 60) : '—' }}</span>
+                        </td>
+                        <td data-label="Action">
+                            <button
+                                type="button"
+                                class="btn btn-outline"
+                                onclick="document.getElementById('task-dialog-{{ $task->id }}').showModal()"
+                            >
+                                Update
+                            </button>
+
+                            <dialog id="task-dialog-{{ $task->id }}" class="dialog" aria-labelledby="dialog-title-{{ $task->id }}">
+                                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s3);">
+                                    <div>
+                                        <h2 id="dialog-title-{{ $task->id }}">{{ $task->subject }}</h2>
+                                        <p class="muted" style="margin-top: 2px;">{{ $task->lead->name }} · {{ $task->salesperson->name }}</p>
+                                    </div>
+                                    <button type="button" class="btn btn-outline" onclick="this.closest('dialog').close()" aria-label="Close">Close</button>
+                                </div>
+                                <form method="POST" action="{{ route('admin.tasks.update', $task) }}" data-busy-label="Saving…">
+                                    @csrf
+                                    @method('PATCH')
+                                    <x-ui.select name="status" label="Status" :id="'status-'.$task->id" required>
+                                        @foreach(\App\Models\FollowUpTask::STATUSES as $status)
+                                            <option value="{{ $status }}" @selected($task->status === $status)>{{ ucfirst($status) }}</option>
+                                        @endforeach
+                                    </x-ui.select>
+                                    <x-ui.input name="remarks" label="Remarks" :id="'remarks-'.$task->id" :value="$task->remarks"
+                                        type="textarea" rows="3" maxlength="2000" help="Required for pending, delayed, and escalated tasks." />
+                                    @if($task->manager && ! $task->escalated_at && $task->status !== 'completed')
+                                        <label class="checkbox-row" style="margin-bottom: var(--s3);">
+                                            <input type="checkbox" name="escalate" value="1"> Escalate to {{ $task->manager->name }}
+                                        </label>
+                                    @endif
+                                    <div class="actions" style="justify-content: flex-end;">
+                                        <button type="button" class="btn btn-outline" onclick="this.closest('dialog').close()">Cancel</button>
+                                        <button class="btn" type="submit">Save task</button>
+                                    </div>
+                                </form>
+                            </dialog>
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="empty-cell">
+                            <x-ui.empty-state>No follow-up tasks match these filters.</x-ui.empty-state>
+                        </td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+    </section>
+
+    {{ $tasks->links() }}
+@endsection

@@ -9,6 +9,7 @@ use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
+use App\Models\WhatsAppCampaign;
 use App\Services\LeadStateMachine;
 use App\Services\OperationsNotifications;
 use App\Services\OutboundMessageService;
@@ -125,7 +126,16 @@ class SendWhatsAppMessageJob implements ShouldQueue
             }
         }
 
-        if ($log->message_type === 'session_faq') {
+        if ($log->message_type === 'campaign_session') {
+            $actualType = 'campaign_session';
+            $result = $this->sendCampaign($gateway, $outbound, $lead, (int) ($meta['campaign_id'] ?? 0));
+        } elseif ($logicalName === 'bulk_campaign' && ! $outbound->canSendBulk($lead)) {
+            $actualType = 'template';
+            $result = WhatsAppSendResult::permanentFailure('campaign_disabled', 'Bulk messaging is disabled.');
+        } elseif ($log->message_type === 'customer_session') {
+            $actualType = 'session_text';
+            $result = $this->sendCustomerSession($gateway, $outbound, $lead, (string) ($meta['session_action'] ?? ''));
+        } elseif ($log->message_type === 'session_faq') {
             $actualType = 'session_faq';
             $result = $this->sendFaq($gateway, $outbound, $faqAnswer, $lead, $meta['faq_match'] ?? []);
         } else {
@@ -218,6 +228,9 @@ class SendWhatsAppMessageJob implements ShouldQueue
                             ...($testDriveId === null ? [] : ['test_drive_id' => $testDriveId]),
                         ]);
 
+                        if ($targetStatus === LeadStatus::WhatsappSent) {
+                            $outbound->queueCustomerTemplate($lockedLead, 'purchase_interest_question', 'interest:'.$lockedLead->id);
+                        }
                         if ($targetStatus === LeadStatus::CatalogSent) {
                             if (config('udo.whatsapp_documented_journey')) {
                                 $outbound->queueJourneyMessage($lockedLead, TemplateRegistry::PURCHASE_INTEREST);
@@ -391,6 +404,41 @@ class SendWhatsAppMessageJob implements ShouldQueue
      * @param  array<string, scalar|null>  $placeholders
      * @return array{0: string, 1: WhatsAppSendResult}
      */
+    private function sendCampaign(WhatsAppGateway $gateway, OutboundMessageService $outbound, Lead $lead, int $campaignId): WhatsAppSendResult
+    {
+        $campaign = WhatsAppCampaign::find($campaignId);
+        if (! $outbound->canSendBulk($lead) || $campaign === null || ! $outbound->hasOpenCustomerWindow($lead)) {
+            return WhatsAppSendResult::permanentFailure('campaign_ineligible', 'Bulk messaging or the customer session is unavailable.');
+        }
+
+        $body = filled($campaign->body) ? $campaign->body."\n\nReply STOP to opt out." : 'Reply STOP to opt out.';
+
+        return match ($campaign->attachment_type) {
+            'pdf' => $gateway->sendDocument($lead->wa_number, 'local', $campaign->attachment_path, 'attachment.pdf', $body),
+            'image' => $gateway->sendImage($lead->wa_number, 'local', $campaign->attachment_path, $body),
+            default => $gateway->sendText($lead->wa_number, $body),
+        };
+    }
+
+    private function sendCustomerSession(WhatsAppGateway $gateway, OutboundMessageService $outbound, Lead $lead, string $action): WhatsAppSendResult
+    {
+        if (! config('udo.client_whatsapp_journey') || ! $outbound->hasOpenCustomerWindow($lead)) {
+            return WhatsAppSendResult::permanentFailure('window_closed', 'The customer messaging session is unavailable.');
+        }
+
+        return match ($action) {
+            'chat_welcome' => $gateway->sendReplyButtons($lead->wa_number, "Welcome to Mahindra! How can we assist you today?\nReply STOP to opt out.", [
+                ['id' => 'chat:sales', 'title' => 'Sales'],
+                ['id' => 'chat:service', 'title' => 'Service'],
+            ]),
+            'chat_sales' => $gateway->sendText($lead->wa_number, "Thank you. The sales team will follow up on your enquiry.\nReply STOP to opt out."),
+            'chat_service' => filled(config('udo.service_contact'))
+                ? $gateway->sendText($lead->wa_number, 'Contact Mahindra Service at '.config('udo.service_contact').".\nReply STOP to opt out.")
+                : WhatsAppSendResult::permanentFailure('service_unconfigured', 'Service contact is unavailable.'),
+            default => WhatsAppSendResult::permanentFailure('unknown_session_action', 'Unknown customer session action.'),
+        };
+    }
+
     private function dispatchViaGateway(
         WhatsAppGateway $gateway,
         Lead $lead,
@@ -539,6 +587,9 @@ class SendWhatsAppMessageJob implements ShouldQueue
         ] : null;
 
         $quickReplies = match ($logicalName) {
+            'purchase_interest_question' => ['purchase_interest:yes', 'purchase_interest:no'],
+            'finance_question' => ['finance_assistance:yes', 'finance_assistance:no'],
+            'vehicle_booking_question' => ['booking_response:yes', 'booking_response:no'],
             TemplateRegistry::FIRST_CONTACT, TemplateRegistry::FIRST_CONTACT_REFERRAL => [$templates->managesFirstContactApproval() ? 'open_udo_menu' : 'model_select:UDO'],
             TemplateRegistry::TEST_DRIVE_QUESTION => ['test_drive_yes', 'test_drive_no'],
             TemplateRegistry::PURCHASE_INTEREST, TemplateRegistry::FINANCE_ASSISTANCE => [$logicalName.':yes', $logicalName.':no'],

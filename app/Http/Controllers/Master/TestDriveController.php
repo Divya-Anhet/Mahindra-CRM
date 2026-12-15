@@ -11,7 +11,9 @@ use App\Models\Showroom;
 use App\Models\TestDrive;
 use App\Models\User;
 use App\Services\TestDriveService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class TestDriveController extends Controller
 {
@@ -19,12 +21,27 @@ class TestDriveController extends Controller
     {
         $user = $request->user();
 
+        $filters = $request->validate([
+            'filter' => ['nullable', Rule::in(['confirmed', 'scheduled', 'pending', 'd1', 'd2'])],
+            'booked_date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
         $drives = TestDrive::query()
             ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'assignedStaff:id,name', 'recordedBy:id,name', 'confirmationMessage:id,status'])
             ->when($user->role === StaffRole::ShowroomStaff, fn ($query) => $query->where('showroom_id', $user->showroom_id))
+            ->when(isset($filters['booked_date']), function ($query) use ($filters): void {
+                $day = CarbonImmutable::parse($filters['booked_date'], 'Asia/Kolkata');
+                $query->where('booked_at', '>=', $day->utc())->where('booked_at', '<', $day->addDay()->utc());
+            })
+            ->when(isset($filters['filter']), fn ($query) => match ($filters['filter']) {
+                'confirmed' => $query->whereHas('lead', fn ($lead) => $lead->where('test_drive_response', true)),
+                'scheduled' => $query->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance'),
+                'pending' => $query->whereNull('attendance'),
+                'd1' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->whereNotNull('reminded_at')),
+                'd2' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->where('escalation_trigger', 'd2')),
+            })
             ->orderByDesc('booked_at')
             ->orderByDesc('id')
-            ->paginate(20);
+            ->paginate(20)->withQueryString();
 
         if ($request->routeIs('api.*')) {
             return TestDriveResource::collection($drives);

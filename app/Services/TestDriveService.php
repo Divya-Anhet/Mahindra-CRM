@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
@@ -58,6 +59,7 @@ class TestDriveService
                     ],
                     action: 'test_drive.requested',
                 );
+                app(FollowUpTasks::class)->assignForEvent($lockedLead, FollowUpTrigger::TestDriveRequested, $drive);
 
                 return $drive;
             } catch (UniqueConstraintViolationException) {

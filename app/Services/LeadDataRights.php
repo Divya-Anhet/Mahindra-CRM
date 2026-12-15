@@ -13,7 +13,7 @@ class LeadDataRights
 
     public function export(Lead $lead, User $actor): array
     {
-        $lead->load(['consents', 'testDrives.showroom:id,name,address', 'purchase', 'messageLogs']);
+        $lead->load(['consents', 'testDrives.showroom:id,name,address', 'followUpTasks', 'purchase', 'messageLogs']);
         AuditLog::record($actor, $lead, null, ['data_access' => 'export'], action: 'lead.data_exported');
 
         return [
@@ -24,6 +24,7 @@ class LeadDataRights
                 ...$drive->only(['date', 'time_slot', 'attendance', 'booked_at', 'attended_at', 'feedback_rating', 'feedback_text']),
                 'showroom' => $drive->showroom?->name,
             ]),
+            'follow_up_tasks' => $lead->followUpTasks->map->only(['subject', 'status', 'remarks', 'due_at', 'completed_at']),
             'purchase' => $lead->purchase?->only(['verified_at']),
             'message_history' => $lead->messageLogs->map->only(['direction', 'message_type', 'template_name', 'status', 'sent_at']),
         ];
@@ -53,6 +54,9 @@ class LeadDataRights
             $this->withdrawals->withdraw($locked, 'data_erasure', $actor);
             $locked->name = 'Anonymized driver';
             $locked->wa_number = null;
+            $locked->fill(['driver_vehicle_details' => null, 'latitude' => null, 'longitude' => null,
+                'location_description' => null, 'exchange_follow_up' => false, 'purchase_interest' => null,
+                'test_drive_response' => null, 'finance_assistance' => null, 'booking_response' => null]);
             $locked->anonymized_at = now('UTC');
             $locked->forceFill(['purchase_interest' => null, 'test_drive_response' => null, 'finance_assistance' => null]);
             $locked->save();

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
 use App\Events\LeadCaptured;
 use App\Models\AuditLog;
@@ -10,11 +11,15 @@ use App\Models\ConsentText;
 use App\Models\Lead;
 use App\Models\QrCode;
 use App\Models\Suppression;
+use App\Models\User;
+use App\Support\LeadIntakeFields;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class LeadCaptureService
 {
@@ -43,7 +48,7 @@ class LeadCaptureService
         $numberHash = MobileNumber::hashForSuppression($e164);
 
         try {
-            $result = DB::transaction(function () use ($rawToken, $name, $e164, $numberHash, $submissionKey): array {
+            $result = DB::transaction(function () use ($rawToken, $name, $e164, $numberHash, $submissionKey, $payload): array {
                 $qrCode = $this->qrTokens->resolve($rawToken, lockForUpdate: true);
                 if ($qrCode === null) {
                     return ['outcome' => 'invalid_token'];
@@ -72,7 +77,8 @@ class LeadCaptureService
                     'name' => $name,
                     'wa_number' => $e164,
                     'language' => 'en',
-                    'source' => 'qr',
+                    ...LeadIntakeFields::attributes($payload),
+                    'source' => $qrCode->stand_id === null ? 'general_qr' : 'qr',
                     'stand_id' => $qrCode->stand_id,
                     'salesperson_id' => $qrCode->salesperson_id,
                     'visit_id' => $qrCode->visit_id,
@@ -122,6 +128,10 @@ class LeadCaptureService
                 );
 
                 app(OperationsNotifications::class)->leadCaptured($lead);
+                app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
+                if ($lead->exchange_follow_up) {
+                    app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Exchange);
+                }
 
                 return ['outcome' => 'created', 'lead' => $lead];
             }, 3);
@@ -147,6 +157,100 @@ class LeadCaptureService
         }
 
         return $result;
+    }
+
+    public function captureManually(User $actor, array $input): Lead
+    {
+        Gate::forUser($actor)->authorize('field-capture');
+
+        return $this->capturePhoneEnquiry($actor, $input, 'manual', $actor);
+    }
+
+    public function captureWebsiteEnquiry(User $assignee, array $input): Lead
+    {
+        return $this->capturePhoneEnquiry($assignee, $input, 'website');
+    }
+
+    private function capturePhoneEnquiry(User $assignee, array $input, string $source, ?User $actor = null): Lead
+    {
+        $number = MobileNumber::normalizeDriver($input['wa_number']);
+        $identity = ['name' => $input['name'], 'wa_number' => $number, 'stand_id' => $input['stand_id'] ?? null];
+
+        $capture = function () use ($assignee, $actor, $input, $identity, $number, $source): Lead {
+            $existing = Lead::where('submission_key', $input['submission_key'])->lockForUpdate()->first();
+            if ($existing?->source === $source && $existing->salesperson_id === $assignee->id
+                && $existing->name === $identity['name'] && $existing->wa_number === $number
+                && $existing->stand_id === (isset($identity['stand_id']) ? (int) $identity['stand_id'] : null)) {
+                return $existing;
+            }
+
+            if ($existing !== null || Suppression::where('number_hash', MobileNumber::hashForSuppression($number))->exists()
+                || Lead::where('wa_number', $number)->lockForUpdate()->exists()) {
+                throw new ConflictHttpException('This number is already registered or unavailable.');
+            }
+
+            $lead = Lead::create([
+                ...$identity,
+                ...LeadIntakeFields::attributes($input),
+                'source' => $source,
+                'phone_follow_up_status' => 'pending',
+                'language' => 'en',
+                'salesperson_id' => $assignee->id,
+                'status' => LeadStatus::New,
+                'submission_key' => $input['submission_key'],
+                'last_activity_at' => now('UTC'),
+            ]);
+            AuditLog::record($actor, $lead, null, [
+                ...$lead->only(['source', 'stand_id', 'salesperson_id', 'exchange_follow_up']),
+                ...($source === 'website' ? ['phone_contact_requested' => true] : []),
+            ], action: 'lead.captured');
+            app(OperationsNotifications::class)->leadCaptured($lead);
+            app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
+            if ($lead->exchange_follow_up) {
+                app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Exchange);
+            }
+
+            return $lead;
+        };
+
+        try {
+            return DB::transaction($capture, 3);
+        } catch (UniqueConstraintViolationException) {
+            return DB::transaction($capture, 3);
+        }
+    }
+
+    public function updateManual(Lead $lead, User $actor, array $input): Lead
+    {
+        Gate::forUser($actor)->authorize('field-capture');
+
+        return DB::transaction(function () use ($lead, $actor, $input): Lead {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            abort_unless(in_array($locked->source, ['manual', 'website'], true)
+                && ($locked->salesperson_id === $actor->id || $actor->can('view-all-leads-reports')), 404);
+            abort_if($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost, 409);
+            $audit = ['stand_id', 'phone_follow_up_status', 'exchange_follow_up'];
+            $before = $locked->only($audit);
+            if (is_array($input['driver_vehicle_details'] ?? null)) {
+                $input['driver_vehicle_details'] = array_replace($locked->driver_vehicle_details ?? [], $input['driver_vehicle_details']);
+            }
+            $locked->fill([
+                ...LeadIntakeFields::location($input),
+                ...(array_key_exists('driver_vehicle_details', $input) ? LeadIntakeFields::attributes($input) : []),
+                ...array_intersect_key($input, array_flip(['name', 'stand_id', 'phone_follow_up_status'])),
+            ]);
+            if ($locked->isDirty()) {
+                $changed = array_keys($locked->getDirty());
+                $locked->last_activity_at = now('UTC');
+                $locked->save();
+                AuditLog::record($actor, $locked, $before, [...$locked->only($audit), 'changed_fields' => $changed], action: 'lead.manual_updated');
+                if (! $before['exchange_follow_up'] && $locked->exchange_follow_up) {
+                    app(FollowUpTasks::class)->assignForEvent($locked, FollowUpTrigger::Exchange);
+                }
+            }
+
+            return $locked;
+        }, 3);
     }
 
     /**

@@ -183,6 +183,7 @@ class InboundMessageHandler
                     }
 
                     if ($decision === 'yes') {
+                        $lockedLead->update(['test_drive_response' => true]);
                         $drive = $this->testDrives->requestFromInbound($lockedLead);
                         if ($drive->showroom_id === null) {
                             match (config('udo.slot_strategy')) {
