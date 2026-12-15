@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AutoStand;
+use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\Referral;
 use App\Models\TestDrive;
@@ -46,6 +48,7 @@ class DashboardController extends Controller
 
         $standId = $request->integer('stand_id') ?: null;
         $salespersonId = $request->integer('salesperson_id') ?: null;
+        $classification = LeadClassification::tryFrom($request->string('classification')->toString())?->value;
 
         $rangeStartUtc = match ($range) {
             'today' => $nowLocal->startOfDay()->setTimezone('UTC'),
@@ -54,9 +57,12 @@ class DashboardController extends Controller
             'all' => null,
         };
 
-        $leadBase = Lead::query()
+        $scopeLeads = fn ($query) => $query
             ->when($standId, fn ($q) => $q->where('stand_id', $standId))
-            ->when($salespersonId, fn ($q) => $q->where('salesperson_id', $salespersonId));
+            ->when($salespersonId, fn ($q) => $q->where('salesperson_id', $salespersonId))
+            ->when($classification, fn ($q) => $q->where('classification', $classification));
+
+        $leadBase = $scopeLeads(Lead::query());
 
         $filteredLeads = (clone $leadBase)
             ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc));
@@ -71,11 +77,7 @@ class DashboardController extends Controller
             ->where('created_at', '<', $todayStartUtc)
             ->count();
 
-        $driveBase = TestDrive::query()
-            ->whereHas('lead', function ($q) use ($standId, $salespersonId): void {
-                $q->when($standId, fn ($lq) => $lq->where('stand_id', $standId))
-                    ->when($salespersonId, fn ($lq) => $lq->where('salesperson_id', $salespersonId));
-            });
+        $driveBase = TestDrive::query()->whereHas('lead', $scopeLeads);
 
         $testDrivesBooked = (clone $driveBase)
             ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
@@ -91,13 +93,34 @@ class DashboardController extends Controller
         $totalReferrals = Referral::query()
             ->where('status', 'accepted')
             ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
-            ->when($standId || $salespersonId, function ($q) use ($standId, $salespersonId): void {
-                $q->whereHas('referred', function ($lq) use ($standId, $salespersonId): void {
-                    $lq->when($standId, fn ($sq) => $sq->where('stand_id', $standId))
-                        ->when($salespersonId, fn ($sq) => $sq->where('salesperson_id', $salespersonId));
-                });
-            })
+            ->when($standId || $salespersonId || $classification, fn ($q) => $q->whereHas('referred', $scopeLeads))
             ->count();
+
+        $pendingTasks = FollowUpTask::open()->whereHas('lead', function ($query) use ($scopeLeads): void {
+            $scopeLeads($query)->whereNull('anonymized_at');
+        })->when($rangeStartUtc, fn ($query) => $query->where('due_at', '>=', $rangeStartUtc));
+
+        $feedback = (clone $driveBase)->whereNotNull('feedback_at')
+            ->when($rangeStartUtc, fn ($query) => $query->where('feedback_at', '>=', $rangeStartUtc));
+
+        $ratings = [
+            'count' => (clone $feedback)->whereNotNull('customer_rating')->count(),
+            'average' => (clone $feedback)->avg('customer_rating'),
+            'recent' => (clone $feedback)->with('lead:id,name')->latest('feedback_at')->limit(5)->get(),
+        ];
+
+        $bookingCount = (clone $leadBase)->where(fn ($query) => $query
+            ->where(fn ($classified) => $classified->where('classification', LeadClassification::Booked)
+                ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc)))
+            ->orWhereHas('statusHistory', fn ($audit) => $audit->where('action', 'lead.classification')
+                ->where('after_json->classification', LeadClassification::Booked->value)
+                ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))))->count();
+        $confirmedDriveCount = (clone $driveBase)->whereHas('lead', fn ($query) => $query->where('test_drive_response', true))
+            ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
+        $scheduledDriveCount = (clone $driveBase)->whereNotNull('date')->whereNotNull('showroom_id')
+            ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
+        $referralConversions = (clone $leadBase)->where('source', 'referral')->whereHas('purchase',
+            fn ($query) => $query->when($rangeStartUtc, fn ($purchase) => $purchase->where('verified_at', '>=', $rangeStartUtc)))->count();
 
         // Trend chart series (last 7 days or 30 days)
         $trendDays = $range === '30d' ? 30 : 7;
@@ -133,11 +156,13 @@ class DashboardController extends Controller
             ->where('active', true)
             ->when($salespersonId, fn ($q) => $q->where('id', $salespersonId))
             ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $standId): void {
+                'leads as leads_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
+                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
                         ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
                 },
-                'leads as test_drives_count' => function ($q) use ($rangeStartUtc, $standId): void {
+                'leads as test_drives_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
+                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->whereIn('status', [
                         LeadStatus::TestDriveRequested->value,
                         LeadStatus::TestDriveScheduled->value,
@@ -147,7 +172,8 @@ class DashboardController extends Controller
                         ->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
                         ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
                 },
-                'leads as referrals_count' => function ($q) use ($rangeStartUtc, $standId): void {
+                'leads as referrals_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
+                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->where('source', 'referral')
                         ->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
                         ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
@@ -163,7 +189,8 @@ class DashboardController extends Controller
             ->where('active', true)
             ->when($standId, fn ($q) => $q->where('id', $standId))
             ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $salespersonId): void {
+                'leads as leads_count' => function ($q) use ($rangeStartUtc, $salespersonId, $classification): void {
+                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
                         ->when($salespersonId, fn ($sq) => $sq->where('salesperson_id', $salespersonId));
                 },
@@ -206,6 +233,7 @@ class DashboardController extends Controller
                 'range' => $range,
                 'stand_id' => $standId,
                 'salesperson_id' => $salespersonId,
+                'classification' => $classification,
             ],
             'filterOptions' => [
                 'stands' => AutoStand::where('active', true)->orderBy('name')->get(['id', 'name']),
@@ -222,7 +250,15 @@ class DashboardController extends Controller
                 'today_test_drives' => $todayTestDrives,
                 'purchased_count' => $purchasedCount,
                 'total_referrals' => $totalReferrals,
+                'test_drives_confirmed' => $confirmedDriveCount,
+                'test_drives_scheduled' => $scheduledDriveCount,
+                'vehicle_bookings' => $bookingCount,
+                'pending_tasks' => (clone $pendingTasks)->count(),
+                'd1_tasks' => (clone $pendingTasks)->whereNotNull('reminded_at')->count(),
+                'd2_tasks' => (clone $pendingTasks)->where('escalation_trigger', 'd2')->count(),
+                'referral_conversions' => $referralConversions,
             ],
+            'ratings' => $ratings,
             'trendSeries' => $trendSeries,
             'topSalespeople' => $topSalespeople,
             'topStands' => $topStands,

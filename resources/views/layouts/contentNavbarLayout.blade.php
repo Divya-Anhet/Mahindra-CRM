@@ -41,6 +41,7 @@
                         </a>
                     @endcan
                     @can('view-all-leads-reports')
+                        <a href="{{ route('admin.tasks.index') }}" @if(request()->routeIs('admin.tasks.*')) aria-current="page" @endif><x-ui.icon name="check" /> Tasks</a>
                         <a href="{{ route('admin.leads.index') }}" @if(request()->routeIs('admin.leads.index')) aria-current="page" @endif><x-ui.icon name="users" /> Leads</a>
                         <a href="{{ route('admin.analytics') }}" @if(request()->routeIs('admin.analytics', 'admin.funnel', 'admin.performance')) aria-current="page" @endif><x-ui.icon name="tune" /> Analytics</a>
                     @endcan

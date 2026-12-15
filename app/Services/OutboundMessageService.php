@@ -60,6 +60,13 @@ class OutboundMessageService
         return null;
     }
 
+    public function canSendBulk(Lead $lead): bool
+    {
+        return config('udo.whatsapp_bulk.enabled')
+            && $this->canSendToLead($lead) === null
+            && $lead->consents()->whereNull('withdrawn_at')->whereIn('purpose', config('udo.whatsapp_bulk.consent_purposes', []))->exists();
+    }
+
     public function canSendFaq(Lead $lead): bool
     {
         return config('udo.faq.enabled')
@@ -306,15 +313,28 @@ class OutboundMessageService
 
     public function queueDeclineThanks(Lead $lead, string $transitionKey): ?MessageLog
     {
-        return $this->queueSend(
-            lead: $lead,
-            logicalName: TemplateRegistry::DECLINE_THANKS,
-            transitionKey: $transitionKey,
-            placeholders: [
-                'driver_name' => $lead->name,
-            ],
-            allowSession: $this->templates->managesFirstContactApproval(),
-        );
+        return DB::transaction(function () use ($lead, $transitionKey): ?MessageLog {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($this->canSendToLead($locked) !== null) {
+                return null;
+            }
+
+            $existing = $locked->messageLogs()->where('direction', 'out')
+                ->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)
+                ->where(fn ($messages) => $messages->where('status', 'queued')->orWhereNotNull('sent_at'))
+                ->latest('id')->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            return $this->queueSend(
+                lead: $locked,
+                logicalName: TemplateRegistry::DECLINE_THANKS,
+                transitionKey: $transitionKey,
+                placeholders: ['driver_name' => $locked->name],
+                allowSession: $this->templates->managesFirstContactApproval(),
+            );
+        }, 3);
     }
 
     public function queueBookingReferral(Lead $lead, int $driveId): void
@@ -331,6 +351,38 @@ class OutboundMessageService
     public function queueTestDriveSlots(Lead $lead, string $transitionKey): void
     {
         $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true);
+    }
+
+    public function queueCustomerTemplate(Lead $lead, string $logical, string $eventKey): ?MessageLog
+    {
+        if (! config('udo.client_whatsapp_journey') || $this->templates->resolve($logical, $lead->language) === null) {
+            return null;
+        }
+
+        return $this->queueSend($lead, $logical, $eventKey, []);
+    }
+
+    public function queueCustomerSession(Lead $lead, string $action, string $key): bool
+    {
+        if ($this->canSendToLead($lead) !== null || ! $this->hasOpenCustomerWindow($lead)) {
+            return false;
+        }
+
+        $log = MessageLog::firstOrCreate([
+            'lead_id' => $lead->id,
+            'template_name' => $action,
+            'transition_key' => $key,
+        ], [
+            'direction' => 'out',
+            'message_type' => 'customer_session',
+            'status' => 'queued',
+            'payload_redacted' => ['session_action' => $action],
+        ]);
+        if ($log->wasRecentlyCreated) {
+            SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+        }
+
+        return true;
     }
 
     public function queueReferrerNotice(Lead $referrer, string $template, string $eventKey, array $fields): void

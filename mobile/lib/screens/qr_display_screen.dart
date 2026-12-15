@@ -18,7 +18,7 @@ class QrDisplayScreen extends StatefulWidget {
 
   final UdoApi api;
   final StaffSession session;
-  final VisitRecord visit;
+  final VisitRecord? visit;
   final String? standName;
 
   @override
@@ -33,8 +33,10 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
 
   String get _standTitle =>
       widget.standName ??
-      widget.visit.standName ??
-      'Auto Stand #${widget.visit.standId}';
+      widget.visit?.standName ??
+      (widget.visit == null
+          ? 'All Auto Stands'
+          : 'Auto Stand #${widget.visit!.standId}');
 
   @override
   void initState() {
@@ -50,10 +52,10 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     });
 
     try {
-      final issued = await widget.api.issueVisitQr(
-        widget.session.token,
-        widget.visit.id,
-      );
+      final visit = widget.visit;
+      final issued = visit == null
+          ? await widget.api.issueGeneralQr(widget.session.token)
+          : await widget.api.issueVisitQr(widget.session.token, visit.id);
       if (!mounted) return;
       setState(() => _qr = issued);
     } on UdoApiException catch (error) {
@@ -93,7 +95,12 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     });
 
     try {
-      await widget.api.revokeVisitQr(widget.session.token, widget.visit.id);
+      final visit = widget.visit;
+      if (visit == null) {
+        await widget.api.revokeGeneralQr(widget.session.token);
+      } else {
+        await widget.api.revokeVisitQr(widget.session.token, visit.id);
+      }
       if (!mounted) return;
       setState(() => _revoked = true);
     } on UdoApiException catch (error) {
@@ -117,7 +124,9 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     final qr = _qr;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Visit QR Code')),
+      appBar: AppBar(
+        title: Text(widget.visit == null ? 'General QR Code' : 'Visit QR Code'),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -212,11 +221,13 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                               value: widget.session.name,
                             ),
                             const Divider(color: UdoTheme.line),
-                            DetailRow(
-                              label: 'Stand ID',
-                              value: widget.visit.standId.toString(),
-                            ),
-                            if (widget.visit.startedAtIst
+                            if (widget.visit case final visit?) ...[
+                              DetailRow(
+                                label: 'Stand ID',
+                                value: visit.standId.toString(),
+                              ),
+                            ],
+                            if (widget.visit?.startedAtIst
                                 case final started?) ...[
                               const Divider(color: UdoTheme.line),
                               DetailRow(

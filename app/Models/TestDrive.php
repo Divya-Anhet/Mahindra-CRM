@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TestDrive extends Model
 {
@@ -18,6 +19,9 @@ class TestDrive extends Model
         'assigned_staff_id',
         'recorded_by',
         'notes',
+        'customer_rating',
+        'customer_feedback',
+        'feedback_at',
     ];
 
     protected function casts(): array
@@ -26,6 +30,8 @@ class TestDrive extends Model
             'date' => 'date',
             'booked_at' => 'datetime',
             'attended_at' => 'datetime',
+            'customer_rating' => 'integer',
+            'feedback_at' => 'datetime',
         ];
     }
 
@@ -42,6 +48,11 @@ class TestDrive extends Model
     public function confirmationMessage(): BelongsTo
     {
         return $this->belongsTo(MessageLog::class, 'confirmation_message_id');
+    }
+
+    public function followUpTasks(): HasMany
+    {
+        return $this->hasMany(FollowUpTask::class);
     }
 
     public function assignedStaff(): BelongsTo

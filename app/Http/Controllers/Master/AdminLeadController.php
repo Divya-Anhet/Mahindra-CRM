@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Master;
 use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
 use App\Models\Lead;
+use App\Models\User;
 use App\Services\ConsentWithdrawalService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,18 @@ class AdminLeadController extends Controller
             'statusHistory.actor:id,name',
         ]);
 
-        return view('master.leads.show', compact('lead'));
+        $taskManagers = $user->can('view-all-leads-reports')
+            ? User::where('role', StaffRole::Admin)->where('active', true)->orderBy('name')->get(['id', 'name'])
+            : collect();
+
+        $plate = $lead->driver_vehicle_details['registration_number'] ?? null;
+        $plateMatches = $user->can('view-all-leads-reports') && filled($plate)
+            ? Lead::where('id', '!=', $lead->id)->whereNull('anonymized_at')
+                ->where('driver_vehicle_details->registration_number', $plate)
+                ->orderByDesc('id')->limit(10)->get(['id', 'name'])
+            : collect();
+
+        return view('master.leads.show', compact('lead', 'taskManagers', 'plateMatches'));
     }
 
     public function withdrawConsent(Request $request, Lead $lead, ConsentWithdrawalService $withdrawals): RedirectResponse

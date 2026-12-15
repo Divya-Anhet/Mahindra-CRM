@@ -29,6 +29,44 @@
                 required
             />
 
+            <h2>Driver and existing vehicle</h2>
+            @foreach(\App\Support\LeadIntakeFields::LABELS as $field => $label)
+                @php($name = 'driver_vehicle_details['.$field.']')
+                @php($errorName = 'driver_vehicle_details.'.$field)
+                @if(isset(\App\Support\LeadIntakeFields::OPTIONS[$field]))
+                    <x-ui.select :name="$name" :label="$label">
+                        <option value="">Select an option</option>
+                        @foreach(\App\Support\LeadIntakeFields::OPTIONS[$field] as $value => $option)
+                            <option value="{{ $value }}" @selected(old($errorName) === $value)>{{ $option }}</option>
+                        @endforeach
+                    </x-ui.select>
+                @else
+                    <x-ui.input :name="$name" :label="$label" :value="old($errorName)"
+                        :type="in_array($field, ['driver_age', 'vehicle_age']) ? 'number' : 'text'" />
+                @endif
+                <x-ui.field-error :name="$errorName" />
+                @if($field === 'registration_number')
+                    @if(config('udo.plate_ocr_executable'))
+                        <div class="field" data-plate-scan="{{ route('public.qr.plate', $token) }}">
+                            <label for="plate-photo">Scan vehicle registration plate</label>
+                            <input id="plate-photo" type="file" accept="image/jpeg,image/png" capture="environment">
+                            <button type="button" class="btn btn-outline">Read plate</button>
+                            <p role="status"></p>
+                        </div>
+                    @endif
+                @endif
+            @endforeach
+
+            <x-ui.input name="location_description" label="Auto stand or locality (optional)" maxlength="255" />
+            <div class="field" data-lead-location>
+                <input type="hidden" name="latitude" value="{{ old('latitude') }}">
+                <input type="hidden" name="longitude" value="{{ old('longitude') }}">
+                <button class="btn btn-outline" type="button">Use my location</button>
+                <p role="status"></p>
+                <x-ui.field-error name="latitude" />
+                <x-ui.field-error name="longitude" />
+            </div>
+
             <div class="consent-box">
                 <div class="consent-meta">
                     <strong>Data controller:</strong> {{ $consentText->controller_name }}<br>
@@ -58,4 +96,5 @@
             </div>
         </form>
     </section>
+    <script src="{{ asset('js/lead-intake.js') }}" defer></script>
 @endsection

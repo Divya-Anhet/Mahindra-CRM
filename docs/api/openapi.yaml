@@ -376,7 +376,84 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /qr/general:
+    post:
+      summary: Issue or replace the authenticated field user's general QR
+      responses:
+        '201':
+          description: QR URL without preselected stand, public ID and issue/expiry timestamps.
+    delete:
+      summary: Revoke current general QR codes for the authenticated field user
+      responses:
+        '200':
+          description: Data envelope with revoked_count.
+
+  /tasks:
+    get:
+      summary: List visible follow-up tasks
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [pending, delayed, completed, open, overdue, today, d1, d2, escalated]}
+        - name: salesperson_id
+          in: query
+          description: Admin-only filter.
+          schema: {type: integer}
+      responses:
+        '200':
+          description: Paginated task records in data and meta.
+
+  /tasks/{id}:
+    patch:
+      summary: Update an assigned task or update as admin
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [pending, delayed, completed]}
+                remarks:
+                  type: string
+                  maxLength: 2000
+                  description: Required for pending, delayed or escalated tasks.
+                escalate: {type: boolean}
+      responses:
+        '200':
+          description: Updated task.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
   /leads:
+    post:
+      summary: Capture a lead for phone follow-up without granting WhatsApp consent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LeadIntake'
+                - type: object
+                  required: [name, wa_number, submission_key]
+                  properties:
+                    name: {type: string, maxLength: 150}
+                    wa_number: {type: string, description: Indian mobile number for phone follow-up.}
+                    submission_key: {type: string, format: uuid}
+                    stand_id: {type: integer, nullable: true}
+      responses:
+        '200':
+          description: Existing result of an idempotent replay.
+        '201':
+          description: Created lead.
+        '409':
+          description: Number or submission key is already registered or unavailable.
+        '422':
+          $ref: '#/components/responses/ValidationError'
     get:
       summary: List scoped leads
       description: >
@@ -400,6 +477,9 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/LeadStatus'
+        - name: classification
+          in: query
+          schema: {type: string, enum: [E, T, B, R]}
         - name: updated_since
           in: query
           schema:
@@ -424,6 +504,46 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '422':
           $ref: '#/components/responses/ValidationError'
+
+  /leads/{id}/manual:
+    patch:
+      summary: Edit an assigned manual lead or update as admin
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LeadIntake'
+                - type: object
+                  properties:
+                    name: {type: string, maxLength: 150}
+                    stand_id: {type: integer, nullable: true}
+                    phone_follow_up_status: {type: string, enum: [pending, contacted, no_answer]}
+      responses:
+        '200':
+          description: Updated lead.
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /leads/{id}/location:
+    patch:
+      summary: Update location on an assigned lead while retaining its QR attribution
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeadLocation'
+      responses:
+        '200':
+          description: Updated lead.
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /leads/{id}:
     get:
@@ -751,6 +871,69 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationError'
+
+  /admin/leads/{id}/classification:
+    patch:
+      summary: Update sales classification using the existing admin permission
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [classification]
+              properties:
+                classification: {type: string, enum: [E, T, B, R]}
+      responses:
+        '200':
+          description: Updated lead.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/leads/{id}/tasks:
+    post:
+      summary: Assign a task to the salesperson on the lead
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, due_at]
+              properties:
+                subject: {type: string, maxLength: 120}
+                due_at: {type: string, description: 'Local IST time in YYYY-MM-DDTHH:mm format.'}
+                manager_id: {type: integer, nullable: true}
+                test_drive_id: {type: integer, nullable: true}
+      responses:
+        '201':
+          description: Created task.
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/leads/{id}/order-status:
+    post:
+      summary: Record order events when staff reporting is enabled
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event]
+              properties:
+                event: {type: string, enum: [advance_payment_received, order_confirmed]}
+      responses:
+        '200':
+          description: Lead identifier and the two recorded status event timestamps.
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /admin/leads/{id}/purchase:
     post:
@@ -1089,6 +1272,32 @@ components:
           type: string
           nullable: true
 
+    LeadLocation:
+      type: object
+      description: Send coordinates as a pair. Location description can be edited independently.
+      properties:
+        latitude: {type: number, nullable: true, minimum: -90, maximum: 90}
+        longitude: {type: number, nullable: true, minimum: -180, maximum: 180}
+        location_description: {type: string, nullable: true, maxLength: 255}
+    LeadIntake:
+      allOf:
+        - $ref: '#/components/schemas/LeadLocation'
+        - type: object
+          properties:
+            driver_vehicle_details:
+              type: object
+              nullable: true
+              properties:
+                driver_age: {type: integer}
+                owner_or_driver: {type: string, enum: [owner, driver]}
+                registration_number: {type: string}
+                brand: {type: string}
+                vehicle_age: {type: integer}
+                fuel_type: {type: string, enum: [petrol_cng, lpg, diesel, ev]}
+                usage: {type: string, enum: [passenger, cargo]}
+                condition: {type: string, enum: [stock, modified]}
+                purchase_preference: {type: string, enum: [exchange, buy_new]}
+                payment_preference: {type: string, enum: [finance, cash]}
     Lead:
       type: object
       required:

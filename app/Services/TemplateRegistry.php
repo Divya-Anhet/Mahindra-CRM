@@ -100,6 +100,15 @@ class TemplateRegistry
             self::BONUS_ATTENDANCE,
             self::BONUS_PURCHASE,
             self::BONUS_PAYOUT_UPDATE,
+            'purchase_interest_question',
+            'purchase_interest_thanks',
+            'finance_question',
+            'test_drive_feedback_question',
+            'vehicle_booking_question',
+            'advance_payment_received',
+            'order_confirmed',
+            'vehicle_purchased',
+            'bulk_campaign',
         ];
     }
 

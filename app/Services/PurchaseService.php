@@ -60,6 +60,8 @@ class PurchaseService
                 action: 'lead.purchased',
             );
 
+            app(OutboundMessageService::class)->queueCustomerTemplate($lockedLead->refresh(), 'vehicle_purchased', 'purchase:'.$purchase->id);
+
             return $purchase;
         }, 3);
     }

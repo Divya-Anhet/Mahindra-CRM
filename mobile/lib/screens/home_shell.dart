@@ -8,9 +8,11 @@ import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
 import 'lead_detail_screen.dart';
+import 'manual_lead_screen.dart';
 import 'notification_screen.dart';
 import 'qr_display_screen.dart';
 import 'stand_detail_screen.dart';
+import 'tasks_screen.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -57,6 +59,7 @@ class _HomeShellState extends State<HomeShell> {
 
   // Leads state
   int? _leadStandId;
+  String? _leadClassification;
   List<LeadRecord> _leads = const [];
   int _leadsPage = 1;
   int _leadsLastPage = 1;
@@ -164,15 +167,14 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _openQr(int standId) async {
+  Future<void> _openQr(int? standId) async {
     if (_openingQr) return;
 
     setState(() => _openingQr = true);
     try {
-      final visit = await widget.api.startOrGetVisit(
-        widget.session.token,
-        standId,
-      );
+      final visit = standId == null
+          ? null
+          : await widget.api.startOrGetVisit(widget.session.token, standId);
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -192,6 +194,23 @@ class _HomeShellState extends State<HomeShell> {
     } finally {
       if (mounted) setState(() => _openingQr = false);
     }
+  }
+
+  Future<void> _addManualLead() async {
+    final lead = await Navigator.of(context).push<LeadRecord>(
+      MaterialPageRoute(
+        builder: (_) => ManualLeadScreen(
+          api: widget.api,
+          token: widget.session.token,
+          stands: _dashboard?.stands ?? const [],
+        ),
+      ),
+    );
+    if (!mounted || lead == null) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Lead saved.')));
+    _showLeads();
+    unawaited(_loadDashboard(silent: true));
   }
 
   Future<void> _openDashboardStand() async {
@@ -271,6 +290,7 @@ class _HomeShellState extends State<HomeShell> {
         widget.session.token,
         page: page ?? _leadsPage,
         standId: _leadStandId,
+        classification: _leadClassification,
       );
       if (!mounted || request != _leadsRequest) return;
       setState(() {
@@ -613,40 +633,85 @@ class _HomeShellState extends State<HomeShell> {
               'Quick Actions',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: UdoTheme.space2),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: selectedStandId == null || _openingQr
-                        ? null
-                        : () => _openQr(selectedStandId),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xff1d72f3),
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 14,
-                        horizontal: 12,
+            const SizedBox(height: UdoTheme.space3),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = UdoTheme.space3;
+                final textScale =
+                    MediaQuery.textScalerOf(context).scale(15) / 15;
+                final twoColumns =
+                    constraints.maxWidth >= 336 * textScale + gap;
+                final width = twoColumns
+                    ? (constraints.maxWidth - gap) / 2
+                    : constraints.maxWidth;
+                const minimumSize = Size(0, 56);
+                const padding = EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                );
+                final secondaryStyle = OutlinedButton.styleFrom(
+                  minimumSize: minimumSize,
+                  padding: padding,
+                );
+
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    SizedBox(
+                      width: width,
+                      child: FilledButton.icon(
+                        onPressed: _openingQr
+                            ? null
+                            : () => _openQr(selectedStandId),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xff1d72f3),
+                          minimumSize: minimumSize,
+                          padding: padding,
+                        ),
+                        icon: const Icon(Icons.qr_code_2),
+                        label: Text(
+                          _openingQr ? 'Opening QR...' : 'Show QR Code',
+                        ),
                       ),
                     ),
-                    icon: const Icon(Icons.qr_code_2),
-                    label: Text(_openingQr ? 'Opening QR...' : 'Show QR Code'),
-                  ),
-                ),
-                const SizedBox(width: UdoTheme.space3),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showLeads(standId: selectedStandId),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 14,
-                        horizontal: 12,
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showLeads(standId: selectedStandId),
+                        style: secondaryStyle,
+                        icon: const Icon(Icons.people_outline),
+                        label: const Text('My Leads'),
                       ),
                     ),
-                    icon: const Icon(Icons.people_outline),
-                    label: const Text('My Leads'),
-                  ),
-                ),
-              ],
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        onPressed: _addManualLead,
+                        style: secondaryStyle,
+                        icon: const Icon(Icons.person_add_alt),
+                        label: const Text('Add manual lead'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => TasksScreen(
+                              api: widget.api,
+                              token: widget.session.token,
+                            ),
+                          ),
+                        ),
+                        style: secondaryStyle,
+                        icon: const Icon(Icons.task_alt),
+                        label: const Text('Tasks'),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: UdoTheme.space5),
             Text(
@@ -802,6 +867,33 @@ class _HomeShellState extends State<HomeShell> {
               onPressed: _loadLeads,
               icon: const Icon(Icons.refresh),
             ),
+          ),
+          const SizedBox(height: UdoTheme.space3),
+          DropdownButtonFormField<String>(
+            initialValue: _leadClassification ?? '',
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Lead classification'),
+            items: const [
+              DropdownMenuItem(
+                value: '',
+                child: Text(
+                  'All classifications',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              DropdownMenuItem(value: 'E', child: Text('Enquiry')),
+              DropdownMenuItem(value: 'T', child: Text('Test Drive')),
+              DropdownMenuItem(value: 'B', child: Text('Booked')),
+              DropdownMenuItem(value: 'R', child: Text('Retail')),
+            ],
+            onChanged: (classification) {
+              setState(
+                () => _leadClassification = classification == ''
+                    ? null
+                    : classification,
+              );
+              _loadLeads(page: 1);
+            },
           ),
           const SizedBox(height: UdoTheme.space3),
           _StandFilter(

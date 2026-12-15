@@ -12,6 +12,9 @@
     <div class="guest-shell">
         <header class="guest-header">
             <span class="brand">CAI Mahindra<span>UDO</span></span>
+            @if((config('udo.sales_contact') || config('udo.service_contact') || config('udo.website_sales_assignee_id')) && ! request()->routeIs('public.assistance'))
+                <a href="{{ route('public.assistance') }}">Sales and service help</a>
+            @endif
         </header>
         <main class="main-content" id="main-content" tabindex="-1">
             <x-ui.feedback id="offline-notice" hidden>

@@ -1,0 +1,392 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
+use App\Events\LeadCaptured;
+use App\Jobs\SendWhatsAppMessageJob;
+use App\Models\AppSetting;
+use App\Models\AutoStand;
+use App\Models\Consent;
+use App\Models\ConsentText;
+use App\Models\FollowUpTask;
+use App\Models\Lead;
+use App\Models\StaffNotification;
+use App\Models\TestDrive;
+use App\Models\User;
+use App\Services\FollowUpTasks;
+use App\Services\InboundMessageHandler;
+use App\Services\QrTokenService;
+use App\Support\MobileNumber;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class ClientChangeRequirementsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['udo.auth_mode' => 'local-password', 'udo.public_url' => 'https://udo.test', 'udo.whatsapp_driver' => 'fake']);
+    }
+
+    public function test_general_qr_keeps_the_stand_unassigned_and_stand_qr_preserves_visit_attribution(): void
+    {
+        Event::fake([LeadCaptured::class]);
+        $seller = $this->staff(StaffRole::Salesperson, '9876543101');
+        $stand = AutoStand::create(['name' => 'Sample stand', 'locality' => 'Test locality', 'auto_count' => 1, 'active' => true]);
+        $this->consentText();
+        Sanctum::actingAs($seller);
+
+        $url = $this->postJson('/api/v1/qr/general')->assertCreated()->json('data.qr_url');
+        $this->get($url)->assertOk()->assertDontSee($stand->name);
+        $this->postJson($url.'/leads', [
+            'name' => 'General QR driver',
+            'wa_number' => '9876543102',
+            'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+            'driver_vehicle_details' => ['purchase_preference' => 'exchange', 'registration_number' => 'tn 01 ab 1234'],
+            'stand_id' => $stand->id,
+            'latitude' => 11.0023,
+            'longitude' => 76.9921,
+        ])->assertCreated();
+        $lead = Lead::where('name', 'General QR driver')->sole();
+        $this->assertSame('general_qr', $lead->source);
+        $this->assertNull($lead->stand_id);
+        $this->assertNull($lead->visit_id);
+        $this->assertSame($seller->id, $lead->salesperson_id);
+        $this->assertTrue($lead->exchange_follow_up);
+        $this->assertSame('TN01AB1234', $lead->driver_vehicle_details['registration_number']);
+        $this->assertSame(11.0023, $lead->latitude);
+
+        $visitId = $this->postJson("/api/v1/stands/{$stand->id}/visits")->assertCreated()->json('data.id');
+        $standUrl = $this->postJson("/api/v1/visits/{$visitId}/qr")->assertCreated()->json('data.qr_url');
+        $this->get($standUrl)->assertOk()->assertSee($stand->name);
+        $this->postJson($standUrl.'/leads', [
+            'name' => 'Stand QR driver', 'wa_number' => '9876543103', 'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+        ])->assertCreated();
+        $this->assertDatabaseHas('leads', ['name' => 'Stand QR driver', 'source' => 'qr', 'stand_id' => $stand->id, 'visit_id' => $visitId]);
+
+        $this->deleteJson('/api/v1/qr/general')->assertOk()->assertJsonPath('data.revoked_count', 1);
+        $this->get($url)->assertGone();
+        $this->get($standUrl)->assertOk();
+    }
+
+    public function test_manual_lead_never_creates_whatsapp_consent_and_only_its_owner_can_edit_it(): void
+    {
+        Queue::fake();
+        $seller = $this->staff(StaffRole::Salesperson, '9876543110');
+        $other = $this->staff(StaffRole::Salesperson, '9876543111');
+        $admin = $this->staff(StaffRole::Admin, '9876543112');
+        $input = ['name' => 'Manual lead', 'wa_number' => '9876543113', 'submission_key' => (string) Str::uuid()];
+
+        Sanctum::actingAs($seller);
+        $this->postJson('/api/v1/leads', [...$input, 'latitude' => 10])->assertUnprocessable();
+        $id = $this->postJson('/api/v1/leads', $input)->assertCreated()->assertJsonPath('data.classification', 'E')->json('data.id');
+        $this->postJson('/api/v1/leads', $input)->assertOk()->assertJsonPath('data.id', $id);
+        $this->postJson('/api/v1/leads', [...$input, 'submission_key' => (string) Str::uuid()])->assertConflict();
+        $this->patchJson("/api/v1/leads/{$id}/manual", [...$input, 'phone_follow_up_status' => 'contacted', 'location_description' => 'Test locality'])
+            ->assertOk()->assertJsonPath('data.phone_follow_up_status', 'contacted');
+        $this->patchJson("/api/v1/leads/{$id}/location", ['location_description' => 'Updated locality'])
+            ->assertOk()->assertJsonPath('data.location_description', 'Updated locality');
+        $this->assertDatabaseMissing('consents', ['lead_id' => $id]);
+        Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+
+        Sanctum::actingAs($other);
+        $this->patchJson("/api/v1/leads/{$id}/manual", $input)->assertNotFound();
+        $this->patchJson("/api/v1/leads/{$id}/location", ['location_description' => 'Another locality'])->assertNotFound();
+        $this->patchJson("/api/v1/admin/leads/{$id}/classification", ['classification' => 'B'])->assertForbidden();
+        Sanctum::actingAs($admin);
+        $this->patchJson("/api/v1/admin/leads/{$id}/classification", ['classification' => 'B'])->assertOk()
+            ->assertJsonPath('data.classification', 'B')->assertJsonPath('data.status', LeadStatus::New->value);
+        $this->getJson('/api/v1/admin/leads?classification=B')->assertOk()->assertJsonPath('data.0.id', $id);
+        $this->assertDatabaseHas('audit_logs', ['actor_id' => $admin->id, 'record_id' => $id, 'action' => 'lead.classification']);
+        $this->actingAs($admin, 'web')->get(route('admin.leads.show', $id))->assertOk()->assertSee('Phone follow-up')->assertSee('Assign follow-up task');
+        $this->get(route('dashboard', ['classification' => 'B']))->assertOk()->assertSee('Total Bookings');
+    }
+
+    public function test_tasks_require_remarks_scope_and_send_each_configured_escalation_once(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '9876543120');
+        $other = $this->staff(StaffRole::Salesperson, '9876543121');
+        $manager = $this->staff(StaffRole::Admin, '9876543122');
+        $lead = $this->lead($seller, '9876543123');
+
+        Sanctum::actingAs($manager);
+        $taskId = $this->postJson("/api/v1/admin/leads/{$lead->id}/tasks", [
+            'subject' => 'Phone follow-up',
+            'manager_id' => $manager->id,
+            'due_at' => now('Asia/Kolkata')->subDays(3)->format('Y-m-d\TH:i'),
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($seller);
+        $this->getJson('/api/v1/tasks?status=overdue')->assertOk()->assertJsonPath('data.0.id', $taskId);
+        $this->patchJson("/api/v1/tasks/{$taskId}", ['status' => 'delayed'])->assertUnprocessable();
+        $this->patchJson("/api/v1/tasks/{$taskId}", ['status' => 'delayed', 'remarks' => 'Customer asked for a later call.'])
+            ->assertOk()->assertJsonPath('data.status', 'delayed');
+
+        Sanctum::actingAs($other);
+        $this->getJson('/api/v1/tasks')->assertOk()->assertJsonCount(0, 'data');
+        $this->patchJson("/api/v1/tasks/{$taskId}", ['status' => 'completed'])->assertNotFound();
+
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+        $this->assertSame(1, StaffNotification::where('user_id', $seller->id)->where('type', 'task_d1')->count());
+        $this->assertSame(1, StaffNotification::where('user_id', $manager->id)->where('type', 'task_escalated')->count());
+        $this->assertNotNull(FollowUpTask::findOrFail($taskId)->escalated_at);
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'd2']))->assertOk()->assertSee('Phone follow-up');
+    }
+
+    public function test_whatsapp_answers_keep_stop_and_record_separate_customer_responses(): void
+    {
+        config(['udo.client_whatsapp_journey' => true]);
+        Queue::fake();
+        $seller = $this->staff(StaffRole::Salesperson, '9876543130');
+        $lead = $this->lead($seller, '9876543131');
+        $this->grantConsent($lead);
+        foreach (['purchase_interest_question', 'finance_question'] as $template) {
+            $this->recordSent($lead, $template, $template);
+        }
+
+        $handler = app(InboundMessageHandler::class);
+        $this->assertSame('purchase_interest_recorded', $handler->handle('interest-1', $lead->wa_number, 'button', ['button_id' => 'purchase_interest:yes']));
+        $this->assertSame('finance_assistance_recorded', $handler->handle('finance-1', $lead->wa_number, 'button', ['button_id' => 'finance_assistance:no']));
+        $lead->refresh();
+        $this->assertTrue($lead->purchase_interest);
+        $this->assertFalse($lead->finance_assistance);
+        $this->assertNull($lead->test_drive_response);
+        $this->assertSame('opted_out', $handler->handle('stop-1', $lead->wa_number, 'text', ['text' => 'STOP']));
+        $this->assertSame('ignored', $handler->handle('interest-2', $lead->wa_number, 'button', ['button_id' => 'purchase_interest:no']));
+        $this->assertTrue($lead->fresh()->purchase_interest);
+        $this->assertDatabaseHas('suppressions', ['number_hash' => MobileNumber::hashForSuppression($lead->wa_number)]);
+    }
+
+    public function test_feedback_and_staff_order_events_are_scoped_and_audited(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876543160');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543161');
+        $lead = $this->lead($seller, '9876543162');
+        $this->grantConsent($lead);
+        config([
+            'udo.client_whatsapp_journey' => true,
+            'udo.feedback_manager_id' => $admin->id,
+            'udo.low_rating_threshold' => 2,
+        ]);
+        $drive = TestDrive::create(['lead_id' => $lead->id, 'booked_at' => now('UTC'), 'attendance' => 'attended']);
+        $this->recordSent($lead, 'test_drive_feedback_question', 'drive:'.$drive->id);
+        $handler = app(InboundMessageHandler::class);
+        $this->assertSame('test_drive_feedback_recorded', $handler->handle('rating-1', $lead->wa_number, 'text', ['text' => 'RATING 2']));
+        $this->assertSame('test_drive_feedback_recorded', $handler->handle('review-1', $lead->wa_number, 'text', ['text' => 'NEGATIVE FEEDBACK Late handover']));
+        $this->assertSame(2, $drive->fresh()->customer_rating);
+        $this->assertSame('Late handover', $drive->fresh()->customer_feedback);
+        $this->assertSame(1, StaffNotification::where('type', 'test_drive_feedback_alert')->where('user_id', $admin->id)->count());
+
+        Sanctum::actingAs($admin);
+        $url = "/api/v1/admin/leads/{$lead->id}/order-status";
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertForbidden();
+        config(['udo.order_status_source' => 'staff']);
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $this->postJson($url, ['event' => 'order_confirmed'])->assertOk();
+        $this->assertNotNull($lead->fresh()->advance_payment_received_at);
+        $this->assertNotNull($lead->fresh()->order_confirmed_at);
+        $this->assertSame(LeadStatus::New, $lead->fresh()->status);
+        $this->assertDatabaseHas('audit_logs', ['record_id' => $lead->id, 'actor_id' => $admin->id, 'action' => 'lead.order_confirmed']);
+    }
+
+    public function test_bulk_messaging_skips_leads_without_an_approved_purpose_or_active_window(): void
+    {
+        Queue::fake();
+        config(['udo.whatsapp_bulk.enabled' => true, 'udo.whatsapp_bulk.consent_purposes' => ['Approved synthetic messages']]);
+        $admin = $this->staff(StaffRole::Admin, '9876543140');
+        $eligible = $this->lead($admin, '9876543141');
+        $noConsent = $this->lead($admin, '9876543142');
+        $noWindow = $this->lead($admin, '9876543143');
+        $this->grantConsent($eligible);
+        $this->grantConsent($noWindow);
+        foreach ([$eligible, $noConsent] as $lead) {
+            $lead->messageLogs()->create(['direction' => 'in', 'message_type' => 'text', 'status' => 'delivered', 'sent_at' => now('UTC'), 'payload_redacted' => []]);
+        }
+
+        $input = [
+            'submission_key' => (string) Str::uuid(), 'mode' => 'session',
+            'lead_ids' => [$eligible->id, $noConsent->id, $noWindow->id], 'message' => 'Synthetic campaign',
+        ];
+        $this->actingAs($admin, 'web')->post(route('admin.leads.whatsapp'), $input)->assertRedirect();
+        $this->post(route('admin.leads.whatsapp'), $input)->assertRedirect();
+        $this->assertDatabaseCount('whatsapp_campaigns', 1);
+        $this->assertDatabaseHas('message_logs', ['lead_id' => $eligible->id, 'message_type' => 'campaign_session']);
+        $this->assertDatabaseMissing('message_logs', ['lead_id' => $noConsent->id, 'message_type' => 'campaign_session']);
+        $this->assertDatabaseMissing('message_logs', ['lead_id' => $noWindow->id, 'message_type' => 'campaign_session']);
+        Queue::assertPushed(SendWhatsAppMessageJob::class, 1);
+    }
+
+    public function test_website_sales_callback_uses_the_central_lead_without_whatsapp_consent(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '9876543170');
+        config(['udo.website_sales_assignee_id' => $seller->id, 'udo.website_sales_notice' => 'Synthetic sales callback notice.']);
+        $this->get(route('public.assistance'))->assertOk()->assertSee('Request a sales call');
+        $input = ['name' => 'Website prospect', 'wa_number' => '9876543171', 'submission_key' => (string) Str::uuid()];
+        $this->post(route('public.assistance.sales'), $input)->assertSessionHasErrors('phone_contact_requested');
+        $this->post(route('public.assistance.sales'), [...$input, 'phone_contact_requested' => 1])
+            ->assertRedirect(route('public.assistance'))->assertSessionHas('sales_enquiry_received', true);
+        $lead = Lead::where('name', 'Website prospect')->sole();
+        $this->assertSame('website', $lead->source);
+        $this->assertSame($seller->id, $lead->salesperson_id);
+        $this->assertDatabaseMissing('consents', ['lead_id' => $lead->id]);
+        $this->assertDatabaseHas('staff_notifications', ['lead_id' => $lead->id, 'user_id' => $seller->id]);
+    }
+
+    public function test_new_lead_automation_uses_configured_routing_and_is_idempotent(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '9876543180');
+        $exchange = $this->staff(StaffRole::Salesperson, '9876543181');
+        $admin = $this->staff(StaffRole::Admin, '9876543182');
+        $input = [
+            'name' => 'Synthetic exchange enquiry', 'wa_number' => '9876543183',
+            'submission_key' => (string) Str::uuid(),
+            'driver_vehicle_details' => ['purchase_preference' => 'exchange'],
+        ];
+        config([
+            'udo.follow_up_automation.minutes.new_lead' => 180,
+            'udo.follow_up_automation.minutes.exchange' => 360,
+            'udo.follow_up_automation.exchange_recipient_id' => $exchange->id,
+            'udo.follow_up_automation.manager_id' => $admin->id,
+        ]);
+        $this->freezeTime();
+        Sanctum::actingAs($seller);
+        $leadId = $this->postJson('/api/v1/leads', $input)->assertCreated()->json('data.id');
+        $this->postJson('/api/v1/leads', $input)->assertOk();
+
+        $tasks = FollowUpTask::where('lead_id', $leadId)->get()->keyBy('automation_key');
+        $this->assertCount(2, $tasks);
+        $this->assertSame($seller->id, $tasks['new_lead']->salesperson_id);
+        $this->assertSame($exchange->id, $tasks['exchange']->salesperson_id);
+        $this->assertSame($admin->id, $tasks['exchange']->manager_id);
+        $this->assertTrue($tasks['exchange']->due_at->eq(now('UTC')->addHours(6)->startOfSecond()));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.auto_assigned', 'record_id' => $tasks['exchange']->id]);
+        $this->getJson('/api/v1/tasks')->assertOk()->assertJsonCount(1, 'data');
+        config(['udo.follow_up_automation.minutes.new_lead' => null, 'udo.follow_up_automation.minutes.exchange' => null]);
+        $secondId = $this->postJson('/api/v1/leads', [...$input, 'wa_number' => '9876543184', 'submission_key' => (string) Str::uuid()])
+            ->assertCreated()->json('data.id');
+        $this->assertDatabaseMissing('follow_up_tasks', ['lead_id' => $secondId]);
+    }
+
+    public function test_both_whatsapp_declines_keep_their_outcomes_and_share_one_referral_prompt(): void
+    {
+        config(['udo.client_whatsapp_journey' => true]);
+        Queue::fake();
+        $seller = $this->staff(StaffRole::Salesperson, '9876543190');
+        $lead = $this->lead($seller, '9876543191');
+        $lead->update(['status' => LeadStatus::CatalogSent]);
+        $this->grantConsent($lead);
+        AppSetting::singleton()->update(['template_map' => ['decline_thanks' => ['name' => 'test_decline_thanks', 'language' => 'en']]]);
+        $this->recordSent($lead, 'purchase_interest_question', 'initial');
+        $handler = app(InboundMessageHandler::class);
+
+        $this->assertSame('purchase_interest_recorded', $handler->handle('interest-declined', $lead->wa_number, 'button', ['button_id' => 'purchase_interest:no']));
+        $this->assertSame('test_drive_declined', $handler->handle('drive-declined', $lead->wa_number, 'button', ['button_id' => 'test_drive_no']));
+        $lead->refresh();
+        $this->assertFalse($lead->purchase_interest);
+        $this->assertFalse($lead->test_drive_response);
+        $this->assertSame(LeadStatus::TestDriveDeclined, $lead->status);
+        $this->assertSame(1, $lead->messageLogs()->where('template_name', 'test_decline_thanks')->count());
+        Queue::assertPushed(SendWhatsAppMessageJob::class, 1);
+    }
+
+    public function test_reports_filter_test_drive_stage_and_export_safely_with_plate_review(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '9876543200');
+        $admin = $this->staff(StaffRole::Admin, '9876543201');
+        $first = $this->lead($seller, '9876543202');
+        $first->update(['name' => '=Demo Driver', 'test_drive_response' => true, 'driver_vehicle_details' => ['registration_number' => 'TN01AA1111']]);
+        $second = $this->lead($seller, '9876543203');
+        $second->update(['name' => 'Second driver', 'driver_vehicle_details' => ['registration_number' => 'TN01AA1111']]);
+        $second->update(['source' => 'referral']);
+        TestDrive::create(['lead_id' => $first->id, 'booked_at' => now('UTC')]);
+        $url = route('admin.reports.leads.export', ['test_drive_stage' => 'confirmed']);
+        $this->actingAs($seller, 'web')->get($url)->assertRedirect();
+        $this->actingAs($admin, 'web');
+        config(['udo.lead_number_visibility' => 'masked']);
+        $this->get(route('admin.leads.show', $first))->assertOk()->assertSee('Matching vehicle registration')->assertSee($second->name);
+
+        $result = $this->get($url)->assertOk()->assertDownload('leads.csv');
+        $csv = $result->streamedContent();
+        $this->assertStringContainsString("'=Demo Driver", $csv);
+        $this->assertStringNotContainsString($first->wa_number, $csv);
+        $this->assertStringNotContainsString($second->name, $csv);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'report.leads_exported', 'actor_id' => $admin->id]);
+        $performance = $this->get(route('admin.reports.performance.export', ['salesperson_id' => $seller->id]))
+            ->assertOk()->assertDownload('salesperson-performance.csv')->streamedContent();
+        $rows = explode("\n", trim($performance));
+        $this->assertSame('Referral leads', str_getcsv($rows[0], escape: '')[6]);
+        $this->assertSame('1', str_getcsv($rows[1], escape: '')[6]);
+        $this->get(route('admin.analytics', ['salesperson_id' => $seller->id]))
+            ->assertOk()->assertSee('<td data-label="Referral leads">1</td>', false);
+    }
+
+    public function test_configured_plate_reader_uses_the_qr_and_returns_one_candidate(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=');
+        config(['udo.plate_ocr_executable' => 'test-tesseract']);
+        Process::fake(fn () => Process::result(output: "TN01 AB1234\n"));
+        $seller = $this->staff(StaffRole::Salesperson, '9876543150');
+        $issued = app(QrTokenService::class)->issueGeneral($seller);
+        $this->post(route('public.qr.plate', $issued['token']), [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.registration_number', 'TN01AB1234');
+        app(QrTokenService::class)->revokeGeneral($seller);
+        $this->post(route('public.qr.plate', $issued['token']), [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])->assertGone();
+    }
+
+    private function staff(StaffRole $role, string $number): User
+    {
+        return User::create(['name' => 'Test '.$role->value, 'mobile' => '+91'.$number, 'role' => $role, 'active' => true]);
+    }
+
+    private function lead(User $seller, string $number): Lead
+    {
+        return Lead::create([
+            'name' => 'Synthetic driver', 'wa_number' => '+91'.$number, 'source' => 'manual',
+            'salesperson_id' => $seller->id, 'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC'),
+        ]);
+    }
+
+    private function consentText(): ConsentText
+    {
+        return ConsentText::firstOrCreate(['version' => 'client-change-test'], [
+            'purpose' => 'Approved synthetic messages', 'controller_name' => 'Test CAI',
+            'body' => 'Synthetic terms for integration testing.', 'active' => true,
+        ]);
+    }
+
+    private function grantConsent(Lead $lead): void
+    {
+        $text = $this->consentText();
+        Consent::create([
+            'lead_id' => $lead->id, 'consent_text_id' => $text->id, 'purpose' => $text->purpose,
+            'text_version' => $text->version, 'channel' => 'qr_form', 'granted_at' => now('UTC'),
+        ]);
+    }
+
+    private function recordSent(Lead $lead, string $template, string $key): void
+    {
+        $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'template_name' => $template,
+            'status' => 'sent', 'sent_at' => now('UTC'), 'transition_key' => $key,
+            'payload_redacted' => ['logical_template' => $template],
+        ]);
+    }
+}
