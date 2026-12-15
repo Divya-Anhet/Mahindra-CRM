@@ -1,8 +1,10 @@
 <?php
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 class AppSetting extends Model
 {
@@ -27,7 +29,12 @@ class AppSetting extends Model
 
     public static function singleton(): self
     {
-        return self::firstOrCreate(['id' => self::ID]);
+        try {
+            return self::firstOrCreate(['id' => self::ID]);
+        } catch (UniqueConstraintViolationException $exception) {
+            // A concurrent insert can be invisible to the transaction's original MySQL snapshot.
+            return self::whereKey(self::ID)->sharedLock()->first() ?? throw $exception;
+        }
     }
 
     public function updatedBy(): BelongsTo

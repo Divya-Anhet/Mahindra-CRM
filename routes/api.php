@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\SalespersonDashboardController;
 use App\Http\Controllers\Api\StaffTokenController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
+use App\Http\Controllers\Api\WhatsAppFollowUpTaskController;
 use App\Http\Controllers\Api\WhatsAppWebhookController;
 use App\Http\Controllers\Auth\StaffOtpController;
 use App\Http\Controllers\FollowUpTaskController;
@@ -47,8 +48,9 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::apiResource('stands', AutoStandController::class)->only(['index', 'show'])->middleware('staff.access:view-stands');
 
         Route::middleware('staff.access:field-capture')->group(function () {
-            Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
-            Route::patch('tasks/{task}', [FollowUpTaskController::class, 'update'])->name('tasks.update');
+            Route::get('whatsapp-follow-ups', [WhatsAppFollowUpTaskController::class, 'index'])->name('whatsapp-follow-ups.index');
+            Route::post('whatsapp-follow-ups/{task}/complete', [WhatsAppFollowUpTaskController::class, 'complete'])
+                ->whereNumber('task')->name('whatsapp-follow-ups.complete');
             Route::get('dashboard', SalespersonDashboardController::class)->name('dashboard');
             Route::post('stands/{stand}/visits', [VisitController::class, 'store'])->name('stands.visits.store');
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');

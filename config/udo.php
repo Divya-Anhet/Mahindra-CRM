@@ -48,6 +48,8 @@ return [
     'visit_observed_count_enabled' => (bool) env('UDO_VISIT_OBSERVED_COUNT_ENABLED', false),
     'lead_number_visibility' => env('UDO_LEAD_NUMBER_VISIBILITY', 'masked'),
     'whatsapp_driver' => env('UDO_WHATSAPP_DRIVER', 'fake'),
+    'whatsapp_documented_journey' => (bool) env('UDO_WHATSAPP_DOCUMENTED_JOURNEY', false),
+    'whatsapp_feedback_alert_below' => env('UDO_WHATSAPP_FEEDBACK_ALERT_BELOW'),
     'whatsapp_access_token' => env('UDO_WHATSAPP_ACCESS_TOKEN'),
     'whatsapp_phone_number_id' => env('UDO_WHATSAPP_PHONE_NUMBER_ID'),
     'whatsapp_waba_id' => env('UDO_WHATSAPP_WABA_ID'),

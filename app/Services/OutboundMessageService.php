@@ -53,7 +53,7 @@ class OutboundMessageService
         }
 
         $hash = MobileNumber::hashForSuppression($lead->wa_number);
-        if (Suppression::where('number_hash', $hash)->exists()) {
+        if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return 'suppressed';
         }
 
@@ -201,14 +201,19 @@ class OutboundMessageService
             });
     }
 
-    private function createFirstContact(Lead $lead, ?array $template = null): ?MessageLog
+    public function queueReturningWelcome(Lead $lead, int $consentId): ?MessageLog
+    {
+        return $this->createFirstContact($lead, transitionKey: "lead_reenrolled:{$consentId}");
+    }
+
+    private function createFirstContact(Lead $lead, ?array $template = null, ?string $transitionKey = null): ?MessageLog
     {
         $referral = $lead->referrer_lead_id !== null;
 
         return $this->queueSend(
             lead: $lead,
             logicalName: $referral ? TemplateRegistry::FIRST_CONTACT_REFERRAL : TemplateRegistry::FIRST_CONTACT,
-            transitionKey: "lead_captured:{$lead->id}",
+            transitionKey: $transitionKey ?? "lead_captured:{$lead->id}",
             placeholders: [
                 'driver_name' => $lead->name,
                 'stand_name' => $lead->stand?->name ?? '',
@@ -290,6 +295,18 @@ class OutboundMessageService
         );
     }
 
+    public function queueJourneyMessage(Lead $lead, string $purpose, ?TestDrive $drive = null, ?MessageLog $retryAfter = null): ?MessageLog
+    {
+        return $this->queueSend(
+            lead: $lead,
+            logicalName: $purpose,
+            transitionKey: "journey:{$purpose}:".($drive?->id ?? $lead->id).($retryAfter === null ? '' : ":retry:{$retryAfter->id}"),
+            placeholders: [],
+            allowSession: $purpose !== TemplateRegistry::PURCHASE_UPDATE && $retryAfter?->error_code !== '131047',
+            feedbackDriveId: $drive?->id,
+        );
+    }
+
     public function queueTestDriveConfirmation(Lead $lead, TestDrive $testDrive): ?MessageLog
     {
         $testDrive->loadMissing('showroom');
@@ -313,33 +330,20 @@ class OutboundMessageService
 
     public function queueDeclineThanks(Lead $lead, string $transitionKey): ?MessageLog
     {
-        return DB::transaction(function () use ($lead, $transitionKey): ?MessageLog {
-            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
-            if ($this->canSendToLead($locked) !== null) {
-                return null;
-            }
-
-            $existing = $locked->messageLogs()->where('direction', 'out')
-                ->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)
-                ->where(fn ($messages) => $messages->where('status', 'queued')->orWhereNotNull('sent_at'))
-                ->latest('id')->first();
-            if ($existing !== null) {
-                return $existing;
-            }
-
-            return $this->queueSend(
-                lead: $locked,
-                logicalName: TemplateRegistry::DECLINE_THANKS,
-                transitionKey: $transitionKey,
-                placeholders: ['driver_name' => $locked->name],
-                allowSession: $this->templates->managesFirstContactApproval(),
-            );
-        }, 3);
+        return $this->queueSend(
+            lead: $lead,
+            logicalName: TemplateRegistry::DECLINE_THANKS,
+            transitionKey: $transitionKey,
+            placeholders: [
+                'driver_name' => $lead->name,
+            ],
+            allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
+        );
     }
 
     public function queueBookingReferral(Lead $lead, int $driveId): void
     {
-        if (! config('udo.referral_after_booking')) {
+        if (! config('udo.referral_after_booking') || config('udo.whatsapp_documented_journey')) {
             return;
         }
 
@@ -348,9 +352,9 @@ class OutboundMessageService
         ], allowSession: true);
     }
 
-    public function queueTestDriveSlots(Lead $lead, string $transitionKey): void
+    public function queueTestDriveSlots(Lead $lead, int $driveId, string $transitionKey): void
     {
-        $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true);
+        $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true, slotDriveId: $driveId);
     }
 
     public function queueCustomerTemplate(Lead $lead, string $logical, string $eventKey): ?MessageLog
@@ -407,10 +411,17 @@ class OutboundMessageService
         ?LeadStatus $targetStatusOnAccept = null,
         ?int $testDriveId = null,
         ?array $templateOverride = null,
+        ?int $feedbackDriveId = null,
+        ?int $slotDriveId = null,
     ): ?MessageLog {
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
             return null;
+        }
+
+        $renewal = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+        if ($renewal !== null && ! str_starts_with($transitionKey, 'lead_reenrolled:')) {
+            $transitionKey = "renewed:{$renewal}:".hash('sha256', $transitionKey);
         }
 
         if ($asset !== null && ! $asset->approved) {
@@ -445,6 +456,8 @@ class OutboundMessageService
                     'logical_template' => $logicalName,
                     'language' => $lead->language,
                     'placeholders' => $placeholders,
+                    ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
+                    ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
                 ],
                 'transition_key' => null,
             ]);
@@ -461,8 +474,11 @@ class OutboundMessageService
             return $existing;
         }
 
+        $bookingConsentId = in_array($logicalName, [TemplateRegistry::TEST_DRIVE_QUESTION, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE], true)
+            ? $lead->consents()->whereNull('withdrawn_at')->max('id')
+            : null;
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -478,6 +494,9 @@ class OutboundMessageService
                         'session_only' => $sessionOnly,
                         'target_status' => $targetStatusOnAccept?->value,
                         'test_drive_id' => $testDriveId,
+                        ...($slotDriveId === null ? [] : ['slot_drive_id' => $slotDriveId]),
+                        ...($bookingConsentId === null ? [] : ['booking_consent_id' => $bookingConsentId]),
+                        ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ],
                     'transition_key' => $transitionKey,
                 ]);

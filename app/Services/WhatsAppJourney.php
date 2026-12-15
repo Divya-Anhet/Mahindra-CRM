@@ -1,0 +1,340 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\LeadStatus;
+use App\Models\Consent;
+use App\Models\Lead;
+use App\Models\MessageLog;
+use App\Models\WhatsAppFollowUpTask;
+use App\Services\WhatsApp\PromptStillSending;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+
+class WhatsAppJourney
+{
+    private const RETRYABLE_FEEDBACK_ERRORS = ['130429', '131000', '131016', '131047', 'provider_failed'];
+
+    public function __construct(
+        private readonly OutboundMessageService $outbound,
+        private readonly OperationsNotifications $notifications,
+    ) {}
+
+    public function recordDecision(Lead $lead, string $purpose, bool $answer): void
+    {
+        $renewal = $this->activeRenewal($lead);
+        if ($renewal !== null) {
+            $answers = $renewal->whatsapp_journey_answers ?? [];
+            $answers[$purpose] = $answer;
+            $renewal->forceFill(['whatsapp_journey_answers' => $answers])->save();
+        } else {
+            $lead->forceFill([$purpose => $answer]);
+        }
+        $lead->forceFill(['last_activity_at' => now('UTC')])->save();
+
+        if ($answer) {
+            WhatsAppFollowUpTask::firstOrCreate([
+                'lead_id' => $lead->id,
+                'purpose' => $purpose,
+                'journey_scope' => $renewal?->id ?? 0,
+            ], ['assigned_staff_id' => $lead->salesperson_id]);
+            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0);
+        } else {
+            $this->offerReferral($lead);
+        }
+    }
+
+    private function activeRenewal(Lead $lead): ?Consent
+    {
+        return $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->latest('id')->first();
+    }
+
+    private function decision(Lead $lead, string $purpose): ?bool
+    {
+        $renewal = $this->activeRenewal($lead);
+
+        return $renewal === null ? $lead->{$purpose} : ($renewal->whatsapp_journey_answers[$purpose] ?? null);
+    }
+
+    private function declinedAny(Lead $lead): bool
+    {
+        foreach (['purchase_interest', 'test_drive_response', 'finance_assistance'] as $purpose) {
+            if ($this->decision($lead, $purpose) === false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function latestAttempt(Lead $lead, string ...$purposes): ?MessageLog
+    {
+        return $this->attempts($lead, ...$purposes)->latest('id')->first();
+    }
+
+    private function attempts(Lead $lead, string ...$purposes): HasMany
+    {
+        $renewal = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+
+        return $lead->messageLogs()->where('direction', 'out')
+            ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
+                ->where('transition_key', 'like', "renewed:{$renewal}:%")
+                ->orWhere('payload_redacted->staging_consent_id', $renewal)))
+            ->whereIn('payload_redacted->logical_template', $purposes);
+    }
+
+    public function slotOffers(Lead $lead, int $driveId): HasMany
+    {
+        return $this->attempts($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE)
+            ->where(fn ($logs) => $logs->where('payload_redacted->slot_drive_id', $driveId)
+                ->orWhere('payload_redacted->slot_offer->drive_id', $driveId)
+                ->orWhere(fn ($legacy) => $legacy->whereNull('payload_redacted->slot_drive_id')
+                    ->whereNull('payload_redacted->slot_offer')));
+    }
+
+    public function canAnswer(?MessageLog $attempt, ?CarbonImmutable $receivedAt, ?string $replyTo): bool
+    {
+        if ($attempt === null || $receivedAt === null || $receivedAt->gt(now('UTC'))) {
+            return false;
+        }
+
+        $startedAt = data_get($attempt->payload_redacted, 'dispatch_started_at');
+        if ($attempt->status === 'queued' && $attempt->provider_id === null
+            && data_get($attempt->payload_redacted, 'dispatch_in_flight') === true
+            && is_int($startedAt) && $receivedAt->timestamp >= $startedAt) {
+            // Roll back inbound deduplication and let the provider redeliver once the send is saved.
+            throw new PromptStillSending;
+        }
+
+        if ($attempt->provider_id === null || $attempt->sent_at === null
+            || ! in_array($attempt->status, ['sent', 'delivered', 'read'], true)) {
+            return false;
+        }
+
+        return $this->referencesPrompt($attempt, $receivedAt, $replyTo);
+    }
+
+    public function referencesPrompt(MessageLog $prompt, ?CarbonImmutable $receivedAt, ?string $replyTo): bool
+    {
+        $startedAt = data_get($prompt->payload_redacted, 'dispatch_started_at');
+        $earliest = is_int($startedAt) ? $startedAt : $prompt->sent_at?->timestamp;
+
+        return $receivedAt !== null && $receivedAt->lte(now('UTC')) && $earliest !== null && $prompt->provider_id !== null
+            && ($replyTo === null || $replyTo === $prompt->provider_id)
+            && $receivedAt->timestamp >= $earliest;
+    }
+
+    public function belongsToActiveBookingConsent(Lead $lead, MessageLog $prompt): bool
+    {
+        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
+        if ($consent === null) {
+            return false;
+        }
+
+        $consentId = data_get($prompt->payload_redacted, 'booking_consent_id');
+
+        return $consentId !== null
+            ? (int) $consentId === $consent->id
+            : ($prompt->sent_at ?? $prompt->created_at)?->gte($consent->granted_at) === true;
+    }
+
+    private function needsRetry(?MessageLog $attempt): bool
+    {
+        return $attempt === null || $attempt->status === 'failed';
+    }
+
+    private function offerReferral(Lead $lead): void
+    {
+        $purposes = [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL];
+        if ($lead->messageLogs()->where('direction', 'out')->whereIn('payload_redacted->logical_template', $purposes)
+            ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])->exists()) {
+            return;
+        }
+
+        $attempt = $this->latestAttempt($lead, ...$purposes);
+        $this->outbound->queueDeclineThanks($lead, "journey_referral:{$lead->id}:".($attempt?->id ?? 0));
+    }
+
+    public function readyForTestDriveAnswer(Lead $lead, ?CarbonImmutable $receivedAt = null, ?string $replyTo = null): bool
+    {
+        if ($lead->status !== LeadStatus::CatalogSent || $this->decision($lead, 'test_drive_response') !== null) {
+            return false;
+        }
+
+        $purchase = $this->latestAttempt($lead, TemplateRegistry::PURCHASE_INTEREST);
+        $testDrive = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_QUESTION);
+        $purchaseIsNewer = $purchase !== null && ($testDrive === null || $purchase->id > $testDrive->id);
+        // Preserve an active legacy question when the additional journey steps are enabled.
+        if (config('udo.whatsapp_documented_journey') && $this->decision($lead, 'purchase_interest') === null && ($purchaseIsNewer || $testDrive === null)) {
+            if ($this->needsRetry($purchase)) {
+                $this->outbound->queueJourneyMessage($lead, TemplateRegistry::PURCHASE_INTEREST, retryAfter: $purchase);
+            }
+
+            return false;
+        }
+
+        if ($purchaseIsNewer || $this->needsRetry($testDrive) || ! $this->belongsToActiveBookingConsent($lead, $testDrive)
+            || ($testDrive->sent_at !== null && $testDrive->provider_id === null)) {
+            $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}:".($testDrive?->id ?? 0));
+
+            return false;
+        }
+
+        return $replyTo !== null && $this->canAnswer($testDrive, $receivedAt, $replyTo);
+    }
+
+    public function retryOutstandingOffers(Lead $lead): void
+    {
+        if ($this->declinedAny($lead)) {
+            $this->offerReferral($lead);
+        }
+
+        if ($this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null) {
+            $finance = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+            if ($this->needsRetry($finance)) {
+                $this->outbound->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE, retryAfter: $finance);
+            }
+        }
+    }
+
+    public function resumeMappedPrompts(TemplateRegistry $templates): void
+    {
+        $purposes = [
+            TemplateRegistry::PURCHASE_INTEREST,
+            TemplateRegistry::TEST_DRIVE_QUESTION,
+            TemplateRegistry::FINANCE_ASSISTANCE,
+            TemplateRegistry::DECLINE_THANKS,
+            TemplateRegistry::TEST_DRIVE_FEEDBACK,
+        ];
+        Lead::where('status', '!=', LeadStatus::Lost)
+            ->whereHas('messageLogs', fn ($logs) => $logs->where('direction', 'out')->where('status', 'failed')
+                ->where(fn ($failure) => $failure
+                    ->where(fn ($mapping) => $mapping->where('error_code', 'template_unmapped')
+                        ->whereIn('payload_redacted->logical_template', $purposes))
+                    ->orWhere(fn ($feedback) => $feedback->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK)
+                        ->whereNotNull('provider_id')->whereIn('error_code', self::RETRYABLE_FEEDBACK_ERRORS))))
+            ->eachById(function (Lead $candidate) use ($purposes, $templates): void {
+                DB::transaction(function () use ($candidate, $purposes, $templates): void {
+                    $lead = Lead::lockForUpdate()->find($candidate->id);
+                    if ($lead === null || $this->outbound->canSendToLead($lead) !== null) {
+                        return;
+                    }
+
+                    foreach ($purposes as $purpose) {
+                        if ($lead->status === LeadStatus::Purchased && $purpose !== TemplateRegistry::TEST_DRIVE_FEEDBACK) {
+                            continue;
+                        }
+                        $attempt = $this->latestAttempt($lead, $purpose);
+                        if ($purpose === TemplateRegistry::TEST_DRIVE_FEEDBACK && $attempt?->status === 'failed'
+                            && $attempt->provider_id !== null && in_array($attempt->error_code, self::RETRYABLE_FEEDBACK_ERRORS, true)) {
+                            $this->retryFeedback($lead, $attempt, deliveryFailure: true);
+
+                            continue;
+                        }
+                        if ($attempt?->status !== 'failed' || $attempt->error_code !== 'template_unmapped'
+                            || $templates->resolve($purpose, $lead->language) === null) {
+                            continue;
+                        }
+
+                        match ($purpose) {
+                            TemplateRegistry::PURCHASE_INTEREST, TemplateRegistry::TEST_DRIVE_QUESTION => $lead->status === LeadStatus::CatalogSent
+                                ? $this->readyForTestDriveAnswer($lead) : null,
+                            TemplateRegistry::FINANCE_ASSISTANCE => $this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null
+                                ? $this->outbound->queueJourneyMessage($lead, $purpose, retryAfter: $attempt) : null,
+                            TemplateRegistry::DECLINE_THANKS => $this->declinedAny($lead)
+                                ? $this->offerReferral($lead) : null,
+                            TemplateRegistry::TEST_DRIVE_FEEDBACK => $this->retryFeedback($lead, $attempt),
+                        };
+                    }
+                }, 3);
+            });
+    }
+
+    private function retryFeedback(Lead $lead, MessageLog $attempt, bool $deliveryFailure = false): void
+    {
+        $drive = $lead->testDrives()->whereKey(data_get($attempt->payload_redacted, 'feedback_drive_id'))
+            ->where('attendance', 'attended')->whereNull('feedback_rating')->first();
+        if ($drive === null) {
+            return;
+        }
+
+        if ($deliveryFailure) {
+            $acceptedAttempts = $lead->messageLogs()->where('direction', 'out')->whereNotNull('provider_id')
+                ->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK)
+                ->where('payload_redacted->feedback_drive_id', $drive->id)->count();
+            if ($acceptedAttempts >= 3 || $attempt->updated_at->gt(now('UTC')->subMinutes(5 * $acceptedAttempts))) {
+                return;
+            }
+        }
+
+        if (($attempt->error_code !== '131047' && $this->outbound->hasOpenCustomerWindow($lead))
+            || app(TemplateRegistry::class)->resolve(TemplateRegistry::TEST_DRIVE_FEEDBACK, $lead->language) !== null) {
+            $this->outbound->queueJourneyMessage($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK, $drive, $attempt);
+        }
+    }
+
+    public function answer(Lead $lead, string $value, ?CarbonImmutable $receivedAt, ?string $replyTo): ?string
+    {
+        if (! preg_match('/\A(purchase_interest|finance_assistance):(yes|no)\z/', $value, $reply)) {
+            return null;
+        }
+
+        $purpose = $reply[1];
+        if ($replyTo === null && $this->activeRenewal($lead) !== null) {
+            return 'ignored';
+        }
+
+        $ready = $purpose === TemplateRegistry::PURCHASE_INTEREST
+            ? $lead->status === LeadStatus::CatalogSent
+            : $this->decision($lead, 'test_drive_response') !== null;
+        if (! $ready || $this->decision($lead, $purpose) !== null) {
+            return 'ignored';
+        }
+
+        $attempt = $this->latestAttempt($lead, $purpose);
+        if ($this->needsRetry($attempt)) {
+            $this->outbound->queueJourneyMessage($lead, $purpose, retryAfter: $attempt);
+
+            return 'ignored';
+        }
+        if (! $this->canAnswer($attempt, $receivedAt, $replyTo)) {
+            return 'ignored';
+        }
+
+        $this->recordDecision($lead, $purpose, $reply[2] === 'yes');
+        if ($purpose === TemplateRegistry::PURCHASE_INTEREST) {
+            $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}");
+        }
+
+        return $purpose.'_recorded';
+    }
+
+    public function feedback(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo): ?string
+    {
+        if (! preg_match('/\Afeedback\s+([1-5])(?:\s+(.{1,1000}))?\z/isu', trim($message), $reply)) {
+            return null;
+        }
+
+        $request = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK);
+        if (! $this->canAnswer($request, $receivedAt, $replyTo)) {
+            return 'ignored';
+        }
+        $drive = $lead->testDrives()->whereKey(data_get($request?->payload_redacted, 'feedback_drive_id'))
+            ->where('attendance', 'attended')->lockForUpdate()->first();
+        if ($drive === null || $drive->feedback_rating !== null) {
+            return 'ignored';
+        }
+
+        $rating = (int) $reply[1];
+        $drive->forceFill(['feedback_rating' => $rating, 'feedback_text' => $reply[2] ?? null])->save();
+        $threshold = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 5],
+        ]);
+        if ($threshold !== false && $rating < $threshold) {
+            $this->notifications->lowTestDriveRating($lead, $drive);
+        }
+
+        return 'test_drive_feedback_recorded';
+    }
+}

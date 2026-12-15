@@ -3,7 +3,6 @@
 namespace App\Http\Resources;
 
 use App\Support\DisplayTime;
-use App\Support\MobileNumber;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -11,7 +10,6 @@ class TestDriveResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $showFull = config('udo.lead_number_visibility') === 'full';
 
         return [
             'id' => $this->id,
@@ -19,7 +17,7 @@ class TestDriveResource extends JsonResource
             'lead' => $this->whenLoaded('lead', fn (): ?array => $this->lead ? [
                 'id' => $this->lead->id,
                 'name' => $this->lead->name,
-                'wa_number' => $showFull ? $this->lead->wa_number : MobileNumber::mask($this->lead->wa_number),
+                'wa_number' => $this->lead->visibleWhatsAppNumber($request->user()),
                 'status' => $this->lead->status->value,
             ] : null),
             'showroom_id' => $this->showroom_id,

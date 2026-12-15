@@ -23,6 +23,14 @@ class TemplateRegistry
 
     public const TEST_DRIVE_QUESTION = 'test_drive_question';
 
+    public const PURCHASE_INTEREST = 'purchase_interest';
+
+    public const FINANCE_ASSISTANCE = 'finance_assistance';
+
+    public const TEST_DRIVE_FEEDBACK = 'test_drive_feedback';
+
+    public const PURCHASE_UPDATE = 'purchase_update';
+
     public const TEST_DRIVE_SLOT_CHOICE = 'test_drive_slot_choice';
 
     public const TEST_DRIVE_CONFIRMATION = 'test_drive_confirmation';
@@ -46,7 +54,7 @@ class TemplateRegistry
         return config('udo.whatsapp_driver') === 'cloud' && ctype_digit((string) config('udo.whatsapp_waba_id'));
     }
 
-    public function templateApproved(array $template, bool $refresh = false): bool
+    public function templateApproved(array $template, bool $refresh = false, bool $checkOnCacheMiss = false): bool
     {
         $account = (string) config('udo.whatsapp_waba_id');
         $version = (string) config('udo.whatsapp_graph_version');
@@ -57,7 +65,10 @@ class TemplateRegistry
 
         $key = 'udo:template-approval:'.hash('sha256', json_encode([$account, $version, $token, $template['name'], $template['language']], JSON_THROW_ON_ERROR));
         if (! $refresh) {
-            return Cache::get($key) === true;
+            $cachedApproval = Cache::get($key);
+            if ($cachedApproval !== null || ! $checkOnCacheMiss) {
+                return $cachedApproval === true;
+            }
         }
 
         try {
@@ -93,6 +104,10 @@ class TemplateRegistry
             self::CATALOG_PDF,
             self::CATALOG_IMAGE,
             self::TEST_DRIVE_QUESTION,
+            self::PURCHASE_INTEREST,
+            self::FINANCE_ASSISTANCE,
+            self::TEST_DRIVE_FEEDBACK,
+            self::PURCHASE_UPDATE,
             self::TEST_DRIVE_CONFIRMATION,
             self::DECLINE_THANKS,
             self::BOOKING_REFERRAL,
