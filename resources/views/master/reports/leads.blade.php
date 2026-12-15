@@ -27,8 +27,16 @@
             <tbody>
                 @forelse($leads as $lead)
                     <tr>
-                        <td data-label="Driver"><a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</td>
-                        <td data-label="Source">{{ $lead->source === 'qr' ? 'Visit QR' : 'Referral' }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
+                        <td data-label="Driver">
+                            @if(config('udo.whatsapp_bulk.enabled'))
+                                <label class="checkbox-row">
+                                    <input type="checkbox" form="lead-whatsapp" name="lead_ids[]" value="{{ $lead->id }}" @checked(in_array((string) $lead->id, old('lead_ids', [])))>
+                                    Select {{ $lead->name }}
+                                </label>
+                            @endif
+                            <a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}
+                        </td>
+                        <td data-label="Source">{{ $lead->sourceLabel() }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
                         <td data-label="Staff">{{ $lead->salesperson?->name ?? '—' }}</td>
                         <td data-label="Vehicle and status">{{ $lead->model?->display_name ?? '—' }}<br>{{ $lead->classification->label() }} · {{ $lead->status->label() }}
                             @if($lead->exchange_follow_up)
