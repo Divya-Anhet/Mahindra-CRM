@@ -16,6 +16,8 @@ use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
+use App\Services\StaffAuthentication;
+use App\Services\TemplateRegistry;
 use App\Services\WhatsAppReferralService;
 use App\Support\MobileNumber;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -117,19 +119,15 @@ class OperationsCompletionTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['actor_id' => $admin->id, 'action' => 'bonus.paid', 'record_id' => $bonus->id]);
     }
 
-    public function test_admin_reporting_notifications_and_data_rights_are_scoped(): void
+    public function test_admin_reporting_matches_stand_and_salesperson_filters(): void
     {
         $admin = $this->staff(StaffRole::Admin, '+919333435020');
         $seller = $this->staff(StaffRole::Salesperson, '+919333435021');
         $lead = $this->lead($seller, '+919333435022');
         $stand = AutoStand::create(['name' => 'Sample reporting stand', 'locality' => 'Test locality', 'auto_count' => 2, 'active' => true]);
         $lead->update(['stand_id' => $stand->id]);
-        $notice = StaffNotification::create(['user_id' => $seller->id, 'lead_id' => $lead->id, 'type' => 'lead_created',
-            'subject' => 'New lead', 'event_key' => 'new-lead:'.$lead->id]);
-
-        $this->actingAs($seller)->get(route('admin.leads.export', $lead))->assertRedirect('/login');
-        $this->get(route('admin.analytics'))->assertRedirect('/login');
-        $this->actingAs($admin)->post(route('notifications.read', $notice->id))->assertNotFound();
+        $this->actingAs($seller)->get(route('admin.analytics'))->assertRedirect('/login');
+        $this->actingAs($admin);
         $this->get(route('admin.leads.index', ['query' => '9333435022']))->assertOk()->assertSee($lead->name);
         $this->get(route('admin.funnel'))->assertOk()->assertSee('1 leads');
         $this->get(route('admin.performance'))->assertOk()->assertSee($seller->name);
@@ -144,6 +142,18 @@ class OperationsCompletionTest extends TestCase
             ->assertViewHas('counts', fn ($counts) => $counts->sum() === 0)
             ->assertViewHas('people', fn ($people) => $people->first()->leads_count === 0);
         $this->get(route('admin.referrals.tree'))->assertOk();
+    }
+
+    public function test_notifications_and_data_rights_are_scoped(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333435020');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333435021');
+        $lead = $this->lead($seller, '+919333435022');
+        $notice = StaffNotification::create(['user_id' => $seller->id, 'lead_id' => $lead->id, 'type' => 'lead_created',
+            'subject' => 'New lead', 'event_key' => 'new-lead:'.$lead->id]);
+
+        $this->actingAs($seller)->get(route('admin.leads.export', $lead))->assertRedirect('/login');
+        $this->actingAs($admin)->post(route('notifications.read', $notice->id))->assertNotFound();
         $this->get(route('admin.leads.export', $lead))->assertOk()->assertJsonPath('data.lead.wa_number', $lead->wa_number);
         $this->patch(route('admin.leads.correct', $lead), ['name' => 'Corrected Driver'])->assertRedirect();
         $this->assertSame('Corrected Driver', $lead->fresh()->name);
@@ -169,6 +179,28 @@ class OperationsCompletionTest extends TestCase
         $token = $this->postJson('/api/v1/auth/otp/verify', $data)->assertOk()->json('data.token');
         $this->withToken($token)->getJson('/api/v1/me')->assertOk();
         $this->postJson('/api/v1/auth/otp/verify', $data)->assertUnprocessable();
+        $this->postJson('/api/v1/auth/logout')->assertNoContent();
+        auth()->forgetGuards();
+        $this->withToken($token)->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_otp_api_rejects_inactive_expired_invalid_and_wrong_mode_sessions(): void
+    {
+        config(['udo.auth_mode' => 'otp', 'udo.otp_delivery_url' => 'https://sms.example.test/send', 'udo.otp_delivery_token' => 'test-gateway']);
+        $seller = $this->staff(StaffRole::Salesperson, '+919333435039');
+        $password = $seller->createToken(StaffAuthentication::MOBILE_PASSWORD_TOKEN, ['*'], now()->addHour());
+        $expired = $seller->createToken(StaffAuthentication::MOBILE_OTP_TOKEN, ['*'], now()->subMinute());
+        $otp = $seller->createToken(StaffAuthentication::MOBILE_OTP_TOKEN, ['*'], now()->addHour());
+
+        $this->withToken($otp->plainTextToken)->getJson('/api/v1/me')->assertOk();
+        foreach ([$password->plainTextToken, $expired->plainTextToken, 'invalid-token'] as $credential) {
+            auth()->forgetGuards();
+            $this->withToken($credential)->getJson('/api/v1/me')->assertUnauthorized();
+        }
+        $seller->update(['active' => false]);
+        auth()->forgetGuards();
+        $this->withToken($otp->plainTextToken)->getJson('/api/v1/me')->assertUnauthorized();
+        $this->assertFalse($seller->tokens()->whereKey($otp->accessToken->id)->exists());
     }
 
     public function test_enabled_visit_observations_are_validated_and_retained(): void
@@ -199,15 +231,22 @@ class OperationsCompletionTest extends TestCase
         ]);
         config(['udo.slot_strategy' => 'fixed_next_day', 'udo.fixed_booking_showroom_id' => $showroom->id]);
         $inbound = app(InboundMessageHandler::class);
-        $this->assertSame('test_drive_requested', $inbound->handle('wamid.fixed-yes', $lead->wa_number, 'button', ['button_id' => 'test_drive_yes']));
+        $prompt = fn (Lead $driver, string $id) => $driver->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'provider_id' => $id,
+            'status' => 'sent', 'sent_at' => now(), 'payload_redacted' => ['logical_template' => TemplateRegistry::TEST_DRIVE_QUESTION],
+        ]);
+        $prompt($lead, 'fixed-prompt');
+        $this->assertSame('test_drive_requested', $inbound->handle('wamid.fixed-yes', $lead->wa_number, 'button', ['button_id' => 'test_drive_yes', 'reply_to' => 'fixed-prompt']));
         $this->assertSame($lead->testDrives()->sole()->id, $fixedSlot->fresh()->test_drive_id);
 
         config(['udo.slot_strategy' => 'driver_picked']);
         $second = $this->lead($seller, '+919333435052');
         $second->update(['status' => LeadStatus::CatalogSent]);
-        $this->assertSame('test_drive_requested', $inbound->handle('wamid.choose-yes', $second->wa_number, 'button', ['button_id' => 'test_drive_yes']));
-        $this->assertSame('test_drive_slot_unavailable', $inbound->handle('wamid.slot-taken', $second->wa_number, 'interactive', ['list_reply_id' => 'slot_select:'.$fixedSlot->id]));
-        $this->assertSame('test_drive_slot_selected', $inbound->handle('wamid.slot-available', $second->wa_number, 'interactive', ['list_reply_id' => 'slot_select:'.$choiceSlot->id]));
+        $prompt($second, 'choice-prompt');
+        $this->assertSame('test_drive_requested', $inbound->handle('wamid.choose-yes', $second->wa_number, 'button', ['button_id' => 'test_drive_yes', 'reply_to' => 'choice-prompt']));
+        $offer = $second->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_SLOT_CHOICE)->sole();
+        $this->assertSame('ignored', $inbound->handle('wamid.slot-taken', $second->wa_number, 'interactive', ['list_reply_id' => 'slot_select:'.$fixedSlot->id, 'reply_to' => $offer->provider_id]));
+        $this->assertSame('test_drive_slot_selected', $inbound->handle('wamid.slot-available', $second->wa_number, 'interactive', ['list_reply_id' => 'slot_select:'.$choiceSlot->id, 'reply_to' => $offer->provider_id]));
         $this->assertSame($second->testDrives()->sole()->id, $choiceSlot->fresh()->test_drive_id);
     }
 

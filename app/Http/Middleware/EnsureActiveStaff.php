@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\StaffAuthentication;
+use App\Services\StaffOtp;
 use Closure;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -20,7 +21,17 @@ class EnsureActiveStaff
             && in_array($token->name, [StaffAuthentication::MOBILE_PASSWORD_TOKEN, StaffAuthentication::MOBILE_OTP_TOKEN], true);
         $allowedChannel = ! $mobileToken || $user->role->supportsMobileSignIn();
 
-        if (StaffAuthentication::localPasswordsEnabled() && $user->canSignIn() && $allowedChannel) {
+        $modeAllowed = $token instanceof PersonalAccessToken
+            ? match ($token->name) {
+                StaffAuthentication::MOBILE_OTP_TOKEN => StaffOtp::enabled(),
+                default => StaffAuthentication::localPasswordsEnabled(),
+            }
+        : match ($request->hasSession() ? $request->session()->get('staff_auth_mode') : null) {
+            'otp' => StaffOtp::enabled(),
+            default => StaffAuthentication::localPasswordsEnabled(),
+        };
+
+        if ($modeAllowed && $user->canSignIn() && $allowedChannel) {
             if ($channel === 'web' && ! $user->role->supportsWebSignIn()) {
                 StaffAuthentication::endWebSession($request);
 

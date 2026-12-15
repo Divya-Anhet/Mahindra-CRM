@@ -352,6 +352,32 @@ class PaginatedResult<T> {
   bool get hasMore => currentPage < lastPage;
 }
 
+class WhatsAppFollowUpTask {
+  const WhatsAppFollowUpTask({
+    required this.id,
+    required this.leadId,
+    required this.purpose,
+  });
+
+  factory WhatsAppFollowUpTask.fromJson(Map<String, dynamic> json) =>
+      WhatsAppFollowUpTask(
+        id: json['id'] as int,
+        leadId: json['lead_id'] as int,
+        purpose: json['purpose'] as String,
+      );
+
+  final int id;
+  final int leadId;
+  final String purpose;
+
+  String get title => switch (purpose) {
+    'purchase_interest' => 'Purchase follow-up',
+    'test_drive_response' => 'Test drive follow-up',
+    'finance_assistance' => 'Finance follow-up',
+    _ => 'WhatsApp follow-up',
+  };
+}
+
 class StaffNotification {
   const StaffNotification({
     required this.id,

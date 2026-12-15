@@ -153,22 +153,29 @@ class StaffAuthenticationTest extends TestCase
             ->assertSee('Mobile number')
             ->assertDontSee('Staff sign-in');
 
+        $guestSessionId = session()->getId();
         $this->post('/login', [
             'mobile' => self::MOBILE,
             'password' => self::PASSWORD,
         ])->assertRedirect('/admin/users');
         $this->assertAuthenticated('web');
+        $this->assertNotSame($guestSessionId, session()->getId());
+        $authenticatedSession = session()->getId();
         $this->get('/admin/users')
             ->assertOk()
             ->assertSee('<h1>Users</h1>', false)
             ->assertSee('<span class="workspace-label">Admin</span>', false)
             ->assertDontSee('Staff users');
-        $this->get('/')
-            ->assertOk()
-            ->assertSee('<h1>Admin</h1>', false)
-            ->assertDontSee('Staff dashboard');
         $this->post('/logout')->assertRedirect('/login');
         $this->assertGuest('web');
+        $this->assertNotSame($authenticatedSession, session()->getId());
+        $this->get('/admin/users')->assertRedirect('/login');
+    }
+
+    public function test_admin_dashboard_displays_its_title(): void
+    {
+        $this->actingAs($this->staff(StaffRole::Admin), 'web')->get('/')
+            ->assertOk()->assertSee('<h1>Admin Dashboard</h1>', false);
     }
 
     public function test_salesperson_uses_mobile_sign_in_and_cannot_open_the_web_dashboard(): void

@@ -11,19 +11,21 @@ use App\Models\StaffNotification;
 use App\Models\StaffPushDevice;
 use App\Models\TestDrive;
 use App\Models\User;
+use Illuminate\Support\Collection;
 
 class OperationsNotifications
 {
     public function leadCaptured(Lead $lead): void
     {
-        if ($lead->salesperson_id !== null) {
-            $this->write($lead->salesperson_id, 'lead_created', 'New lead', "lead_created:{$lead->id}", $lead->id);
+        $recipients = $this->activeAdminIds()->push($lead->salesperson_id);
+        foreach ($recipients->filter()->unique() as $userId) {
+            $this->write($userId, 'lead_created', 'New lead', "lead_created:{$lead->id}", $lead->id);
         }
     }
 
     public function testDriveScheduled(Lead $lead, TestDrive $drive): void
     {
-        $recipients = collect([$lead->salesperson_id]);
+        $recipients = $this->activeAdminIds()->push($lead->salesperson_id);
         if (config('udo.showroom_staff_enabled') && $drive->showroom_id !== null) {
             $recipients = $recipients->merge(User::where('role', StaffRole::ShowroomStaff)
                 ->where('showroom_id', $drive->showroom_id)->where('active', true)->pluck('id'));
@@ -35,21 +37,37 @@ class OperationsNotifications
 
     public function bonusCreated(Bonus $bonus): void
     {
-        User::where('role', StaffRole::Admin)->where('active', true)->pluck('id')->each(
+        $this->activeAdminIds()->each(
             fn (int $id) => $this->write($id, 'bonus_pending', 'Referral bonus awaiting review', "bonus_pending:{$bonus->id}", $bonus->referrer_lead_id)
         );
     }
 
-    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key): void
+    public function whatsappFollowUp(Lead $lead, string $purpose, int $journeyScope = 0): void
     {
-        if ($recipient !== null && User::whereKey($recipient)->where('active', true)->exists()) {
-            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id);
+        if ($lead->salesperson_id === null) {
+            return;
+        }
+
+        $subject = match ($purpose) {
+            'purchase_interest' => 'Purchase follow-up requested',
+            'test_drive_response' => 'Test drive requested',
+            'finance_assistance' => 'Finance follow-up requested',
+        };
+        $key = "whatsapp_follow_up:{$purpose}:{$lead->id}";
+        $this->write($lead->salesperson_id, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
+    }
+
+    public function lowTestDriveRating(Lead $lead, TestDrive $drive): void
+    {
+        foreach ($this->activeAdminIds() as $id) {
+            $this->write($id, 'low_test_drive_rating', 'Low test drive rating', "low_test_drive_rating:{$drive->id}", $lead->id, $drive->id);
         }
     }
 
-    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject): void
+    /** @return Collection<int, int> */
+    private function activeAdminIds(): Collection
     {
-        $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
+        return User::where('role', StaffRole::Admin)->where('active', true)->pluck('id');
     }
 
     private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void

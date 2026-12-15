@@ -56,17 +56,26 @@ class InboundMessageHandler
         }
 
         try {
-            $outcome = DB::transaction(function () use ($providerMessageId, $lead, $type, $payload, $receivedAt): string {
+            $outcome = DB::transaction(function () use ($providerMessageId, $lead, $normalized, $type, $payload, $receivedAt): string {
+                $lockedLead = Lead::lockForUpdate()->findOrFail($lead->id);
+                if ($lockedLead->wa_number !== $normalized) {
+                    return 'unknown_lead';
+                }
+
+                // The lead lock serializes its replies. The unique inbound ID index also protects across leads.
                 $duplicate = MessageLog::where('direction', 'in')
                     ->where('provider_id', $providerMessageId)
-                    ->lockForUpdate()
                     ->exists();
 
                 if ($duplicate) {
                     return 'duplicate_provider_id';
                 }
 
-                $lockedLead = Lead::lockForUpdate()->findOrFail($lead->id);
+                $messageAt = $receivedAt;
+                if ($messageAt === null && ! ($payload['provider_event'] ?? false) && config('udo.whatsapp_driver') !== 'cloud') {
+                    $messageAt = CarbonImmutable::now('UTC');
+                }
+                $replyTo = $payload['reply_to'] ?? null;
 
                 MessageLog::create([
                     'lead_id' => $lockedLead->id,
@@ -75,7 +84,7 @@ class InboundMessageHandler
                     'provider_id' => $providerMessageId,
                     'status' => 'delivered',
                     'payload_redacted' => $this->redactPayload($type, $payload),
-                    'sent_at' => $receivedAt ?? (config('udo.whatsapp_driver') === 'cloud' ? null : CarbonImmutable::now('UTC')),
+                    'sent_at' => $messageAt,
                 ]);
 
                 if ($this->isStopKeyword($payload)) {
@@ -94,12 +103,22 @@ class InboundMessageHandler
                     return 'ignored';
                 }
 
-                $response = app(WhatsAppCustomerJourney::class)->reply($lockedLead, $this->valueFrom($payload), $providerMessageId);
-                if ($response !== null) {
-                    return $response;
+                $journey = config('udo.whatsapp_documented_journey') ? app(WhatsAppJourney::class) : null;
+                if ($journey !== null && $type === 'text') {
+                    $feedback = $journey->feedback($lockedLead, (string) ($payload['text'] ?? ''), $messageAt, $replyTo);
+                    if ($feedback !== null) {
+                        return $feedback;
+                    }
                 }
                 if ($lockedLead->status === LeadStatus::Purchased) {
                     return 'ignored';
+                }
+                $journey?->retryOutstandingOffers($lockedLead);
+                if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
+                    $answer = $journey->answer($lockedLead, $this->valueFrom($payload), $messageAt, $replyTo);
+                    if ($answer !== null) {
+                        return $answer;
+                    }
                 }
 
                 if ($type === 'text' && $receivedAt !== null && app(TemplateRegistry::class)->managesFirstContactApproval()) {
@@ -141,32 +160,53 @@ class InboundMessageHandler
                 }
 
                 if ($lockedLead->status === LeadStatus::CatalogSent) {
-                    $decision = $this->resolveYesNo($payload);
+                    $decision = match ($type) {
+                        'text' => match (strtolower(trim((string) ($payload['text'] ?? '')))) {
+                            'yes', 'y' => 'yes',
+                            'no', 'n' => 'no',
+                            default => null,
+                        },
+                        'interactive', 'button' => match ($payload['button_id'] ?? null) {
+                            'test_drive_yes' => 'yes',
+                            'test_drive_no' => 'no',
+                            default => null,
+                        },
+                        default => null,
+                    };
+                    if ($decision !== null && ! app(WhatsAppJourney::class)->readyForTestDriveAnswer($lockedLead, $messageAt, $replyTo)) {
+                        return 'ignored';
+                    }
+
+                    if ($journey !== null && $decision !== null) {
+                        $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
+                        $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                    }
 
                     if ($decision === 'yes') {
                         $lockedLead->update(['test_drive_response' => true]);
                         $drive = $this->testDrives->requestFromInbound($lockedLead);
-                        if (config('udo.client_whatsapp_journey')) {
-                            app(OperationsNotifications::class)->customerResponse($lockedLead, $lockedLead->salesperson_id,
-                                'test_drive_requested', 'Customer confirmed test-drive interest', 'drive:'.$drive->id);
-                            $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
+                        if ($drive->showroom_id === null) {
+                            match (config('udo.slot_strategy')) {
+                                'fixed_next_day' => $this->testDrives->assignFixedNextDay($drive),
+                                'driver_picked' => $this->outbound->queueTestDriveSlots($lockedLead->refresh(), $drive->id, "test_drive_slots:{$drive->id}"),
+                                default => null,
+                            };
                         }
-                        match (config('udo.slot_strategy')) {
-                            'fixed_next_day' => $this->testDrives->assignFixedNextDay($drive),
-                            'driver_picked' => $this->outbound->queueTestDriveSlots($lockedLead->refresh(), "test_drive_slots:{$drive->id}"),
-                            default => null,
-                        };
 
                         return 'test_drive_requested';
                     }
 
                     if ($decision === 'no') {
-                        $lockedLead->update(['test_drive_response' => false]);
+                        if ($this->testDrives->preserveConfirmedBooking($lockedLead)) {
+                            return 'test_drive_already_scheduled';
+                        }
                         $lockedLead = $this->stateMachine->transition($lockedLead, LeadStatus::TestDriveDeclined, null, [
                             'provider_id' => $providerMessageId,
                         ]);
 
-                        $this->outbound->queueDeclineThanks($lockedLead, "test_drive_declined:{$lockedLead->id}");
+                        if ($journey === null) {
+                            $this->outbound->queueDeclineThanks($lockedLead, "test_drive_declined:{$lockedLead->id}");
+                        }
 
                         return 'test_drive_declined';
                     }
@@ -174,16 +214,47 @@ class InboundMessageHandler
                 }
 
                 if ($lockedLead->status === LeadStatus::TestDriveRequested && config('udo.slot_strategy') === 'driver_picked'
-                    && $type === 'interactive' && preg_match('/\Aslot_select:([1-9][0-9]{0,17})\z/', $this->valueFrom($payload), $selection)) {
-                    $drive = $lockedLead->testDrives()->whereNull('attendance')->latest('id')->first();
+                    && $type === 'interactive' && is_string($payload['list_reply_id'] ?? null)
+                    && preg_match('/\Aslot_select:([1-9][0-9]{0,17})\z/', $payload['list_reply_id'], $selection)) {
+                    $drive = $lockedLead->testDrives()->whereNull('attendance')->lockForUpdate()->latest('id')->first();
                     if ($drive === null || $drive->showroom_id !== null) {
                         return 'ignored';
                     }
-                    $slot = TestDriveSlot::available()->find((int) $selection[1]);
+                    $booking = app(WhatsAppJourney::class);
+                    if ($replyTo === null || $messageAt === null) {
+                        return 'ignored';
+                    }
+                    $offers = $booking->slotOffers($lockedLead, $drive->id);
+                    $attempt = (clone $offers)->latest('id')->lockForUpdate()->first();
+                    $accepted = (clone $offers)->whereNotNull('provider_id')->where('message_type', 'session_list')->latest('id')->lockForUpdate()->first();
+                    $offer = (clone $offers)->where('provider_id', $replyTo)->where('message_type', 'session_list')->lockForUpdate()->first();
+                    if ($offer === null) {
+                        $booking->canAnswer($attempt, $messageAt, $replyTo);
+
+                        return 'ignored';
+                    }
+                    if ($accepted === null || ! $booking->belongsToActiveBookingConsent($lockedLead, $offer)
+                        || ! $booking->referencesPrompt($offer, $messageAt, $replyTo)
+                        || ($accepted->id !== $offer->id && $accepted->status !== 'failed')) {
+                        return 'ignored';
+                    }
+                    $manifest = data_get($offer->payload_redacted, 'slot_offer');
+                    if ($manifest !== null && ((int) data_get($manifest, 'drive_id') !== $drive->id
+                        || ! in_array((int) $selection[1], (array) data_get($manifest, 'slot_ids'), true))) {
+                        return 'ignored';
+                    }
+                    if ($attempt?->error_code === 'slot_dispatch_outcome_unknown' && $attempt->id > $offer->id) {
+                        return 'test_drive_slot_unavailable';
+                    }
+                    $slot = $manifest === null || $accepted->id !== $offer->id || ! in_array($offer->status, ['sent', 'delivered', 'read'], true)
+                        ? null
+                        : TestDriveSlot::available()->find((int) $selection[1]);
                     if ($slot !== null && $this->testDrives->assignAvailableSlot($drive, $slot)) {
                         return 'test_drive_slot_selected';
                     }
-                    $this->outbound->queueTestDriveSlots($lockedLead, 'test_drive_slots:'.hash('sha256', $providerMessageId));
+                    if ($attempt?->status !== 'queued' && $attempt?->error_code !== 'slot_dispatch_outcome_unknown') {
+                        $this->outbound->queueTestDriveSlots($lockedLead, $drive->id, 'test_drive_slots:'.hash('sha256', $providerMessageId));
+                    }
 
                     return 'test_drive_slot_unavailable';
                 }
@@ -200,8 +271,12 @@ class InboundMessageHandler
 
                 return 'ignored';
             }, 3);
-        } catch (UniqueConstraintViolationException) {
-            return 'duplicate_provider_id';
+        } catch (UniqueConstraintViolationException $exception) {
+            if (MessageLog::where('direction', 'in')->where('provider_id', $providerMessageId)->exists()) {
+                return 'duplicate_provider_id';
+            }
+
+            throw $exception;
         }
 
         return $outcome;
@@ -259,35 +334,6 @@ class InboundMessageHandler
             ?? '';
 
         return is_string($raw) ? trim($raw) : '';
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function resolveYesNo(array $payload): ?string
-    {
-        $candidates = [
-            $payload['button_id'] ?? null,
-            $payload['list_reply_id'] ?? null,
-            $payload['button_title'] ?? null,
-            $payload['text'] ?? null,
-        ];
-
-        foreach ($candidates as $candidate) {
-            if (! is_string($candidate)) {
-                continue;
-            }
-
-            $value = strtolower(trim($candidate));
-            if (in_array($value, ['yes', 'test_drive_yes', 'y'], true)) {
-                return 'yes';
-            }
-            if (in_array($value, ['no', 'test_drive_no', 'n'], true)) {
-                return 'no';
-            }
-        }
-
-        return null;
     }
 
     /**

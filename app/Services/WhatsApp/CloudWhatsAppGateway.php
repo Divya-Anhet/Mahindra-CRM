@@ -21,6 +21,7 @@ class CloudWhatsAppGateway implements WhatsAppGateway
         ?array $media = null,
         array $quickReplies = [],
         bool $namedParameters = false,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult {
         $components = [];
 
@@ -69,7 +70,7 @@ class CloudWhatsAppGateway implements WhatsAppGateway
 
         return $media === null
             ? $send()
-            : $this->withMedia($media['disk'], $media['storage_key'], $media['filename'], $media['file_type'], $send);
+            : $this->withMedia($media['disk'], $media['storage_key'], $media['filename'], $media['file_type'], $send, $authorizeDispatch);
     }
 
     public function sendInteractiveList(string $to, string $body, string $buttonText, array $sections): WhatsAppSendResult
@@ -97,24 +98,36 @@ class CloudWhatsAppGateway implements WhatsAppGateway
         return $this->sendMessage($to, 'text', ['body' => $body]);
     }
 
-    public function sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null): WhatsAppSendResult
+    public function sendUrlButton(string $to, string $body, string $label, string $url): WhatsAppSendResult
+    {
+        return $this->sendMessage($to, 'interactive', [
+            'type' => 'cta_url',
+            'body' => ['text' => $body],
+            'action' => [
+                'name' => 'cta_url',
+                'parameters' => ['display_text' => $label, 'url' => $url],
+            ],
+        ]);
+    }
+
+    public function sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null, ?Closure $authorizeDispatch = null): WhatsAppSendResult
     {
         return $this->withMedia($disk, $storageKey, $filename, 'pdf', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'document', array_filter([
             'id' => $id,
             'filename' => $filename,
             'caption' => $caption,
-        ], fn ($value): bool => $value !== null)));
+        ], fn ($value): bool => $value !== null)), $authorizeDispatch);
     }
 
-    public function sendImage(string $to, string $disk, string $storageKey, ?string $caption = null): WhatsAppSendResult
+    public function sendImage(string $to, string $disk, string $storageKey, ?string $caption = null, ?Closure $authorizeDispatch = null): WhatsAppSendResult
     {
         return $this->withMedia($disk, $storageKey, basename($storageKey), 'image', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'image', array_filter([
             'id' => $id,
             'caption' => $caption,
-        ], fn ($value): bool => $value !== null)));
+        ], fn ($value): bool => $value !== null)), $authorizeDispatch);
     }
 
-    private function withMedia(string $disk, string $storageKey, string $filename, string $fileType, Closure $send): WhatsAppSendResult
+    private function withMedia(string $disk, string $storageKey, string $filename, string $fileType, Closure $send, ?Closure $authorizeDispatch): WhatsAppSendResult
     {
         $filesystem = Storage::disk($disk);
         try {
@@ -147,7 +160,11 @@ class CloudWhatsAppGateway implements WhatsAppGateway
             }
         }
 
-        return $upload->accepted ? $send($upload->providerId) : $upload;
+        if (! $upload->accepted) {
+            return $upload;
+        }
+
+        return $authorizeDispatch?->__invoke() ?? $send($upload->providerId);
     }
 
     private function sendMessage(string $to, string $type, array $message): WhatsAppSendResult
@@ -179,7 +196,7 @@ class CloudWhatsAppGateway implements WhatsAppGateway
                 ->connectTimeout(5)
                 ->timeout(12));
         } catch (ConnectionException) {
-            return WhatsAppSendResult::transientFailure('cloud_connection_failed', 'Could not reach the WhatsApp Cloud API.');
+            return WhatsAppSendResult::transientFailure('cloud_connection_failed', 'Could not reach the WhatsApp Cloud API.', outcomeUncertain: true);
         }
 
         $id = $response->json($idPath);
@@ -199,7 +216,8 @@ class CloudWhatsAppGateway implements WhatsAppGateway
             || in_array($response->status(), [408, 429], true)
             || $response->json('error.is_transient') === true
             || in_array($numericCode, [4, 80007, 130429, 131000, 131016, 131056], true)) {
-            return WhatsAppSendResult::transientFailure($code, 'WhatsApp Cloud API returned a temporary error.');
+            return WhatsAppSendResult::transientFailure($code, 'WhatsApp Cloud API returned a temporary error.',
+                outcomeUncertain: $response->serverError() || $response->status() === 408);
         }
 
         return WhatsAppSendResult::permanentFailure($code, 'WhatsApp Cloud API rejected the request.');

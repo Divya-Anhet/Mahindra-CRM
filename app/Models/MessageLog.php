@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -19,6 +20,7 @@ class MessageLog extends Model
         'payload_redacted',
         'transition_key',
         'sent_at',
+        'provider_delivered_at',
     ];
 
     protected function casts(): array
@@ -26,11 +28,18 @@ class MessageLog extends Model
         return [
             'payload_redacted' => 'array',
             'sent_at' => 'datetime',
+            'provider_delivered_at' => 'integer',
         ];
     }
 
     public function lead(): BelongsTo
     {
         return $this->belongsTo(Lead::class, 'lead_id');
+    }
+
+    public function scopeWithoutCatalogAuthorization(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $logs) => $logs->whereNull('payload_redacted->catalog_dispatch_authorized')
+            ->orWhere('payload_redacted->catalog_dispatch_authorized', false));
     }
 }

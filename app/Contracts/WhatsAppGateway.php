@@ -3,6 +3,7 @@
 namespace App\Contracts;
 
 use App\Services\WhatsApp\WhatsAppSendResult;
+use Closure;
 
 interface WhatsAppGateway
 {
@@ -19,6 +20,7 @@ interface WhatsAppGateway
         ?array $media = null,
         array $quickReplies = [],
         bool $namedParameters = false,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult;
 
     /**
@@ -42,12 +44,15 @@ interface WhatsAppGateway
 
     public function sendText(string $to, string $body): WhatsAppSendResult;
 
+    public function sendUrlButton(string $to, string $body, string $label, string $url): WhatsAppSendResult;
+
     public function sendDocument(
         string $to,
         string $disk,
         string $storageKey,
         string $filename,
         ?string $caption = null,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult;
 
     public function sendImage(
@@ -55,5 +60,6 @@ interface WhatsAppGateway
         string $disk,
         string $storageKey,
         ?string $caption = null,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult;
 }

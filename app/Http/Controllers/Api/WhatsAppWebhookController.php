@@ -3,23 +3,16 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\MessageLog;
 use App\Services\InboundMessageHandler;
+use App\Services\WhatsApp\DeliveryStatuses;
+use App\Services\WhatsApp\PromptStillSending;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\DB;
 
 class WhatsAppWebhookController extends Controller
 {
-    private const STATUS_RANK = [
-        'sent' => 1,
-        'delivered' => 2,
-        'read' => 3,
-        'failed' => 1,
-    ];
-
     public function verify(Request $request): Response
     {
         $mode = (string) ($request->query('hub_mode') ?? $request->query('hub.mode', ''));
@@ -34,7 +27,7 @@ class WhatsAppWebhookController extends Controller
         return response($challenge, 200)->header('Content-Type', 'text/plain');
     }
 
-    public function handle(Request $request, InboundMessageHandler $inbound): JsonResponse
+    public function handle(Request $request, InboundMessageHandler $inbound, DeliveryStatuses $statuses): JsonResponse
     {
         $secret = (string) config('udo.whatsapp_app_secret', '');
         if ($secret === '') {
@@ -53,6 +46,7 @@ class WhatsAppWebhookController extends Controller
             return response()->json(['status' => 'ok']);
         }
 
+        $retry = false;
         foreach ($entries as $entry) {
             foreach ((array) ($entry['changes'] ?? []) as $change) {
                 $value = (array) ($change['value'] ?? []);
@@ -62,63 +56,22 @@ class WhatsAppWebhookController extends Controller
                 }
 
                 foreach ((array) ($value['statuses'] ?? []) as $statusUpdate) {
-                    $this->applyStatusUpdate((array) $statusUpdate);
+                    $statuses->record((array) $statusUpdate);
                 }
 
                 foreach ((array) ($value['messages'] ?? []) as $message) {
-                    $this->dispatchInboundMessage((array) $message, $inbound);
+                    try {
+                        $this->dispatchInboundMessage((array) $message, $inbound);
+                    } catch (PromptStillSending) {
+                        $retry = true;
+                    }
                 }
             }
         }
 
-        return response()->json(['status' => 'ok']);
-    }
-
-    /**
-     * @param  array<string, mixed>  $statusUpdate
-     */
-    private function applyStatusUpdate(array $statusUpdate): void
-    {
-        $providerId = isset($statusUpdate['id']) ? (string) $statusUpdate['id'] : '';
-        $newStatus = isset($statusUpdate['status']) ? strtolower((string) $statusUpdate['status']) : '';
-
-        if ($providerId === '' || ! array_key_exists($newStatus, self::STATUS_RANK)) {
-            return;
-        }
-
-        DB::transaction(function () use ($providerId, $newStatus, $statusUpdate): void {
-            $this->updateMessageLog($providerId, $newStatus, $statusUpdate);
-        }, 3);
-    }
-
-    private function updateMessageLog(string $providerId, string $newStatus, array $statusUpdate): void
-    {
-        $log = MessageLog::where('direction', 'out')->where('provider_id', $providerId)->lockForUpdate()->first();
-        if ($log === null) {
-            return;
-        }
-
-        $currentRank = self::STATUS_RANK[$log->status] ?? 0;
-        $incomingRank = self::STATUS_RANK[$newStatus];
-
-        if ($incomingRank < $currentRank || ($log->status === 'failed' && $newStatus === 'sent')) {
-            return;
-        }
-
-        $errorCode = null;
-        $errorMessage = null;
-        if ($newStatus === 'failed') {
-            $firstError = (array) (($statusUpdate['errors'][0] ?? []));
-            $errorCode = isset($firstError['code']) ? (string) $firstError['code'] : 'provider_failed';
-            $errorCode = ctype_digit($errorCode) ? $errorCode : 'provider_failed';
-            $errorMessage = 'WhatsApp reported a delivery failure.';
-        }
-
-        $log->update([
-            'status' => $newStatus,
-            'error_code' => $errorCode,
-            'error' => $errorMessage,
-        ]);
+        return $retry
+            ? response()->json(['status' => 'retry'], 503)
+            : response()->json(['status' => 'ok']);
     }
 
     /**
@@ -134,7 +87,11 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        $payload = [];
+        $contextId = $message['context']['id'] ?? null;
+        $payload = ['provider_event' => true];
+        if (is_string($contextId) && $contextId !== '') {
+            $payload['reply_to'] = $contextId;
+        }
         if ($type === 'text') {
             $payload['text'] = $message['text']['body'] ?? '';
         } elseif ($type === 'interactive') {

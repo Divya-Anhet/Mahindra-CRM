@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp;
 
 use App\Contracts\WhatsAppGateway;
 use App\Support\MobileNumber;
+use Closure;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -47,8 +48,9 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         ?array $media = null,
         array $quickReplies = [],
         bool $namedParameters = false,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult {
-        return $this->record('template', $to, [
+        return $authorizeDispatch?->__invoke() ?? $this->record('template', $to, [
             'template_name' => $templateName,
             'language' => $language,
             'placeholders' => $placeholders,
@@ -87,14 +89,20 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         return $this->record('text', $to, ['body' => $body]);
     }
 
+    public function sendUrlButton(string $to, string $body, string $label, string $url): WhatsAppSendResult
+    {
+        return $this->record('url_button', $to, ['body' => $body, 'label' => $label, 'url' => $url]);
+    }
+
     public function sendDocument(
         string $to,
         string $disk,
         string $storageKey,
         string $filename,
         ?string $caption = null,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult {
-        return $this->record('document', $to, [
+        return $authorizeDispatch?->__invoke() ?? $this->record('document', $to, [
             'disk' => $disk,
             'storage_key' => $storageKey,
             'filename' => $filename,
@@ -107,8 +115,9 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         string $disk,
         string $storageKey,
         ?string $caption = null,
+        ?Closure $authorizeDispatch = null,
     ): WhatsAppSendResult {
-        return $this->record('image', $to, [
+        return $authorizeDispatch?->__invoke() ?? $this->record('image', $to, [
             'disk' => $disk,
             'storage_key' => $storageKey,
             'caption' => $caption,

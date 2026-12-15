@@ -65,7 +65,7 @@ class LeadCaptureService
                     return $this->resolveIdempotentReplay($existingByKey, $qrCode, $name, $e164);
                 }
 
-                $suppressed = Suppression::where('number_hash', $numberHash)->exists();
+                $suppressed = Suppression::active()->where('number_hash', $numberHash)->exists();
                 $duplicateLead = Lead::where('wa_number', $e164)->lockForUpdate()->exists();
 
                 if ($suppressed || $duplicateLead) {

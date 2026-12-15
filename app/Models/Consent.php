@@ -23,6 +23,7 @@ class Consent extends Model
         return [
             'granted_at' => 'datetime',
             'withdrawn_at' => 'datetime',
+            'whatsapp_journey_answers' => 'array',
         ];
     }
 
