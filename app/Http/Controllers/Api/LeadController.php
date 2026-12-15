@@ -29,9 +29,14 @@ class LeadController extends Controller
             'updated_since' => ['nullable', 'date'],
             'stand_query' => ['nullable', 'string', 'max:100'],
             'stand_id' => ['nullable', 'integer', 'min:1'],
+            'dashboard_filter' => ['nullable', 'string', Rule::in(['today', 'today_drives', 'upcoming_drives', 'referrals'])],
         ]);
 
         $user = $request->user();
+        $tz = (string) config('udo.display_timezone', 'Asia/Kolkata');
+        $nowLocal = CarbonImmutable::now($tz);
+        $todayStartUtc = $nowLocal->startOfDay()->setTimezone('UTC');
+        $todayDate = $nowLocal->format('Y-m-d');
 
         $leads = Lead::query()
             ->with(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage'])
@@ -43,6 +48,20 @@ class LeadController extends Controller
             ))
             ->when(isset($filters['classification']), fn ($query) => $query->where('classification', $filters['classification']))
             ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
+            ->when(($filters['dashboard_filter'] ?? null) === 'today', fn ($query) => $query->where('created_at', '>=', $todayStartUtc))
+            ->when(($filters['dashboard_filter'] ?? null) === 'today_drives', fn ($query) => $query->whereHas(
+                'testDrives',
+                fn ($drive) => $drive->where('created_at', '>=', $todayStartUtc),
+            ))
+            ->when(($filters['dashboard_filter'] ?? null) === 'upcoming_drives', fn ($query) => $query
+                ->whereIn('status', [LeadStatus::TestDriveRequested->value, LeadStatus::TestDriveScheduled->value])
+                ->whereHas('testDrives', fn ($drive) => $drive
+                    ->whereNull('attendance')
+                    ->where(fn ($dateQuery) => $dateQuery->whereNull('date')->orWhere('date', '>=', $todayDate))))
+            ->when(($filters['dashboard_filter'] ?? null) === 'referrals', fn ($query) => $query->whereHas(
+                'receivedReferral',
+                fn ($referral) => $referral->where('status', 'accepted'),
+            ))
             ->when(isset($filters['updated_since']), function ($query) use ($filters): void {
                 $since = CarbonImmutable::parse($filters['updated_since'])->utc();
                 $query->where('updated_at', '>=', $since);

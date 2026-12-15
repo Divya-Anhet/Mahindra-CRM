@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\PublicQrLeadRequest;
+use App\Models\AutoStand;
 use App\Services\LeadCaptureService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
@@ -28,6 +29,9 @@ class PublicQrLeadController extends Controller
         return response()->view('public.qr-form', [
             'token' => $token,
             'stand' => $qrCode->stand,
+            'stands' => $qrCode->stand === null
+                ? AutoStand::where('active', true)->orderBy('name')->orderBy('id')->get(['id', 'name', 'locality'])
+                : collect(),
             'consentText' => $consentText,
             'submissionKey' => (string) Str::uuid(),
         ]);

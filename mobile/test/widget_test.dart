@@ -261,14 +261,18 @@ class FakeUdoApi extends UdoApi {
     return 1;
   }
 
+  String? lastDashboardFilter;
+
   @override
   Future<PaginatedResult<LeadRecord>> fetchLeads(
     String token, {
     int page = 1,
     int? standId,
     String? classification,
+    String? dashboardFilter,
   }) async {
     leadStandFilter = standId;
+    lastDashboardFilter = dashboardFilter;
     if (standId != null && standId != 1) {
       return const PaginatedResult<LeadRecord>(
         items: [],

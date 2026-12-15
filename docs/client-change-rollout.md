@@ -5,7 +5,7 @@ Scope comes from the five-page UDO Mahindra Final Change Requirements and Develo
 ## Operating decisions
 
 - Enquiry, Test Drive, Booked, and Retail are sales classifications. The existing lead statuses continue to drive catalog, booking, attendance, verified purchase, consent withdrawal, and referral rewards. Existing test-drive and purchased leads are backfilled as T and R. A test-drive request promotes E to T, and verified purchase sets R. Admin classification edits use the existing reporting role and are audited.
-- Stand-specific QR codes retain visit, salesperson, and stand attribution. General QR codes retain salesperson attribution and start without a stand or visit. Manual entries create the same type of lead record for phone follow-up and grant no WhatsApp consent.
+- Stand-specific QR codes retain visit, salesperson, and stand attribution. General QR codes retain salesperson attribution and have no visit. The registration form starts with an empty Auto Stand field and lets the driver choose an active stand or leave it blank. A stand-specific QR displays its assigned stand and locks that selection. Manual entries create the same type of lead record for phone follow-up and grant no WhatsApp consent.
 - Admins can assign follow-up tasks from a lead and optionally link a test drive and designate an active admin for escalation. Staff update their own tasks. The admin view distinguishes manual escalations from D+2 escalations.
 - Customers can reply to the feedback prompt with `RATING 4`, `RATING 4 Your feedback`, `REVIEW Your feedback`, or `NEGATIVE FEEDBACK Your feedback`. Include the supported syntax in the approved feedback template. Use two quick replies for the interest, finance, and vehicle booking templates, and retain the STOP instruction in approved customer copy.
 
@@ -20,7 +20,7 @@ Scope comes from the five-page UDO Mahindra Final Change Requirements and Develo
 | Decision | Deployment controls |
 | --- | --- |
 | Plate reading and VAHAN | Install and validate local Tesseract before setting `UDO_PLATE_OCR_EXECUTABLE`. The browser uses the device capture picker and offers manual entry. VAHAN requires the authorized API contract, fields, and limits. |
-| General QR stand assignment | Confirm staff selection or the approved matching policy. Location description and optional coordinates are available for review. |
+| General QR stand assignment | The driver can select an active stand or submit without one. Location description and optional coordinates are available for review. |
 | Referral rewards | Existing direct-referrer rules and payout records apply. Amounts and settlement changes require confirmed policy. |
 | D+1 and D+2 | In-app alerts activate when `UDO_FOLLOW_UP_D1_MINUTES` and `UDO_FOLLOW_UP_D2_MINUTES` contain two explicit increasing offsets. They use elapsed time from the task due time. Confirm business calendar, recipients, and channels. |
 | WhatsApp interactions | Keep `UDO_CLIENT_WHATSAPP_JOURNEY` off until copy, Meta templates and consent are approved. Confirm `UDO_FINANCE_RECIPIENT_ID`, `UDO_LOW_RATING_THRESHOLD`, optional `UDO_FEEDBACK_MANAGER_ID`, and pipe-separated `UDO_NEGATIVE_FEEDBACK_TERMS`. Existing STOP and suppression apply. |

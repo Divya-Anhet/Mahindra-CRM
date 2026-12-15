@@ -68,17 +68,17 @@
                 @csrf
                 <h3>Upload private catalog asset</h3>
                 <div class="form-grid" style="margin-top: var(--s3);">
-                    <x-ui.select name="file_type" label="File type" required>
-                        <option value="pdf">PDF</option>
-                        <option value="image">Image (JPG/PNG/WebP)</option>
-                    </x-ui.select>
+                    <div class="field span-all">
+                        <label for="file-{{ $model->id }}">Catalog file</label>
+                        <input id="file-{{ $model->id }}" name="file" type="file"
+                            accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                            aria-describedby="file-help-{{ $model->id }}{{ $errors->has('file') ? ' file-'.$model->id.'-error' : '' }}"
+                            @error('file') aria-invalid="true" @enderror required>
+                        <small id="file-help-{{ $model->id }}">PDF, JPG, PNG or WebP, up to 10 MB. Use PDF, JPG or PNG for WhatsApp delivery.</small>
+                        <x-ui.field-error name="file" id="file-{{ $model->id }}" />
+                    </div>
                     <x-ui.input name="language" label="Language" value="en" maxlength="8" required />
                     <x-ui.input name="version" label="Version" placeholder="v1" maxlength="64" required />
-                    <div class="field">
-                        <label for="file-{{ $model->id }}">Catalog file (private disk, max 10 MB)</label>
-                        <input id="file-{{ $model->id }}" name="file" type="file" required>
-                        <x-ui.field-error name="file" />
-                    </div>
                 </div>
                 <div class="actions">
                     <button class="btn btn-outline" type="submit">Upload asset</button>
