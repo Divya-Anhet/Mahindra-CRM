@@ -48,9 +48,17 @@ class Lead extends Model
     {
         return [
             'status' => LeadStatus::class,
+            'classification' => LeadClassification::class,
+            'driver_vehicle_details' => 'array',
+            'latitude' => 'float',
+            'longitude' => 'float',
+            'exchange_follow_up' => 'boolean',
             'purchase_interest' => 'boolean',
             'test_drive_response' => 'boolean',
             'finance_assistance' => 'boolean',
+            'booking_response' => 'boolean',
+            'advance_payment_received_at' => 'datetime',
+            'order_confirmed_at' => 'datetime',
             'last_activity_at' => 'datetime',
             'anonymized_at' => 'datetime',
         ];

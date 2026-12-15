@@ -64,6 +64,18 @@ class OperationsNotifications
         }
     }
 
+    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key): void
+    {
+        if ($recipient !== null && User::whereKey($recipient)->where('active', true)->exists()) {
+            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id);
+        }
+    }
+
+    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject): void
+    {
+        $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
+    }
+
     /** @return Collection<int, int> */
     private function activeAdminIds(): Collection
     {

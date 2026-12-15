@@ -113,4 +113,32 @@ final class WhatsAppJourneySchema
                 .'. Retain the additive schema and use udo:preflight-whatsapp-rollback before any schema reversal.');
         }
     }
+
+    public static function migrationApplied(string $migration): bool
+    {
+        return Schema::hasTable('migrations') && DB::table('migrations')->where('migration', $migration)->exists();
+    }
+
+    public static function assertColumnsEmpty(string $table, array $columns): void
+    {
+        if (! Schema::hasTable($table)) {
+            return;
+        }
+        $nonEmpty = [];
+        foreach ($columns as $column) {
+            if (Schema::hasColumn($table, $column) && DB::table($table)->whereNotNull($column)->exists()) {
+                $nonEmpty[] = "{$table}.{$column}";
+            }
+        }
+        if ($nonEmpty !== []) {
+            throw new RuntimeException('Schema rollback blocked by recorded history in '.implode(', ', $nonEmpty).'.');
+        }
+    }
+
+    public static function assertTableEmpty(string $table): void
+    {
+        if (Schema::hasTable($table) && DB::table($table)->exists()) {
+            throw new RuntimeException("Schema rollback blocked by recorded history in {$table}.");
+        }
+    }
 }

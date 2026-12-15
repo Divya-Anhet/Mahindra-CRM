@@ -23,15 +23,8 @@ class WhatsAppJourney
 
     public function recordDecision(Lead $lead, string $purpose, bool $answer): void
     {
+        $this->storeConsentScopedDecision($lead, $purpose, $answer);
         $renewal = $this->activeRenewal($lead);
-        if ($renewal !== null) {
-            $answers = $renewal->whatsapp_journey_answers ?? [];
-            $answers[$purpose] = $answer;
-            $renewal->forceFill(['whatsapp_journey_answers' => $answers])->save();
-        } else {
-            $lead->forceFill([$purpose => $answer]);
-        }
-        $lead->forceFill(['last_activity_at' => now('UTC')])->save();
 
         if ($answer) {
             WhatsAppFollowUpTask::firstOrCreate([
@@ -43,6 +36,27 @@ class WhatsAppJourney
         } else {
             $this->offerReferral($lead);
         }
+    }
+
+    public function currentDecision(Lead $lead, string $purpose): ?bool
+    {
+        return $this->decision($lead, $purpose);
+    }
+
+    public function storeConsentScopedDecision(Lead $lead, string $purpose, bool $answer): ?bool
+    {
+        $previous = $this->decision($lead, $purpose);
+        $renewal = $this->activeRenewal($lead);
+        if ($renewal !== null) {
+            $answers = $renewal->whatsapp_journey_answers ?? [];
+            $answers[$purpose] = $answer;
+            $renewal->forceFill(['whatsapp_journey_answers' => $answers])->save();
+        } else {
+            $lead->forceFill([$purpose => $answer]);
+        }
+        $lead->forceFill(['last_activity_at' => now('UTC')])->save();
+
+        return $previous;
     }
 
     private function activeRenewal(Lead $lead): ?Consent

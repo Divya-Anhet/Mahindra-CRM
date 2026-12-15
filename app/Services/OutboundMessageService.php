@@ -330,15 +330,34 @@ class OutboundMessageService
 
     public function queueDeclineThanks(Lead $lead, string $transitionKey): ?MessageLog
     {
-        return $this->queueSend(
-            lead: $lead,
-            logicalName: TemplateRegistry::DECLINE_THANKS,
-            transitionKey: $transitionKey,
-            placeholders: [
-                'driver_name' => $lead->name,
-            ],
-            allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
-        );
+        return DB::transaction(function () use ($lead, $transitionKey): ?MessageLog {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($this->canSendToLead($locked) !== null) {
+                return null;
+            }
+
+            $renewal = $locked->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+            $existing = $locked->messageLogs()->where('direction', 'out')
+                ->whereIn('payload_redacted->logical_template', [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL])
+                ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
+                    ->where('transition_key', 'like', "renewed:{$renewal}:%")
+                    ->orWhere('payload_redacted->staging_consent_id', $renewal)))
+                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->latest('id')->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            return $this->queueSend(
+                lead: $locked,
+                logicalName: TemplateRegistry::DECLINE_THANKS,
+                transitionKey: $transitionKey,
+                placeholders: [
+                    'driver_name' => $locked->name,
+                ],
+                allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
+            );
+        }, 3);
     }
 
     public function queueBookingReferral(Lead $lead, int $driveId): void

@@ -21,7 +21,24 @@
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
             <dl class="profile">
                 <div><dt>WhatsApp number</dt><dd>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</dd></div>
-                <div><dt>Source</dt><dd>{{ $lead->source === 'referral' ? 'Referral' : 'Visit QR' }}</dd></div>
+                <div><dt>Source</dt><dd>{{ $lead->sourceLabel() }}</dd></div>
+                <div><dt>Classification</dt><dd>{{ $lead->classification->label() }}</dd></div>
+                @foreach ($lead->driver_vehicle_details ?? [] as $field => $value)
+                    <div><dt>{{ \App\Support\LeadIntakeFields::LABELS[$field] }}</dt><dd>{{ \App\Support\LeadIntakeFields::OPTIONS[$field][$value] ?? $value }}</dd></div>
+                @endforeach
+                @if($lead->exchange_follow_up)
+                    <div><dt>Follow-up</dt><dd>Exchange enquiry</dd></div>
+                @endif
+                @if($lead->location_description)<div><dt>Location</dt><dd>{{ $lead->location_description }}</dd></div>@endif
+                @if($lead->latitude !== null)<div><dt>Coordinates</dt><dd>{{ $lead->latitude }}, {{ $lead->longitude }}</dd></div>@endif
+                @foreach(['purchase_interest' => 'Purchase interest', 'test_drive_response' => 'Test-drive response', 'finance_assistance' => 'Finance assistance', 'booking_response' => 'Booking response'] as $field => $label)
+                    @if($lead->$field !== null)
+                        <div><dt>{{ $label }}</dt><dd>{{ $lead->$field ? 'Yes' : 'No' }}</dd></div>
+                    @endif
+                @endforeach
+                @if($lead->phone_follow_up_status)
+                    <div><dt>Phone follow-up</dt><dd>{{ ucfirst(str_replace('_', ' ', $lead->phone_follow_up_status)) }}</dd></div>
+                @endif
                 <div><dt>Created</dt><dd>{{ \App\Support\DisplayTime::format($lead->created_at) }}</dd></div>
                 <div><dt>Source stand</dt><dd>{{ $lead->stand?->name ?? '—' }}</dd></div>
                 <div><dt>Salesperson</dt><dd>{{ $lead->salesperson?->name ?? '—' }}</dd></div>

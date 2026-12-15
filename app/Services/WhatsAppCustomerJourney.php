@@ -24,6 +24,12 @@ class WhatsAppCustomerJourney
 
         if (preg_match('/\A(purchase_interest|finance_assistance|booking_response):(yes|no)\z/', $input, $match)) {
             [, $field, $value] = $match;
+            if ($lead->status === LeadStatus::Purchased) {
+                return null;
+            }
+            if (config('udo.whatsapp_documented_journey') && in_array($field, ['purchase_interest', 'finance_assistance'], true)) {
+                return null;
+            }
             $question = match ($field) {
                 'purchase_interest' => 'purchase_interest_question',
                 'finance_assistance' => 'finance_question',
@@ -33,12 +39,13 @@ class WhatsAppCustomerJourney
                 return null;
             }
             $answer = $value === 'yes';
-            $previous = $lead->$field;
+            $journey = app(WhatsAppJourney::class);
+            $previous = $journey->currentDecision($lead, $field);
             if ($previous === $answer) {
                 return $field.'_recorded';
             }
 
-            $lead->update([$field => $answer, 'last_activity_at' => now('UTC')]);
+            $journey->storeConsentScopedDecision($lead, $field, $answer);
             AuditLog::record(null, $lead, [$field => $previous], [$field => $answer], action: 'lead.customer_response');
             if ($field === 'purchase_interest' && $answer) {
                 $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);

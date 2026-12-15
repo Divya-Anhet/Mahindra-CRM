@@ -228,7 +228,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
                             ...($testDriveId === null ? [] : ['test_drive_id' => $testDriveId]),
                         ]);
 
-                        if ($targetStatus === LeadStatus::WhatsappSent) {
+                        if ($targetStatus === LeadStatus::WhatsappSent && ! config('udo.whatsapp_documented_journey')) {
                             $outbound->queueCustomerTemplate($lockedLead, 'purchase_interest_question', 'interest:'.$lockedLead->id);
                         }
                         if ($targetStatus === LeadStatus::CatalogSent) {

@@ -110,14 +110,13 @@ class InboundMessageHandler
                         return $feedback;
                     }
                 }
-                if ($lockedLead->status === LeadStatus::Purchased) {
-                    return 'ignored';
-                }
-                $journey?->retryOutstandingOffers($lockedLead);
-                if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
-                    $answer = $journey->answer($lockedLead, $this->valueFrom($payload), $messageAt, $replyTo);
-                    if ($answer !== null) {
-                        return $answer;
+                if ($lockedLead->status !== LeadStatus::Purchased) {
+                    $journey?->retryOutstandingOffers($lockedLead);
+                    if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
+                        $answer = $journey->answer($lockedLead, $this->valueFrom($payload), $messageAt, $replyTo);
+                        if ($answer !== null) {
+                            return $answer;
+                        }
                     }
                 }
 
@@ -126,6 +125,14 @@ class InboundMessageHandler
                     if ($welcome?->wasRecentlyCreated) {
                         return 'first_contact_queued';
                     }
+                }
+
+                $response = app(WhatsAppCustomerJourney::class)->reply($lockedLead, $this->valueFrom($payload), $providerMessageId);
+                if ($response !== null) {
+                    return $response;
+                }
+                if ($lockedLead->status === LeadStatus::Purchased) {
+                    return 'ignored';
                 }
 
                 if ($lockedLead->status === LeadStatus::WhatsappSent) {
@@ -177,14 +184,22 @@ class InboundMessageHandler
                         return 'ignored';
                     }
 
-                    if ($journey !== null && $decision !== null) {
-                        $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
-                        $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                    if ($decision !== null) {
+                        if ($journey !== null) {
+                            $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
+                            $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                        } elseif (config('udo.client_whatsapp_journey')) {
+                            app(WhatsAppJourney::class)->storeConsentScopedDecision($lockedLead, 'test_drive_response', $decision === 'yes');
+                        }
                     }
 
                     if ($decision === 'yes') {
-                        $lockedLead->update(['test_drive_response' => true]);
                         $drive = $this->testDrives->requestFromInbound($lockedLead);
+                        if ($journey === null && config('udo.client_whatsapp_journey')) {
+                            app(OperationsNotifications::class)->customerResponse($lockedLead, $lockedLead->salesperson_id,
+                                'test_drive_requested', 'Customer confirmed test-drive interest', 'drive:'.$drive->id);
+                            $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
+                        }
                         if ($drive->showroom_id === null) {
                             match (config('udo.slot_strategy')) {
                                 'fixed_next_day' => $this->testDrives->assignFixedNextDay($drive),

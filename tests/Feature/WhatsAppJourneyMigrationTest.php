@@ -54,7 +54,9 @@ class WhatsAppJourneyMigrationTest extends TestCase
     public function test_earlier_journey_migrations_resume_missing_indexes_and_constraints(): void
     {
         $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 4]));
-        Schema::table('leads', fn ($table) => $table->boolean('purchase_interest')->nullable());
+        if (! Schema::hasColumn('leads', 'purchase_interest')) {
+            Schema::table('leads', fn ($table) => $table->boolean('purchase_interest')->nullable());
+        }
         Schema::create('whatsapp_follow_up_tasks', function ($table): void {
             $table->id();
             $table->foreignId('lead_id');
@@ -160,6 +162,127 @@ class WhatsAppJourneyMigrationTest extends TestCase
             $this->assertDatabaseCount('whatsapp_follow_up_tasks', 2);
         } finally {
             DB::rollBack();
+        }
+    }
+
+    public function test_ec2_staging_upgrade_and_shared_column_rollback_cooperation(): void
+    {
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+
+        $m1 = require database_path('migrations/2026_12_15_000100_add_whatsapp_journey_responses.php');
+        $m2 = require database_path('migrations/2026_12_15_000200_create_pending_whatsapp_statuses.php');
+        $m1->up();
+        $m2->up();
+        $nextBatch = ((int) DB::table('migrations')->max('batch')) + 1;
+        DB::table('migrations')->insert([
+            ['migration' => '2026_12_15_000100_add_whatsapp_journey_responses', 'batch' => $nextBatch],
+            ['migration' => '2026_12_15_000200_create_pending_whatsapp_statuses', 'batch' => $nextBatch],
+        ]);
+
+        $leadId = DB::table('leads')->insertGetId([
+            'name' => 'EC2 staged driver',
+            'wa_number' => '+919876543088',
+            'language' => 'en',
+            'source' => 'qr',
+            'status' => 'test_drive_scheduled',
+            'purchase_interest' => true,
+            'test_drive_response' => false,
+            'finance_assistance' => true,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+
+        try {
+            $this->assertSame(0, Artisan::call('migrate'));
+            $this->assertSame(0, Artisan::call('migrate'));
+
+            $upgraded = DB::table('leads')->where('id', $leadId)->first();
+            $this->assertSame('T', $upgraded->classification);
+            $this->assertSame(1, (int) $upgraded->purchase_interest);
+            $this->assertSame(0, (int) $upgraded->test_drive_response);
+            $this->assertSame(1, (int) $upgraded->finance_assistance);
+            $this->assertTrue(Schema::hasTable('follow_up_tasks'));
+            $this->assertTrue(Schema::hasTable('whatsapp_campaigns'));
+            $this->assertTrue(Schema::hasColumn('consents', 'whatsapp_journey_answers'));
+
+            try {
+                Artisan::call('migrate:rollback', ['--step' => 4]);
+                $this->fail('Journey data must block rollback of 2026_12_15 migrations.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('test_drive_response', $e->getMessage());
+            }
+
+            DB::table('leads')->where('id', $leadId)->delete();
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 2]));
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 5]));
+            $this->assertTrue(Schema::hasColumn('leads', 'purchase_interest'));
+            $this->assertTrue(Schema::hasColumn('leads', 'test_drive_response'));
+            $this->assertTrue(Schema::hasColumn('leads', 'finance_assistance'));
+            $this->assertFalse(Schema::hasColumn('leads', 'classification'));
+        } finally {
+            DB::table('leads')->where('id', $leadId)->delete();
+            if (! Schema::hasColumn('leads', 'classification')) {
+                Artisan::call('migrate');
+            }
+        }
+    }
+
+    public function test_client_migrations_resume_partial_ddl_and_block_destructive_rollback(): void
+    {
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+        Schema::table('leads', function ($table): void {
+            $table->char('classification', 1)->default('E');
+            $table->boolean('purchase_interest')->nullable();
+        });
+        Schema::table('qr_codes', fn ($table) => $table->unsignedBigInteger('visit_id')->nullable()->change());
+
+        try {
+            $this->assertSame(0, Artisan::call('migrate'));
+            $this->assertSame(0, Artisan::call('migrate'));
+            $this->assertTrue(Schema::hasIndex('leads', 'leads_classification_index'));
+            $this->assertTrue(Schema::hasIndex('qr_codes', 'qr_salesperson_visit_revoked_idx'));
+            $this->assertTrue(Schema::hasIndex('follow_up_tasks', 'follow_up_tasks_lead_automation_unique', 'unique'));
+
+            $leadId = DB::table('leads')->insertGetId([
+                'name' => 'Campaign lead',
+                'wa_number' => '+919876543089',
+                'language' => 'en',
+                'source' => 'manual',
+                'status' => 'new',
+                'classification' => 'E',
+                'submission_key' => (string) Str::uuid(),
+                'last_activity_at' => now('UTC'),
+            ]);
+            $userId = DB::table('users')->insertGetId([
+                'name' => 'Campaign Seller',
+                'mobile' => '+919876543087',
+                'role' => 'salesperson',
+                'active' => true,
+            ]);
+            DB::table('follow_up_tasks')->insert([
+                'lead_id' => $leadId,
+                'salesperson_id' => $userId,
+                'subject' => 'Follow up',
+                'status' => 'pending',
+                'due_at' => now('UTC'),
+                'automation_key' => 'new_lead',
+            ]);
+
+            try {
+                Artisan::call('migrate:rollback', ['--step' => 5]);
+                $this->fail('Populated follow_up_tasks.automation_key must block rollback.');
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('automation_key', $e->getMessage());
+            }
+
+            DB::table('follow_up_tasks')->where('lead_id', $leadId)->delete();
+            DB::table('leads')->where('id', $leadId)->delete();
+            DB::table('users')->where('id', $userId)->delete();
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+            $this->assertFalse(Schema::hasColumn('leads', 'classification'));
+            $this->assertFalse(Schema::hasTable('follow_up_tasks'));
+        } finally {
+            Artisan::call('migrate');
         }
     }
 }

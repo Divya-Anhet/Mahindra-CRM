@@ -270,8 +270,12 @@ class TestDriveService
                 action: 'attendance',
             );
 
-            if ($attendance === 'attended' && config('udo.whatsapp_documented_journey')) {
-                $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::TEST_DRIVE_FEEDBACK, $lockedDrive);
+            if ($attendance === 'attended') {
+                if (config('udo.whatsapp_documented_journey')) {
+                    $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::TEST_DRIVE_FEEDBACK, $lockedDrive);
+                } else {
+                    $this->outbound->queueCustomerTemplate($lockedLead, 'test_drive_feedback_question', 'drive:'.$lockedDrive->id);
+                }
             }
 
             return $lockedDrive->refresh();
