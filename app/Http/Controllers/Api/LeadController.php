@@ -2,14 +2,21 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\LeadLocationRequest;
+use App\Http\Requests\ManualLeadRequest;
 use App\Http\Resources\LeadResource;
+use App\Models\AuditLog;
 use App\Models\Lead;
+use App\Services\LeadCaptureService;
+use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class LeadController extends Controller
@@ -18,6 +25,7 @@ class LeadController extends Controller
     {
         $filters = $request->validate([
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
+            'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'updated_since' => ['nullable', 'date'],
             'stand_query' => ['nullable', 'string', 'max:100'],
             'stand_id' => ['nullable', 'integer', 'min:1'],
@@ -33,6 +41,7 @@ class LeadController extends Controller
                 'stand',
                 fn ($stand) => $stand->whereLike('name', '%'.$filters['stand_query'].'%'),
             ))
+            ->when(isset($filters['classification']), fn ($query) => $query->where('classification', $filters['classification']))
             ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->when(isset($filters['updated_since']), function ($query) use ($filters): void {
                 $since = CarbonImmutable::parse($filters['updated_since'])->utc();
@@ -43,6 +52,44 @@ class LeadController extends Controller
             ->paginate(20);
 
         return LeadResource::collection($leads);
+    }
+
+    public function store(ManualLeadRequest $request, LeadCaptureService $capture): LeadResource
+    {
+        $lead = $capture->captureManually($request->user(), $request->validated());
+        $lead->load(['stand:id,name,locality', 'latestConsent', 'latestTestDrive', 'latestOutboundMessage']);
+
+        return new LeadResource($lead);
+    }
+
+    public function updateManual(ManualLeadRequest $request, Lead $lead, LeadCaptureService $capture): LeadResource
+    {
+        $updated = $capture->updateManual($lead, $request->user(), $request->validated());
+        $updated->load(['stand:id,name,locality', 'latestConsent', 'latestTestDrive', 'latestOutboundMessage']);
+
+        return new LeadResource($updated);
+    }
+
+    public function updateLocation(LeadLocationRequest $request, Lead $lead): LeadResource
+    {
+        $updated = DB::transaction(function () use ($request, $lead): Lead {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            $actor = $request->user();
+            abort_unless($actor->role === StaffRole::Admin || $locked->salesperson_id === $actor->id, 404);
+            abort_if($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost, 409);
+            $locked->fill(LeadIntakeFields::location($request->validated()));
+            if ($locked->isDirty()) {
+                $changed = array_keys($locked->getDirty());
+                $locked->last_activity_at = now('UTC');
+                $locked->save();
+                AuditLog::record($actor, $locked, null, ['changed_fields' => $changed], action: 'lead.location_updated');
+            }
+
+            return $locked;
+        }, 3);
+        $updated->load(['stand:id,name,locality', 'latestConsent', 'latestTestDrive', 'latestOutboundMessage']);
+
+        return new LeadResource($updated);
     }
 
     public function show(Request $request, Lead $lead): LeadResource

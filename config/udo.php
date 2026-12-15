@@ -1,6 +1,36 @@
 <?php
 
 return [
+    'plate_ocr_executable' => env('UDO_PLATE_OCR_EXECUTABLE'),
+    'order_status_source' => env('UDO_ORDER_STATUS_SOURCE'),
+    'website_sales_assignee_id' => env('UDO_WEBSITE_SALES_ASSIGNEE_ID'),
+    'website_sales_notice' => env('UDO_WEBSITE_SALES_NOTICE'),
+    'sales_contact' => env('UDO_SALES_CONTACT'),
+    'whatsapp_bulk' => [
+        'enabled' => env('UDO_WHATSAPP_BULK_ENABLED', false),
+        'consent_purposes' => array_filter(array_map('trim', explode('|', (string) env('UDO_WHATSAPP_BULK_CONSENT_PURPOSES', '')))),
+        'attachment_types' => array_filter(array_map('trim', explode(',', (string) env('UDO_WHATSAPP_BULK_ATTACHMENTS', '')))),
+        'attachment_max_kb' => env('UDO_WHATSAPP_BULK_ATTACHMENT_MAX_KB'),
+    ],
+    'client_whatsapp_journey' => env('UDO_CLIENT_WHATSAPP_JOURNEY', false),
+    'finance_recipient_id' => env('UDO_FINANCE_RECIPIENT_ID'),
+    'feedback_manager_id' => env('UDO_FEEDBACK_MANAGER_ID'),
+    'negative_feedback_terms' => array_filter(array_map('trim', explode('|', (string) env('UDO_NEGATIVE_FEEDBACK_TERMS', '')))),
+    'low_rating_threshold' => env('UDO_LOW_RATING_THRESHOLD'),
+    'service_contact' => env('UDO_SERVICE_CONTACT'),
+    'follow_up_automation' => [
+        'minutes' => [
+            'new_lead' => env('UDO_TASK_NEW_LEAD_DUE_MINUTES'),
+            'purchase_interest' => env('UDO_TASK_PURCHASE_INTEREST_DUE_MINUTES'),
+            'test_drive_requested' => env('UDO_TASK_TEST_DRIVE_DUE_MINUTES'),
+            'exchange' => env('UDO_TASK_EXCHANGE_DUE_MINUTES'),
+            'finance' => env('UDO_TASK_FINANCE_DUE_MINUTES'),
+        ],
+        'exchange_recipient_id' => env('UDO_TASK_EXCHANGE_RECIPIENT_ID'),
+        'manager_id' => env('UDO_TASK_ESCALATION_ADMIN_ID'),
+    ],
+    'follow_up_d1_minutes' => env('UDO_FOLLOW_UP_D1_MINUTES'),
+    'follow_up_d2_minutes' => env('UDO_FOLLOW_UP_D2_MINUTES'),
     'auth_mode' => env('UDO_AUTH_MODE', 'disabled'),
     'otp_delivery_url' => env('UDO_OTP_DELIVERY_URL'),
     'otp_delivery_token' => env('UDO_OTP_DELIVERY_TOKEN'),

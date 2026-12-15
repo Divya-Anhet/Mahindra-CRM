@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_theme.dart';
+import 'manual_lead_screen.dart';
 
 class LeadDetailScreen extends StatefulWidget {
   const LeadDetailScreen({
@@ -93,6 +94,44 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     }
   }
 
+  Future<void> _editLocation() async {
+    var description = _lead.locationDescription ?? '';
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Lead location'),
+        content: TextFormField(
+          initialValue: description,
+          decoration: const InputDecoration(
+            labelText: 'Auto stand or locality',
+          ),
+          maxLength: 255,
+          onChanged: (value) => description = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(description.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (updated == null || !mounted) return;
+    try {
+      await widget.api.updateLeadLocation(widget.token, _lead.id, updated);
+      if (mounted) unawaited(_refresh());
+    } on UdoApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   Future<void> _copyNumber(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: _lead.waNumber));
     if (!context.mounted) return;
@@ -116,6 +155,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     final drive = lead.testDrive;
     final hasFullNumber = RegExp(r'^\+[1-9][0-9]{7,14}$')
         .hasMatch(lead.waNumber);
+    final phoneOnly = lead.source == 'manual' || lead.source == 'website';
     final contactBlocked =
         lead.status == 'lost' || lead.consentWithdrawnAtIst != null;
 
@@ -123,6 +163,37 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
       appBar: AppBar(
         title: Text(lead.name),
         actions: [
+          if (phoneOnly && hasFullNumber && !contactBlocked)
+            IconButton(
+              tooltip: 'Edit phone lead',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () async {
+                try {
+                  final dashboard = await widget.api.fetchDashboard(
+                    widget.token,
+                  );
+                  if (!context.mounted) return;
+                  final updated = await Navigator.of(context).push<LeadRecord>(
+                    MaterialPageRoute(
+                      builder: (_) => ManualLeadScreen(
+                        api: widget.api,
+                        token: widget.token,
+                        stands: dashboard.stands,
+                        lead: _lead,
+                      ),
+                    ),
+                  );
+                  if (mounted && updated != null) {
+                    setState(() => _lead = updated);
+                  }
+                } on UdoApiException catch (error) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(SnackBar(content: Text(error.message)));
+                  }
+                }
+              },
+            ),
           IconButton(
             tooltip: 'Refresh lead',
             onPressed: _refreshing ? null : _refresh,
@@ -166,7 +237,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           ),
                           const SizedBox(height: UdoTheme.space3),
                           DetailRow(
-                            label: 'WhatsApp number',
+                            label: phoneOnly
+                                ? 'Mobile number'
+                                : 'WhatsApp number',
                             value: lead.waNumber,
                             trailing: hasFullNumber && !contactBlocked
                                 ? IconButton(
@@ -179,9 +252,33 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           const Divider(color: UdoTheme.line),
                           DetailRow(
                             label: 'Source',
-                            value: lead.source == 'referral'
-                                ? 'Referral link'
-                                : 'Stand QR',
+                            value: switch (lead.source) {
+                              'referral' => 'Referral link',
+                              'general_qr' => 'General QR',
+                              'manual' => 'Manual entry',
+                              'website' => 'Website sales enquiry',
+                              _ => 'Stand QR',
+                            },
+                          ),
+                          if (lead.classificationLabel case final label?)
+                            DetailRow(label: 'Classification', value: label),
+                          if (lead.phoneFollowUpStatus case final status?)
+                            DetailRow(
+                              label: 'Phone follow-up',
+                              value: status.replaceAll('_', ' '),
+                            ),
+                          DetailRow(
+                            label: 'Location',
+                            value: lead.locationDescription ?? 'Unrecorded',
+                            trailing: contactBlocked
+                                ? null
+                                : IconButton(
+                                    tooltip: 'Edit location',
+                                    onPressed: _editLocation,
+                                    icon: const Icon(
+                                      Icons.edit_location_alt_outlined,
+                                    ),
+                                  ),
                           ),
                           if (lead.standName != null) ...[
                             const Divider(color: UdoTheme.line),
@@ -220,18 +317,20 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                                   icon: const Icon(Icons.call_outlined),
                                   label: const Text('Call'),
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: contactBlocked
-                                      ? null
-                                      : () => _openContact(
-                                          Uri.https(
-                                            'wa.me',
-                                            lead.waNumber.substring(1),
+                                if (!phoneOnly ||
+                                    lead.consentGrantedAtIst != null)
+                                  OutlinedButton.icon(
+                                    onPressed: contactBlocked
+                                        ? null
+                                        : () => _openContact(
+                                            Uri.https(
+                                              'wa.me',
+                                              lead.waNumber.substring(1),
+                                            ),
                                           ),
-                                        ),
-                                  icon: const Icon(Icons.chat_outlined),
-                                  label: const Text('Open WhatsApp'),
-                                ),
+                                    icon: const Icon(Icons.chat_outlined),
+                                    label: const Text('Open WhatsApp'),
+                                  ),
                               ],
                             ),
                             if (contactBlocked)

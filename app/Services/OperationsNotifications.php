@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\StaffRole;
 use App\Jobs\SendSalespersonPush;
 use App\Models\Bonus;
+use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\StaffNotification;
 use App\Models\StaffPushDevice;
@@ -37,6 +38,18 @@ class OperationsNotifications
         User::where('role', StaffRole::Admin)->where('active', true)->pluck('id')->each(
             fn (int $id) => $this->write($id, 'bonus_pending', 'Referral bonus awaiting review', "bonus_pending:{$bonus->id}", $bonus->referrer_lead_id)
         );
+    }
+
+    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key): void
+    {
+        if ($recipient !== null && User::whereKey($recipient)->where('active', true)->exists()) {
+            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id);
+        }
+    }
+
+    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject): void
+    {
+        $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
     }
 
     private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void

@@ -1,9 +1,24 @@
-<form method="GET" action="{{ request()->routeIs('admin.leads.index') ? route('admin.leads.index') : route('admin.analytics') }}" class="card filter-grid" style="margin-block-end: var(--s4);">
+@php($isLeads = request()->routeIs('admin.leads.index'))
+<form method="GET" action="{{ $isLeads ? route('admin.leads.index') : route('admin.analytics') }}" class="card filter-grid filter-grid--5" style="margin-block-end: var(--s4);">
     @if(request()->routeIs('admin.leads.index'))
         <x-ui.input name="query" label="Search name or WhatsApp number" :value="request('query')" />
+        <x-ui.select name="purchase_interest" label="Purchase interest">
+            <option value="">All responses</option>
+            <option value="yes" @selected(request('purchase_interest') === 'yes')>Interested</option>
+            <option value="no" @selected(request('purchase_interest') === 'no')>Declined</option>
+        </x-ui.select>
+        <x-ui.select name="test_drive_stage" label="Test-drive stage">
+            <option value="">All test-drive stages</option>
+            @foreach(['confirmed' => 'Customer said yes', 'scheduled' => 'Scheduled', 'pending' => 'Attendance pending', 'attended' => 'Attended'] as $stage => $label)
+                <option value="{{ $stage }}" @selected(request('test_drive_stage') === $stage)>{{ $label }}</option>
+            @endforeach
+        </x-ui.select>
         <x-ui.select name="source" label="Source">
             <option value="">All sources</option>
             <option value="qr" @selected(request('source') === 'qr')>Visit QR</option>
+            <option value="general_qr" @selected(request('source') === 'general_qr')>General QR</option>
+            <option value="manual" @selected(request('source') === 'manual')>Manual entry</option>
+            <option value="website" @selected(request('source') === 'website')>Website sales enquiry</option>
             <option value="referral" @selected(request('source') === 'referral')>Referral</option>
         </x-ui.select>
         <x-ui.select name="status" label="Lead status">
@@ -13,6 +28,12 @@
             @endforeach
         </x-ui.select>
     @endif
+    <x-ui.select name="classification" label="Classification">
+        <option value="">All classifications</option>
+        @foreach(\App\Enums\LeadClassification::cases() as $classification)
+            <option value="{{ $classification->value }}" @selected(request('classification') === $classification->value)>{{ $classification->label() }}</option>
+        @endforeach
+    </x-ui.select>
     <x-ui.select name="salesperson_id" label="Staff member">
         <option value="">All staff</option>
         @foreach($salespeople as $person)
@@ -27,5 +48,14 @@
     </x-ui.select>
     <x-ui.input name="from" label="From date (IST)" type="date" :value="request('from')" />
     <x-ui.input name="to" label="To date (IST)" type="date" :value="request('to')" />
-    <div class="actions"><button class="btn" type="submit">Apply filters</button></div>
+    <div class="filter-actions">
+        <a class="btn btn-outline" href="{{ $isLeads ? route('admin.leads.index') : route('admin.analytics') }}">Reset</a>
+        @can('manage-data-rights')
+            <button class="btn btn-outline" type="submit"
+                formaction="{{ $isLeads ? route('admin.reports.leads.export') : route('admin.reports.performance.export') }}">
+                Download CSV
+            </button>
+        @endcan
+        <button class="btn" type="submit">Apply filters</button>
+    </div>
 </form>

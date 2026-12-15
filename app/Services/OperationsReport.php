@@ -13,10 +13,21 @@ class OperationsReport
     public function leads(array $filters): Builder
     {
         $leads = Lead::query();
-        foreach (['salesperson_id', 'stand_id', 'status', 'source'] as $field) {
+        foreach (['salesperson_id', 'stand_id', 'status', 'source', 'classification'] as $field) {
             if (isset($filters[$field])) {
                 $leads->where($field, $filters[$field]);
             }
+        }
+        if (isset($filters['purchase_interest'])) {
+            $leads->where('purchase_interest', $filters['purchase_interest'] === 'yes');
+        }
+        if (isset($filters['test_drive_stage'])) {
+            match ($filters['test_drive_stage']) {
+                'confirmed' => $leads->where('test_drive_response', true)->whereHas('testDrives'),
+                'scheduled' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance')),
+                'pending' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNull('attendance')),
+                'attended' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->where('attendance', 'attended')),
+            };
         }
         if (isset($filters['query'])) {
             $term = '%'.strtr($filters['query'], ['%' => '\\%', '_' => '\\_', '\\' => '\\\\']).'%';
@@ -45,7 +56,9 @@ class OperationsReport
 
     private function forStand(Builder $query, array $filters): Builder
     {
-        return $query->when(isset($filters['stand_id']), fn (Builder $records) => $records->where('stand_id', $filters['stand_id']));
+        return $query->when(isset($filters['stand_id']), fn (Builder $records) => $records->where('stand_id', $filters['stand_id']))
+            ->when(isset($filters['classification']) && $query->getModel() instanceof Lead,
+                fn (Builder $records) => $records->where('classification', $filters['classification']));
     }
 
     private function within(Builder $query, string $column, array $filters): Builder

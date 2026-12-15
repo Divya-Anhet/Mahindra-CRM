@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LeadIntakeFields;
 use App\Support\MobileNumber;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -11,6 +12,7 @@ class PublicQrLeadRequest extends FormRequest
     public function rules(): array
     {
         return [
+            ...LeadIntakeFields::rules(),
             'name' => ['required', 'string', 'max:150'],
             'wa_number' => [
                 'required',

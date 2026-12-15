@@ -82,6 +82,58 @@ class QrTokenService
         ];
     }
 
+    public function issueGeneral(User $actor): array
+    {
+        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $publicBase = rtrim((string) (config('udo.public_url') ?: config('app.url')), '/');
+        if ($publicBase === '') {
+            throw new RuntimeException('UDO_PUBLIC_URL or APP_URL must be configured.');
+        }
+
+        $code = DB::transaction(function () use ($actor, $token): QrCode {
+            $staff = User::lockForUpdate()->findOrFail($actor->id);
+            abort_unless($staff->active && $staff->can('field-capture'), 403);
+            $now = CarbonImmutable::now('UTC');
+            $this->revokeGeneralCodes($staff, $now, 'reissued');
+            $code = QrCode::create([
+                'public_id' => (string) Str::ulid(),
+                'token_hash' => hash('sha256', $token),
+                'salesperson_id' => $staff->id,
+                'issued_at' => $now,
+                'expires_at' => $this->computeExpiry($now),
+            ]);
+            AuditLog::record($staff, $code, null, $code->only(['public_id', 'salesperson_id', 'expires_at']), action: 'qr.issued');
+
+            return $code;
+        }, 3);
+
+        return ['qr_code' => $code, 'token' => $token, 'qr_url' => $publicBase.'/p/q/'.$token];
+    }
+
+    public function revokeGeneral(User $actor): int
+    {
+        return DB::transaction(function () use ($actor): int {
+            $staff = User::lockForUpdate()->findOrFail($actor->id);
+            abort_unless($staff->active && $staff->can('field-capture'), 403);
+
+            return $this->revokeGeneralCodes($staff, CarbonImmutable::now('UTC'), 'manual_revoke');
+        }, 3);
+    }
+
+    private function revokeGeneralCodes(User $staff, CarbonImmutable $now, string $reason): int
+    {
+        $codes = QrCode::where('salesperson_id', $staff->id)->whereNull('visit_id')
+            ->whereNull('stand_id')->whereNull('revoked_at')->lockForUpdate()->get();
+
+        foreach ($codes as $code) {
+            $code->update(['revoked_at' => $now, 'revoked_reason' => $reason]);
+            AuditLog::record($staff, $code, ['revoked_at' => null],
+                $code->only(['revoked_at', 'revoked_reason']), action: 'qr.revoked');
+        }
+
+        return $codes->count();
+    }
+
     public function revokeForVisit(Visit $visit, ?User $actor, string $reason = 'revoked'): int
     {
         return DB::transaction(function () use ($visit, $actor, $reason): int {
@@ -116,11 +168,8 @@ class QrTokenService
             return null;
         }
 
-        if ($qrCode->visit === null || $qrCode->visit->ended_at !== null) {
-            return null;
-        }
-
-        if ($qrCode->stand === null || ! $qrCode->stand->active) {
+        $isGeneral = $qrCode->visit_id === null && $qrCode->stand_id === null;
+        if (! $isGeneral && ($qrCode->visit === null || $qrCode->visit->ended_at !== null || ! $qrCode->stand?->active)) {
             return null;
         }
 

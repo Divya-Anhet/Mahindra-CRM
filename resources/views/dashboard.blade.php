@@ -39,13 +39,22 @@
                     @endforeach
                 </select>
             </div>
+            <div class="dash-filter-box">
+                <label for="filter-classification">Lead classification</label>
+                <select id="filter-classification" name="classification" onchange="this.form.submit()">
+                    <option value="">All classifications</option>
+                    @foreach(\App\Enums\LeadClassification::cases() as $classification)
+                        <option value="{{ $classification->value }}" @selected($filters['classification'] === $classification->value)>{{ $classification->label() }}</option>
+                    @endforeach
+                </select>
+            </div>
         </form>
 
         <div class="kpi-grid" aria-label="Key metrics">
             <a class="kpi-card kpi-card--blue" href="{{ route('admin.leads.index') }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
                 <div class="kpi-body">
-                    <span class="kpi-label">Total Leads</span>
+                    <span class="kpi-label">Total Enquiries</span>
                     <span class="kpi-value">{{ number_format($stats['total_leads']) }}</span>
                     <span class="kpi-delta">Selected period</span>
                 </div>
@@ -65,7 +74,7 @@
             <a class="kpi-card kpi-card--purple" href="{{ route('admin.test-drives.index') }}">
                 <span class="kpi-icon"><x-ui.icon name="stand" /></span>
                 <div class="kpi-body">
-                    <span class="kpi-label">Test Drives Booked</span>
+                    <span class="kpi-label">Test Drive Requests</span>
                     <span class="kpi-value">{{ number_format($stats['test_drives_booked']) }}</span>
                     <span class="kpi-delta">Today: {{ $stats['today_test_drives'] }}</span>
                 </div>
@@ -74,7 +83,7 @@
             <a class="kpi-card kpi-card--amber" href="{{ route('admin.leads.index', ['status' => 'purchased']) }}">
                 <span class="kpi-icon"><x-ui.icon name="building" /></span>
                 <div class="kpi-body">
-                    <span class="kpi-label">Purchased</span>
+                    <span class="kpi-label">Retail Conversions</span>
                     <span class="kpi-value">{{ number_format($stats['purchased_count']) }}</span>
                     <span class="kpi-delta">Verified UDO sales</span>
                 </div>
@@ -83,12 +92,45 @@
             <a class="kpi-card kpi-card--rose" href="{{ route('admin.referrals.tree') }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
                 <div class="kpi-body">
-                    <span class="kpi-label">Total Referrals</span>
+                    <span class="kpi-label">Referral Leads</span>
                     <span class="kpi-value">{{ number_format($stats['total_referrals']) }}</span>
                     <span class="kpi-delta">Accepted referrals</span>
                 </div>
             </a>
+            @foreach([
+                ['test_drives_confirmed', 'Test Drives Confirmed', route('admin.test-drives.index', ['filter' => 'confirmed'])],
+                ['test_drives_scheduled', 'Test Drives Scheduled', route('admin.test-drives.index', ['filter' => 'scheduled'])],
+                ['vehicle_bookings', 'Total Bookings', route('admin.leads.index', ['classification' => 'B'])],
+                ['pending_tasks', 'Pending Follow-up Tasks', route('admin.tasks.index', ['status' => 'open'])],
+                ['d1_tasks', 'D+1 Follow-ups', route('admin.tasks.index', ['status' => 'd1'])],
+                ['d2_tasks', 'D+2 Escalations', route('admin.tasks.index', ['status' => 'd2'])],
+                ['referral_conversions', 'Successful Referral Conversions', route('admin.leads.index', ['source' => 'referral', 'status' => 'purchased'])],
+            ] as [$stat, $label, $link])
+                <a class="kpi-card kpi-card--blue" href="{{ $link }}">
+                    <span class="kpi-icon"><x-ui.icon name="check" /></span>
+                    <div class="kpi-body">
+                        <span class="kpi-label">{{ $label }}</span>
+                        <span class="kpi-value">{{ number_format($stats[$stat]) }}</span>
+                    </div>
+                </a>
+            @endforeach
         </div>
+
+        <section class="card" aria-labelledby="ratings-heading" style="margin-block: var(--s4);">
+            <h2 id="ratings-heading">Customer Ratings and Feedback</h2>
+            @if($ratings['recent']->isNotEmpty())
+                @if($ratings['count'])
+                    <p>{{ number_format($ratings['average'], 1) }} / 5 from {{ $ratings['count'] }} ratings</p>
+                @endif
+                <ul>
+                    @foreach($ratings['recent'] as $drive)
+                        <li><a href="{{ route('admin.leads.show', $drive->lead) }}">{{ $drive->lead->name }}</a> · {{ $drive->customer_rating ? $drive->customer_rating.' / 5' : 'Feedback' }} {{ $drive->customer_feedback }}</li>
+                    @endforeach
+                </ul>
+            @else
+                <x-ui.empty-state>No feedback in this period.</x-ui.empty-state>
+            @endif
+        </section>
 
         @php
             $pointCount = count($trendSeries);

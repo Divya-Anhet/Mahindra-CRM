@@ -3,13 +3,18 @@
 use App\Http\Controllers\Auth\StaffOtpController;
 use App\Http\Controllers\Auth\StaffSessionController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\FollowUpTaskController;
 use App\Http\Controllers\Master\AdminLeadController;
 use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
+use App\Http\Controllers\Master\BulkWhatsAppController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
+use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
+use App\Http\Controllers\Master\ReportExportController;
 use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
@@ -17,10 +22,18 @@ use App\Http\Controllers\Master\StandThresholdController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
 use App\Http\Controllers\Master\VehicleModelController;
+use App\Http\Controllers\PublicAssistanceController;
 use App\Http\Controllers\PublicQrLeadController;
 use App\Http\Controllers\PublicReferralController;
+use App\Http\Controllers\QrPlateScanController;
 use App\Http\Controllers\StaffNotificationController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('p/assistance', [PublicAssistanceController::class, 'show'])->name('public.assistance');
+Route::post('p/assistance/sales', [PublicAssistanceController::class, 'store'])
+    ->middleware('throttle:10,1')->name('public.assistance.sales');
+Route::post('p/q/{token}/plate', QrPlateScanController::class)
+    ->middleware('throttle:qr-lead-capture')->name('public.qr.plate');
 
 Route::get('p/q/{token}', [PublicQrLeadController::class, 'show'])->name('public.qr.show');
 Route::post('p/q/{token}/leads', [PublicQrLeadController::class, 'store'])
@@ -65,6 +78,14 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
+        Route::get('reports/leads.csv', [ReportExportController::class, 'leads'])->middleware('staff.access:manage-data-rights')->name('reports.leads.export');
+        Route::get('reports/performance.csv', [ReportExportController::class, 'performance'])->middleware('staff.access:manage-data-rights')->name('reports.performance.export');
+        Route::post('leads/whatsapp', [BulkWhatsAppController::class, 'store'])->middleware('throttle:10,1')->name('leads.whatsapp');
+        Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
+        Route::post('leads/{lead}/order-status', [LeadOrderStatusController::class, 'store'])->name('leads.order-status');
+        Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
+        Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
+        Route::patch('tasks/{task}', [FollowUpTaskController::class, 'update'])->name('tasks.update');
         Route::get('analytics', [ReportingController::class, 'analytics'])->name('analytics');
         Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
         Route::get('performance', [ReportingController::class, 'performance'])->name('performance');

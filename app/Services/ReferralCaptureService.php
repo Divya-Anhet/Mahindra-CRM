@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
 use App\Events\LeadCaptured;
 use App\Models\AuditLog;
@@ -88,6 +89,7 @@ class ReferralCaptureService
                 AuditLog::record(null, $lead, null, ['source' => 'referral', 'referral_id' => $referral->id, 'referrer_lead_id' => $locked->id], action: 'lead.captured');
                 AuditLog::record(null, $grant, null, $grant->only(['lead_id', 'consent_text_id', 'text_version', 'channel']), action: 'consent.granted');
                 app(OperationsNotifications::class)->leadCaptured($lead);
+                app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
                 $this->outbound->queueReferrerNotice($locked, TemplateRegistry::REFERRAL_ACCEPTED, "referral_accepted:{$referral->id}", [
                     'referred_name' => $lead->name,
                 ]);

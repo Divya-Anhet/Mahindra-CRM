@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -16,7 +17,10 @@ class OperationsReportRequest extends FormRequest
             'salesperson_id' => ['nullable', 'integer', 'exists:users,id'],
             'stand_id' => ['nullable', 'integer', 'exists:auto_stands,id'],
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
-            'source' => ['nullable', Rule::in(['qr', 'referral'])],
+            'test_drive_stage' => ['nullable', Rule::in(['confirmed', 'scheduled', 'pending', 'attended'])],
+            'purchase_interest' => ['nullable', Rule::in(['yes', 'no'])],
+            'classification' => ['nullable', Rule::enum(LeadClassification::class)],
+            'source' => ['nullable', Rule::in(['qr', 'general_qr', 'manual', 'website', 'referral'])],
             'query' => ['nullable', 'string', 'max:100'],
         ];
     }
