@@ -23,6 +23,14 @@ class TemplateRegistry
 
     public const TEST_DRIVE_QUESTION = 'test_drive_question';
 
+    public const PURCHASE_INTEREST = 'purchase_interest';
+
+    public const FINANCE_ASSISTANCE = 'finance_assistance';
+
+    public const TEST_DRIVE_FEEDBACK = 'test_drive_feedback';
+
+    public const PURCHASE_UPDATE = 'purchase_update';
+
     public const TEST_DRIVE_SLOT_CHOICE = 'test_drive_slot_choice';
 
     public const TEST_DRIVE_CONFIRMATION = 'test_drive_confirmation';
@@ -96,6 +104,10 @@ class TemplateRegistry
             self::CATALOG_PDF,
             self::CATALOG_IMAGE,
             self::TEST_DRIVE_QUESTION,
+            self::PURCHASE_INTEREST,
+            self::FINANCE_ASSISTANCE,
+            self::TEST_DRIVE_FEEDBACK,
+            self::PURCHASE_UPDATE,
             self::TEST_DRIVE_CONFIRMATION,
             self::DECLINE_THANKS,
             self::BOOKING_REFERRAL,

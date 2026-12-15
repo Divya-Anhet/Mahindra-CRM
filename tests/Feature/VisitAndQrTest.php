@@ -283,10 +283,13 @@ class VisitAndQrTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $leadA->id)
-            ->assertJsonPath('data.0.wa_number', '+919888888801');
+            ->assertJsonPath('data.0.wa_number', '+91********01');
         $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()
-            ->assertJsonPath('data.wa_number', '+919888888801');
+            ->assertJsonPath('data.wa_number', '+91********01');
+        config(['udo.lead_number_visibility' => 'full']);
+        $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()->assertJsonPath('data.wa_number', '+919888888801');
         $this->getJson("/api/v1/leads/{$leadB->id}")->assertNotFound();
+        config(['udo.lead_number_visibility' => 'masked']);
 
         foreach (['visits' => $visitA->id, 'leads' => $leadA->id] as $endpoint => $id) {
             $this->getJson("/api/v1/{$endpoint}?stand_query=peelamedu")

@@ -288,6 +288,18 @@ class OutboundMessageService
         );
     }
 
+    public function queueJourneyMessage(Lead $lead, string $purpose, ?TestDrive $drive = null, ?MessageLog $retryAfter = null): ?MessageLog
+    {
+        return $this->queueSend(
+            lead: $lead,
+            logicalName: $purpose,
+            transitionKey: "journey:{$purpose}:".($drive?->id ?? $lead->id).($retryAfter === null ? '' : ":retry:{$retryAfter->id}"),
+            placeholders: [],
+            allowSession: $purpose !== TemplateRegistry::PURCHASE_UPDATE && $retryAfter?->error_code !== '131047',
+            feedbackDriveId: $drive?->id,
+        );
+    }
+
     public function queueTestDriveConfirmation(Lead $lead, TestDrive $testDrive): ?MessageLog
     {
         $testDrive->loadMissing('showroom');
@@ -318,13 +330,13 @@ class OutboundMessageService
             placeholders: [
                 'driver_name' => $lead->name,
             ],
-            allowSession: $this->templates->managesFirstContactApproval(),
+            allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
         );
     }
 
     public function queueBookingReferral(Lead $lead, int $driveId): void
     {
-        if (! config('udo.referral_after_booking')) {
+        if (! config('udo.referral_after_booking') || config('udo.whatsapp_documented_journey')) {
             return;
         }
 
@@ -333,9 +345,9 @@ class OutboundMessageService
         ], allowSession: true);
     }
 
-    public function queueTestDriveSlots(Lead $lead, string $transitionKey): void
+    public function queueTestDriveSlots(Lead $lead, int $driveId, string $transitionKey): void
     {
-        $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true);
+        $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true, slotDriveId: $driveId);
     }
 
     public function queueReferrerNotice(Lead $referrer, string $template, string $eventKey, array $fields): void
@@ -360,6 +372,8 @@ class OutboundMessageService
         ?LeadStatus $targetStatusOnAccept = null,
         ?int $testDriveId = null,
         ?array $templateOverride = null,
+        ?int $feedbackDriveId = null,
+        ?int $slotDriveId = null,
     ): ?MessageLog {
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
@@ -403,6 +417,8 @@ class OutboundMessageService
                     'logical_template' => $logicalName,
                     'language' => $lead->language,
                     'placeholders' => $placeholders,
+                    ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
+                    ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
                 ],
                 'transition_key' => null,
             ]);
@@ -419,8 +435,11 @@ class OutboundMessageService
             return $existing;
         }
 
+        $bookingConsentId = in_array($logicalName, [TemplateRegistry::TEST_DRIVE_QUESTION, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE], true)
+            ? $lead->consents()->whereNull('withdrawn_at')->max('id')
+            : null;
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -436,6 +455,9 @@ class OutboundMessageService
                         'session_only' => $sessionOnly,
                         'target_status' => $targetStatusOnAccept?->value,
                         'test_drive_id' => $testDriveId,
+                        ...($slotDriveId === null ? [] : ['slot_drive_id' => $slotDriveId]),
+                        ...($bookingConsentId === null ? [] : ['booking_consent_id' => $bookingConsentId]),
+                        ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ],
                     'transition_key' => $transitionKey,
                 ]);

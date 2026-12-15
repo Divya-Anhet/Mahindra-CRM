@@ -24,7 +24,13 @@ class ReenrollStagingLead extends Command
     public function handle(OutboundMessageService $outbound, TemplateRegistry $templates): int
     {
         $reference = trim((string) $this->option('consent-reference'));
-        if (! app()->environment(['local', 'testing']) || ! $this->option('confirm-staging')
+        $isolatedDatabase = match (app()->environment()) {
+            'local' => 'cai_mahindra_udo_dev',
+            'testing' => 'cai_mahindra_udo_test',
+            default => null,
+        };
+        if ($isolatedDatabase === null || DB::connection()->getDatabaseName() !== $isolatedDatabase
+            || ! $this->option('confirm-staging')
             || $reference === '' || strlen($reference) > 150) {
             $this->error('Staging confirmation and a fresh consent reference are required.');
 
@@ -66,9 +72,10 @@ class ReenrollStagingLead extends Command
                     'released_at' => $now->toIso8601String(), 'consent_id' => $consent->id,
                 ], action: 'suppression.released');
 
-                $lead->messageLogs()->where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')->update([
-                    'status' => 'failed', 'error_code' => 'superseded_by_reenrollment', 'error' => null,
-                ]);
+                $lead->messageLogs()->where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')
+                    ->withoutCatalogAuthorization()->update([
+                        'status' => 'failed', 'error_code' => 'superseded_by_reenrollment', 'error' => null,
+                    ]);
                 $lead->update(['status' => LeadStatus::New, 'model_id' => null, 'last_activity_at' => $now]);
                 AuditLog::record(null, $lead, ['status' => LeadStatus::Lost->value], [
                     'status' => LeadStatus::New->value, 'consent_id' => $consent->id, 'reason' => 'staging_reenrollment',

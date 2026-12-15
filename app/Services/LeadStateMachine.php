@@ -82,6 +82,10 @@ class LeadStateMachine
                 default => null,
             };
 
+            if ($target === LeadStatus::Purchased && config('udo.whatsapp_documented_journey')) {
+                app(OutboundMessageService::class)->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+            }
+
             return $locked->refresh();
         }, 3);
     }

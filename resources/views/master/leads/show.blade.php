@@ -20,7 +20,7 @@
         <section class="card" aria-labelledby="lead-details-heading">
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
             <dl class="profile">
-                <div><dt>WhatsApp number</dt><dd>{{ config('udo.lead_number_visibility') === 'full' ? $lead->wa_number : \App\Support\MobileNumber::mask($lead->wa_number) }}</dd></div>
+                <div><dt>WhatsApp number</dt><dd>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</dd></div>
                 <div><dt>Source</dt><dd>{{ $lead->source === 'referral' ? 'Referral' : 'Visit QR' }}</dd></div>
                 <div><dt>Created</dt><dd>{{ \App\Support\DisplayTime::format($lead->created_at) }}</dd></div>
                 <div><dt>Source stand</dt><dd>{{ $lead->stand?->name ?? '—' }}</dd></div>

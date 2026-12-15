@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
+use App\Support\MobileNumber;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -30,9 +32,21 @@ class Lead extends Model
     {
         return [
             'status' => LeadStatus::class,
+            'purchase_interest' => 'boolean',
+            'test_drive_response' => 'boolean',
+            'finance_assistance' => 'boolean',
             'last_activity_at' => 'datetime',
             'anonymized_at' => 'datetime',
         ];
+    }
+
+    public function visibleWhatsAppNumber(?User $viewer): ?string
+    {
+        $mayViewFull = config('udo.lead_number_visibility') === 'full'
+            && ($viewer?->role === StaffRole::Admin
+                || ($viewer?->role === StaffRole::Salesperson && $this->salesperson_id === $viewer->id));
+
+        return $mayViewFull ? $this->wa_number : MobileNumber::mask($this->wa_number);
     }
 
     public function stand(): BelongsTo

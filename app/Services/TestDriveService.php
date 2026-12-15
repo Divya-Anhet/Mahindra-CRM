@@ -32,12 +32,14 @@ class TestDriveService
                 ->lockForUpdate()
                 ->first();
 
-            if ($existing !== null) {
-                return $existing;
+            if ($lockedLead->status === LeadStatus::CatalogSent) {
+                $lockedLead = $this->stateMachine->transition($lockedLead, LeadStatus::TestDriveRequested);
             }
 
-            if ($lockedLead->status === LeadStatus::CatalogSent) {
-                $this->stateMachine->transition($lockedLead, LeadStatus::TestDriveRequested);
+            if ($existing !== null) {
+                $this->preserveConfirmedBooking($lockedLead);
+
+                return $existing;
             }
 
             try {
@@ -66,6 +68,28 @@ class TestDriveService
         }, 3);
     }
 
+    public function preserveConfirmedBooking(Lead $lead): bool
+    {
+        return DB::transaction(function () use ($lead): bool {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if (! in_array($locked->status, [LeadStatus::CatalogSent, LeadStatus::TestDriveRequested], true)) {
+                return false;
+            }
+
+            $existing = $locked->testDrives()->whereNull('attendance')->whereNotNull('showroom_id')->lockForUpdate()->first();
+            if (! in_array($existing?->confirmationMessage?->status, ['sent', 'delivered', 'read'], true)) {
+                return false;
+            }
+
+            if ($locked->status === LeadStatus::CatalogSent) {
+                $locked = $this->stateMachine->transition($locked, LeadStatus::TestDriveRequested);
+            }
+            $this->stateMachine->transition($locked, LeadStatus::TestDriveScheduled, context: ['test_drive_id' => $existing->id]);
+
+            return true;
+        }, 3);
+    }
+
     public function assignOrConfirm(
         TestDrive $testDrive,
         Showroom $showroom,
@@ -82,8 +106,8 @@ class TestDriveService
         }
 
         return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId, $assignedStaffId, $assignStaff): TestDrive {
-            $lockedDrive = TestDrive::lockForUpdate()->findOrFail($testDrive->id);
-            $lockedLead = Lead::lockForUpdate()->findOrFail($lockedDrive->lead_id);
+            $lockedLead = Lead::lockForUpdate()->findOrFail($testDrive->lead_id);
+            $lockedDrive = $lockedLead->testDrives()->lockForUpdate()->findOrFail($testDrive->id);
             $slot = $availableSlotId === null ? null : TestDriveSlot::available()->lockForUpdate()->find($availableSlotId);
             if ($availableSlotId !== null && ($slot === null || $lockedDrive->showroom_id !== null
                 || $slot->showroom_id !== $showroom->id || $slot->date->toDateString() !== $date || $slot->time_slot !== $timeSlot)) {
@@ -195,8 +219,8 @@ class TestDriveService
         }
 
         return DB::transaction(function () use ($testDrive, $attendance, $actor, $notes): TestDrive {
-            $lockedDrive = TestDrive::lockForUpdate()->findOrFail($testDrive->id);
-            $lockedLead = Lead::lockForUpdate()->findOrFail($lockedDrive->lead_id);
+            $lockedLead = Lead::lockForUpdate()->findOrFail($testDrive->lead_id);
+            $lockedDrive = $lockedLead->testDrives()->lockForUpdate()->findOrFail($testDrive->id);
 
             if ($lockedDrive->attendance !== null) {
                 throw ValidationException::withMessages(['attendance' => 'Attendance has already been recorded for this test drive.']);
@@ -243,6 +267,10 @@ class TestDriveService
                 ],
                 action: 'attendance',
             );
+
+            if ($attendance === 'attended' && config('udo.whatsapp_documented_journey')) {
+                $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::TEST_DRIVE_FEEDBACK, $lockedDrive);
+            }
 
             return $lockedDrive->refresh();
         }, 3);

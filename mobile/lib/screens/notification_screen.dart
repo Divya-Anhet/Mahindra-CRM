@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
 import 'lead_detail_screen.dart';
+import 'whatsapp_follow_up_screen.dart';
 
 class NotificationScreen extends StatefulWidget {
   const NotificationScreen({super.key, required this.api, required this.token});
@@ -100,7 +101,27 @@ class _NotificationScreenState extends State<NotificationScreen> {
   Widget build(BuildContext context) {
     final localizations = MaterialLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
+      appBar: AppBar(
+        title: const Text('Notifications'),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final expired = await Navigator.of(context).push<String>(
+                MaterialPageRoute(
+                  builder: (_) => WhatsAppFollowUpScreen(
+                    api: widget.api,
+                    token: widget.token,
+                  ),
+                ),
+              );
+              if (mounted && expired != null) {
+                Navigator.of(this.context).pop(expired);
+              }
+            },
+            child: const Text('Follow-ups'),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: () => _load(refresh: true),
         child: ListView(

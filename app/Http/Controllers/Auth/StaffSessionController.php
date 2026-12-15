@@ -22,6 +22,7 @@ class StaffSessionController extends Controller
     {
         Auth::guard('web')->login($authentication->verify($request->validated(), forWeb: true));
         $request->session()->regenerate();
+        $request->session()->put('staff_auth_mode', 'local-password');
 
         return redirect()->intended(route('dashboard'));
     }

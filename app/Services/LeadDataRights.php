@@ -17,10 +17,11 @@ class LeadDataRights
         AuditLog::record($actor, $lead, null, ['data_access' => 'export'], action: 'lead.data_exported');
 
         return [
-            'lead' => $lead->only(['name', 'wa_number', 'source', 'language', 'status', 'created_at', 'last_activity_at', 'anonymized_at']),
-            'consents' => $lead->consents->map->only(['purpose', 'text_version', 'channel', 'granted_at', 'withdrawn_at']),
+            'lead' => $lead->only(['name', 'wa_number', 'source', 'language', 'status', 'created_at', 'last_activity_at', 'anonymized_at',
+                'purchase_interest', 'test_drive_response', 'finance_assistance']),
+            'consents' => $lead->consents->map->only(['purpose', 'text_version', 'channel', 'granted_at', 'withdrawn_at', 'whatsapp_journey_answers']),
             'test_drives' => $lead->testDrives->map(fn ($drive) => [
-                ...$drive->only(['date', 'time_slot', 'attendance', 'booked_at', 'attended_at']),
+                ...$drive->only(['date', 'time_slot', 'attendance', 'booked_at', 'attended_at', 'feedback_rating', 'feedback_text']),
                 'showroom' => $drive->showroom?->name,
             ]),
             'purchase' => $lead->purchase?->only(['verified_at']),
@@ -53,13 +54,18 @@ class LeadDataRights
             $locked->name = 'Anonymized driver';
             $locked->wa_number = null;
             $locked->anonymized_at = now('UTC');
+            $locked->forceFill(['purchase_interest' => null, 'test_drive_response' => null, 'finance_assistance' => null]);
             $locked->save();
+            $locked->consents()->update(['whatsapp_journey_answers' => null]);
 
+            $locked->messageLogs()->where('status', 'queued')->where('payload_redacted->catalog_dispatch_authorized', true)->update([
+                'status' => 'failed', 'error_code' => 'catalog_dispatch_outcome_unknown', 'error' => null,
+            ]);
             $locked->messageLogs()->where('status', 'queued')->update([
                 'status' => 'failed', 'error_code' => 'data_erasure', 'error' => null,
             ]);
             $locked->messageLogs()->update(['payload_redacted' => '{}', 'error' => null]);
-            $locked->testDrives()->update(['notes' => null]);
+            $locked->testDrives()->update(['notes' => null, 'feedback_rating' => null, 'feedback_text' => null]);
             $locked->purchase()->update(['notes' => null]);
 
             AuditLog::record($actor, $locked, null, ['anonymized_at' => $locked->anonymized_at->toIso8601String()], action: 'lead.anonymized');

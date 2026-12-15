@@ -177,6 +177,28 @@ class UdoApi {
     );
   }
 
+  Future<PaginatedResult<WhatsAppFollowUpTask>> fetchWhatsAppFollowUps(
+    String token, {
+    int page = 1,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'whatsapp-follow-ups',
+      token: token,
+      query: {'page': '$page'},
+    );
+    return _parsePaginated(payload!, WhatsAppFollowUpTask.fromJson);
+  }
+
+  Future<void> completeWhatsAppFollowUp(String token, int id) async {
+    await _request(
+      'POST',
+      'whatsapp-follow-ups/$id/complete',
+      token: token,
+      allowedStatuses: const {HttpStatus.noContent},
+    );
+  }
+
   Future<SalespersonDashboard> fetchDashboard(
     String token, {
     int? standId,

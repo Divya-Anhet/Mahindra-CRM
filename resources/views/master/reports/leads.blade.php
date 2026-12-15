@@ -11,7 +11,7 @@
             <tbody>
                 @forelse($leads as $lead)
                     <tr>
-                        <td data-label="Driver"><a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->wa_number }}</td>
+                        <td data-label="Driver"><a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</td>
                         <td data-label="Source">{{ $lead->source === 'qr' ? 'Visit QR' : 'Referral' }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
                         <td data-label="Staff">{{ $lead->salesperson?->name ?? '—' }}</td>
                         <td data-label="Vehicle and status">{{ $lead->model?->display_name ?? '—' }}<br>{{ ucfirst(str_replace('_', ' ', $lead->status->value)) }}</td>

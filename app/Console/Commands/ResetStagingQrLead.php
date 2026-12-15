@@ -57,6 +57,7 @@ class ResetStagingQrLead extends Command
                 }
 
                 $cancelled = $lead->messageLogs()->where('direction', 'out')->where('status', 'queued')
+                    ->withoutCatalogAuthorization()
                     ->whereNull('provider_id')->update([
                         'status' => 'failed',
                         'error_code' => 'staging_qr_reset',

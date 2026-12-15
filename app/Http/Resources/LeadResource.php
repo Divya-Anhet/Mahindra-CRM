@@ -2,9 +2,7 @@
 
 namespace App\Http\Resources;
 
-use App\Enums\StaffRole;
 use App\Support\DisplayTime;
-use App\Support\MobileNumber;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -13,8 +11,6 @@ class LeadResource extends JsonResource
     public function toArray(Request $request): array
     {
         $user = $request->user();
-        $ownsLead = $user?->role === StaffRole::Salesperson && $this->salesperson_id === $user->id;
-        $showFull = $ownsLead || config('udo.lead_number_visibility') === 'full';
         $consent = $this->whenLoaded('latestConsent', fn () => $this->latestConsent);
         $consentGrantedAt = $consent?->granted_at;
         $latestDrive = $this->whenLoaded('latestTestDrive', fn () => $this->latestTestDrive);
@@ -23,7 +19,7 @@ class LeadResource extends JsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'wa_number' => $showFull ? $this->wa_number : MobileNumber::mask($this->wa_number),
+            'wa_number' => $this->resource->visibleWhatsAppNumber($user),
             'language' => $this->language,
             'source' => $this->source,
             'referrer_name' => $this->whenLoaded('referrer', fn () => $this->referrer?->name),

@@ -10,6 +10,7 @@ class WhatsAppSendResult
         public readonly ?string $failureType = null,
         public readonly ?string $errorCode = null,
         public readonly ?string $errorMessage = null,
+        public readonly bool $outcomeUncertain = false,
     ) {}
 
     public static function accepted(string $providerId): self
@@ -17,13 +18,14 @@ class WhatsAppSendResult
         return new self(accepted: true, providerId: $providerId);
     }
 
-    public static function transientFailure(string $errorCode, string $errorMessage): self
+    public static function transientFailure(string $errorCode, string $errorMessage, bool $outcomeUncertain = false): self
     {
         return new self(
             accepted: false,
             failureType: 'transient',
             errorCode: $errorCode,
             errorMessage: $errorMessage,
+            outcomeUncertain: $outcomeUncertain,
         );
     }
 
