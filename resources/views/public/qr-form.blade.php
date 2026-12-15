@@ -29,6 +29,21 @@
                 required
             />
 
+            @if($stand)
+                <x-ui.select name="stand_id" label="Auto Stand" help="This stand is set by the QR code." disabled>
+                    <option value="{{ $stand->id }}" selected>{{ $stand->name }} ({{ $stand->locality }})</option>
+                </x-ui.select>
+            @else
+                <x-ui.select name="stand_id" label="Auto Stand" help="Choose your stand if you know it.">
+                    <option value="">Select an Auto Stand (optional)</option>
+                    @foreach($stands as $option)
+                        <option value="{{ $option->id }}" @selected((string) old('stand_id') === (string) $option->id)>
+                            {{ $option->name }} ({{ $option->locality }})
+                        </option>
+                    @endforeach
+                </x-ui.select>
+            @endif
+
             <h2>Driver and existing vehicle</h2>
             @foreach(\App\Support\LeadIntakeFields::LABELS as $field => $label)
                 @php($name = 'driver_vehicle_details['.$field.']')

@@ -20,7 +20,7 @@ class CatalogAssetController extends Controller
     {
         $file = $request->file('file');
         $disk = (string) config('udo.catalog_disk', 'local');
-        $extension = $file->getClientOriginalExtension() ?: ($request->validated('file_type') === 'pdf' ? 'pdf' : 'png');
+        $extension = $file->extension();
         $storageKey = "catalog-assets/{$model->id}/".Str::ulid().'.'.strtolower($extension);
 
         Storage::disk($disk)->putFileAs(

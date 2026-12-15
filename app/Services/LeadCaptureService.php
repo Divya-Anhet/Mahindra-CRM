@@ -6,6 +6,7 @@ use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
 use App\Events\LeadCaptured;
 use App\Models\AuditLog;
+use App\Models\AutoStand;
 use App\Models\Consent;
 use App\Models\ConsentText;
 use App\Models\Lead;
@@ -71,6 +72,14 @@ class LeadCaptureService
                     return ['outcome' => 'duplicate_or_suppressed'];
                 }
 
+                $standId = $qrCode->stand_id;
+                if ($standId === null && isset($payload['stand_id'])) {
+                    $standId = AutoStand::where('active', true)->whereKey($payload['stand_id'])->sharedLock()->first(['id'])?->id;
+                    if ($standId === null) {
+                        throw ValidationException::withMessages(['stand_id' => 'Select an active auto stand.']);
+                    }
+                }
+
                 $now = CarbonImmutable::now('UTC');
 
                 $lead = Lead::create([
@@ -79,7 +88,7 @@ class LeadCaptureService
                     'language' => 'en',
                     ...LeadIntakeFields::attributes($payload),
                     'source' => $qrCode->stand_id === null ? 'general_qr' : 'qr',
-                    'stand_id' => $qrCode->stand_id,
+                    'stand_id' => $standId,
                     'salesperson_id' => $qrCode->salesperson_id,
                     'visit_id' => $qrCode->visit_id,
                     'qr_code_id' => $qrCode->id,

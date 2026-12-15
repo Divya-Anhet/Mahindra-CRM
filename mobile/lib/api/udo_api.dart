@@ -392,6 +392,7 @@ class UdoApi {
     int page = 1,
     int? standId,
     String? classification,
+    String? dashboardFilter,
   }) async {
     final payload = await _request(
       'GET',
@@ -401,6 +402,7 @@ class UdoApi {
         'page': '$page',
         if (standId != null) 'stand_id': '$standId',
         'classification': ?classification,
+        'dashboard_filter': ?dashboardFilter,
       },
     );
     return _parsePaginated(payload!, LeadRecord.fromJson);

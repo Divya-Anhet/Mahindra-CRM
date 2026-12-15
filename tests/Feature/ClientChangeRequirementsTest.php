@@ -8,6 +8,7 @@ use App\Events\LeadCaptured;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AppSetting;
 use App\Models\AutoStand;
+use App\Models\CatalogAsset;
 use App\Models\Consent;
 use App\Models\ConsentText;
 use App\Models\FollowUpTask;
@@ -15,6 +16,7 @@ use App\Models\Lead;
 use App\Models\StaffNotification;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Models\VehicleModel;
 use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
 use App\Services\QrTokenService;
@@ -24,6 +26,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -38,7 +41,7 @@ class ClientChangeRequirementsTest extends TestCase
         config(['udo.auth_mode' => 'local-password', 'udo.public_url' => 'https://udo.test', 'udo.whatsapp_driver' => 'fake']);
     }
 
-    public function test_general_qr_keeps_the_stand_unassigned_and_stand_qr_preserves_visit_attribution(): void
+    public function test_public_qr_stand_selection_preserves_token_attribution(): void
     {
         Event::fake([LeadCaptured::class]);
         $seller = $this->staff(StaffRole::Salesperson, '9876543101');
@@ -47,7 +50,29 @@ class ClientChangeRequirementsTest extends TestCase
         Sanctum::actingAs($seller);
 
         $url = $this->postJson('/api/v1/qr/general')->assertCreated()->json('data.qr_url');
-        $this->get($url)->assertOk()->assertDontSee($stand->name);
+        $inactiveStand = AutoStand::create(['name' => 'Inactive stand', 'locality' => 'Test locality', 'auto_count' => 1, 'active' => false]);
+        $otherStand = AutoStand::create(['name' => 'Other active stand', 'locality' => 'Test locality', 'auto_count' => 1, 'active' => true]);
+        $this->get($url)->assertOk()
+            ->assertSee('name="stand_id"', false)
+            ->assertSee('Select an Auto Stand (optional)')
+            ->assertSee($stand->name)
+            ->assertDontSee(' selected', false)
+            ->assertDontSee($inactiveStand->name);
+        $this->postJson($url.'/leads', [
+            'name' => 'Inactive stand submission',
+            'wa_number' => '9876543104',
+            'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+            'stand_id' => $inactiveStand->id,
+        ])->assertUnprocessable()->assertJsonValidationErrors('stand_id');
+        $this->assertDatabaseMissing('leads', ['name' => 'Inactive stand submission']);
+        $this->postJson($url.'/leads', [
+            'name' => 'General QR without selection',
+            'wa_number' => '9876543105',
+            'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+        ])->assertCreated();
+        $this->assertDatabaseHas('leads', ['name' => 'General QR without selection', 'stand_id' => null, 'source' => 'general_qr']);
         $this->postJson($url.'/leads', [
             'name' => 'General QR driver',
             'wa_number' => '9876543102',
@@ -60,7 +85,7 @@ class ClientChangeRequirementsTest extends TestCase
         ])->assertCreated();
         $lead = Lead::where('name', 'General QR driver')->sole();
         $this->assertSame('general_qr', $lead->source);
-        $this->assertNull($lead->stand_id);
+        $this->assertSame($stand->id, $lead->stand_id);
         $this->assertNull($lead->visit_id);
         $this->assertSame($seller->id, $lead->salesperson_id);
         $this->assertTrue($lead->exchange_follow_up);
@@ -69,10 +94,14 @@ class ClientChangeRequirementsTest extends TestCase
 
         $visitId = $this->postJson("/api/v1/stands/{$stand->id}/visits")->assertCreated()->json('data.id');
         $standUrl = $this->postJson("/api/v1/visits/{$visitId}/qr")->assertCreated()->json('data.qr_url');
-        $this->get($standUrl)->assertOk()->assertSee($stand->name);
+        $this->get($standUrl)->assertOk()
+            ->assertSee($stand->name)
+            ->assertSee('value="'.$stand->id.'" selected', false)
+            ->assertDontSee($otherStand->name);
         $this->postJson($standUrl.'/leads', [
             'name' => 'Stand QR driver', 'wa_number' => '9876543103', 'consent' => true,
             'submission_key' => (string) Str::uuid(),
+            'stand_id' => $otherStand->id,
         ])->assertCreated();
         $this->assertDatabaseHas('leads', ['name' => 'Stand QR driver', 'source' => 'qr', 'stand_id' => $stand->id, 'visit_id' => $visitId]);
 
@@ -348,6 +377,43 @@ class ClientChangeRequirementsTest extends TestCase
         $this->post(route('public.qr.plate', $issued['token']), [
             'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
         ], ['Accept' => 'application/json'])->assertGone();
+    }
+
+    public function test_web_catalog_upload_detects_images_and_pdfs_and_keeps_them_private(): void
+    {
+        config(['udo.catalog_disk' => 'local']);
+        Storage::fake('local');
+        $admin = $this->staff(StaffRole::Admin, '9876543170');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543171');
+        $model = VehicleModel::create(['code' => 'TEST-CAT', 'display_name' => 'Test catalog', 'active' => false]);
+        $url = route('admin.models.assets.store', $model);
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=');
+
+        $this->actingAs($admin, 'web')->get(route('admin.models.index'))->assertOk()->assertSee('image/png');
+        $this->post($url, ['language' => 'en', 'version' => 'v1', 'file' => UploadedFile::fake()->createWithContent('catalog.png', $png)])
+            ->assertRedirect(route('admin.models.index'))->assertSessionHasNoErrors();
+
+        $image = CatalogAsset::sole();
+        $this->assertSame('image', $image->file_type);
+        $this->assertSame('image/png', $image->mime);
+        $this->assertStringEndsWith('.png', $image->storage_key);
+        Storage::disk('local')->assertExists($image->storage_key);
+        $preview = route('admin.assets.preview', $image);
+        $this->get($preview)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->actingAs($seller, 'web')->get($preview)->assertRedirect();
+
+        $this->actingAs($admin, 'web')->post($url, [
+            'language' => 'en', 'version' => 'v2',
+            'file' => UploadedFile::fake()->createWithContent('catalog.pdf', "%PDF-1.4\n%%EOF"),
+        ])->assertRedirect(route('admin.models.index'))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('catalog_assets', ['original_name' => 'catalog.pdf', 'file_type' => 'pdf']);
+
+        $plainText = UploadedFile::fake()->createWithContent('plain.txt', 'Plain text');
+        $this->post($url, [
+            'language' => 'en', 'version' => 'v3',
+            'file' => new UploadedFile($plainText->getPathname(), 'renamed.png', 'image/png', UPLOAD_ERR_OK, true),
+        ])->assertSessionHasErrors('file');
+        $this->assertDatabaseMissing('catalog_assets', ['original_name' => 'renamed.png']);
     }
 
     private function staff(StaffRole $role, string $number): User
