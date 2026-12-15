@@ -105,7 +105,7 @@ class InboundMessageHandler
 
                 $journey = config('udo.whatsapp_documented_journey') ? app(WhatsAppJourney::class) : null;
                 if ($journey !== null && $type === 'text') {
-                    $feedback = $journey->feedback($lockedLead, (string) ($payload['text'] ?? ''), $messageAt, $replyTo);
+                    $feedback = $journey->feedback($lockedLead, (string) ($payload['text'] ?? ''), $messageAt, $replyTo, $providerMessageId);
                     if ($feedback !== null) {
                         return $feedback;
                     }
@@ -127,7 +127,7 @@ class InboundMessageHandler
                     }
                 }
 
-                $response = app(WhatsAppCustomerJourney::class)->reply($lockedLead, $this->valueFrom($payload), $providerMessageId);
+                $response = app(WhatsAppCustomerJourney::class)->reply($lockedLead, $this->valueFrom($payload), $providerMessageId, $messageAt, $replyTo);
                 if ($response !== null) {
                     return $response;
                 }
@@ -357,10 +357,13 @@ class InboundMessageHandler
      */
     private function redactPayload(string $type, array $payload): array
     {
+        $replyTo = $payload['reply_to'] ?? null;
+
         return array_filter([
             'type' => $type,
             'button_id' => isset($payload['button_id']) ? (string) $payload['button_id'] : null,
             'list_reply_id' => isset($payload['list_reply_id']) ? (string) $payload['list_reply_id'] : null,
+            'reply_to' => is_string($replyTo) && $replyTo !== '' ? $replyTo : null,
             'keyword' => $this->isStopKeyword($payload) ? 'opt_out' : null,
         ], fn ($value): bool => $value !== null);
     }

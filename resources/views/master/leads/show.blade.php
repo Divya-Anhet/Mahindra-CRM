@@ -218,11 +218,14 @@
                                 } }}</td>
                                 <td data-label="Recorder">
                                     {{ $drive->recordedBy?->name ?? '—' }}
-                                    @if($drive->customer_rating !== null)
-                                        <p>Customer rating {{ $drive->customer_rating }} / 5</p>
-                                    @endif
-                                    @if($drive->customer_feedback)
-                                        <p>{{ $drive->customer_feedback }}</p>
+                                    @if(($driveFeedback = $feedbackByDrive[$drive->id] ?? null) !== null)
+                                        @if($driveFeedback['rating'] !== null)
+                                            <p>Customer rating {{ $driveFeedback['rating'] }} / 5</p>
+                                        @endif
+                                        @if($driveFeedback['comment'])
+                                            <p>{{ $driveFeedback['comment'] }}</p>
+                                        @endif
+                                        <p><small>{{ $driveFeedback['timestamp_known'] ? \App\Support\DisplayTime::format($driveFeedback['feedback_at']) : 'Recorded time unavailable' }}@if(! $driveFeedback['timestamp_known'] && $driveFeedback['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($driveFeedback['recorded_at']) }}@endif</small></p>
                                     @endif
                                 </td>
                             </tr>

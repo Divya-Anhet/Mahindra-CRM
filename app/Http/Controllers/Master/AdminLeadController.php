@@ -7,13 +7,14 @@ use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use App\Models\User;
 use App\Services\ConsentWithdrawalService;
+use App\Services\TestDriveFeedback;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class AdminLeadController extends Controller
 {
-    public function show(Request $request, Lead $lead): View
+    public function show(Request $request, Lead $lead, TestDriveFeedback $feedback): View
     {
         $user = $request->user();
         if ($user->role === StaffRole::ShowroomStaff) {
@@ -49,7 +50,9 @@ class AdminLeadController extends Controller
                 ->orderByDesc('id')->limit(10)->get(['id', 'name'])
             : collect();
 
-        return view('master.leads.show', compact('lead', 'taskManagers', 'plateMatches'));
+        $feedbackByDrive = $feedback->forDrives($lead->testDrives);
+
+        return view('master.leads.show', compact('lead', 'taskManagers', 'plateMatches', 'feedbackByDrive'));
     }
 
     public function withdrawConsent(Request $request, Lead $lead, ConsentWithdrawalService $withdrawals): RedirectResponse

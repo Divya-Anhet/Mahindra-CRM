@@ -123,8 +123,16 @@
                     <p>{{ number_format($ratings['average'], 1) }} / 5 from {{ $ratings['count'] }} ratings</p>
                 @endif
                 <ul>
-                    @foreach($ratings['recent'] as $drive)
-                        <li><a href="{{ route('admin.leads.show', $drive->lead) }}">{{ $drive->lead->name }}</a> · {{ $drive->customer_rating ? $drive->customer_rating.' / 5' : 'Feedback' }} {{ $drive->customer_feedback }}</li>
+                    @foreach($ratings['recent'] as $item)
+                        @php $drive = $item['drive']; @endphp
+                        <li>
+                            <a href="{{ route('admin.leads.show', $drive->lead) }}">{{ $drive->lead->name }}</a>
+                            · {{ $item['rating'] !== null ? $item['rating'].' / 5' : 'Feedback' }}
+                            @if($item['comment'])
+                                {{ $item['comment'] }}
+                            @endif
+                            · <small>{{ $item['timestamp_known'] ? \App\Support\DisplayTime::format($item['feedback_at']) : 'Recorded time unavailable' }}@if(! $item['timestamp_known'] && $item['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($item['recorded_at']) }}@endif</small>
+                        </li>
                     @endforeach
                 </ul>
             @else

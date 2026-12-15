@@ -10,6 +10,7 @@ use App\Http\Resources\TestDriveResource;
 use App\Models\Showroom;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Services\TestDriveFeedback;
 use App\Services\TestDriveService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -17,7 +18,7 @@ use Illuminate\Validation\Rule;
 
 class TestDriveController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, TestDriveFeedback $feedback)
     {
         $user = $request->user();
 
@@ -43,6 +44,8 @@ class TestDriveController extends Controller
             ->orderByDesc('id')
             ->paginate(20)->withQueryString();
 
+        $feedbackByDrive = $feedback->preloadForDrives($drives->getCollection());
+
         if ($request->routeIs('api.*')) {
             return TestDriveResource::collection($drives);
         }
@@ -57,7 +60,7 @@ class TestDriveController extends Controller
             ? User::testDriveAssignees()->with('showroom:id,name')->orderBy('name')->get(['id', 'name', 'role', 'showroom_id'])
             : collect();
 
-        return view('master.test_drives.index', compact('drives', 'showrooms', 'assignees'));
+        return view('master.test_drives.index', compact('drives', 'showrooms', 'assignees', 'feedbackByDrive'));
     }
 
     public function update(TestDriveUpdateRequest $request, TestDrive $testDrive, TestDriveService $service)

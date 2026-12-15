@@ -74,7 +74,18 @@
                                 </div>
                             </td>
                             <td data-label="Assigned staff">{{ $drive->assignedStaff?->name ?? 'Unassigned' }}</td>
-                            <td data-label="Recorder">{{ $drive->recordedBy?->name ?? '—' }}</td>
+                            <td data-label="Recorder">
+                                {{ $drive->recordedBy?->name ?? '—' }}
+                                @if(($driveFeedback = $feedbackByDrive[$drive->id] ?? null) !== null)
+                                    @if($driveFeedback['rating'] !== null)
+                                        <br><small>Feedback {{ $driveFeedback['rating'] }} / 5</small>
+                                    @endif
+                                    @if($driveFeedback['comment'])
+                                        <br><small>{{ $driveFeedback['comment'] }}</small>
+                                    @endif
+                                    <br><small>{{ $driveFeedback['timestamp_known'] ? \App\Support\DisplayTime::format($driveFeedback['feedback_at']) : 'Recorded time unavailable' }}@if(! $driveFeedback['timestamp_known'] && $driveFeedback['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($driveFeedback['recorded_at']) }}@endif</small>
+                                @endif
+                            </td>
                             <td data-label="Actions">
                                 <div>
                                     @if($drive->attendance === null || $drive->attendance === 'no_show')

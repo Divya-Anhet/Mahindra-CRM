@@ -11,6 +11,7 @@ use App\Models\Lead;
 use App\Models\Referral;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Services\TestDriveFeedback;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -100,14 +101,7 @@ class DashboardController extends Controller
             $scopeLeads($query)->whereNull('anonymized_at');
         })->when($rangeStartUtc, fn ($query) => $query->where('due_at', '>=', $rangeStartUtc));
 
-        $feedback = (clone $driveBase)->whereNotNull('feedback_at')
-            ->when($rangeStartUtc, fn ($query) => $query->where('feedback_at', '>=', $rangeStartUtc));
-
-        $ratings = [
-            'count' => (clone $feedback)->whereNotNull('customer_rating')->count(),
-            'average' => (clone $feedback)->avg('customer_rating'),
-            'recent' => (clone $feedback)->with('lead:id,name')->latest('feedback_at')->limit(5)->get(),
-        ];
+        $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 
         $bookingCount = (clone $leadBase)->where(fn ($query) => $query
             ->where(fn ($classified) => $classified->where('classification', LeadClassification::Booked)

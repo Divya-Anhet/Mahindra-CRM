@@ -410,6 +410,61 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
         }
     }
 
+    public function test_concurrent_workers_record_only_one_feedback_and_alert_per_attended_drive(): void
+    {
+        config([
+            'udo.whatsapp_documented_journey' => true,
+            'udo.client_whatsapp_journey' => true,
+            'udo.whatsapp_feedback_alert_below' => 3,
+        ]);
+        $admin = User::create(['name' => 'Concurrent Admin', 'mobile' => '+919876543091', 'role' => StaffRole::Admin, 'active' => true]);
+        $lead = $this->lead('+919876543090');
+        $this->grantConsent($lead);
+        $lead->update(['status' => LeadStatus::TestDriveCompleted]);
+        $drive = $lead->testDrives()->create([
+            'booked_at' => now('UTC')->subMinutes(30),
+            'attendance' => 'attended',
+            'attended_at' => now('UTC')->subMinutes(15),
+        ]);
+        $sentAt = now('UTC')->subMinute();
+        $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'provider_id' => 'wamid.concurrent-doc-fb',
+            'status' => 'delivered', 'sent_at' => $sentAt,
+            'payload_redacted' => ['logical_template' => TemplateRegistry::TEST_DRIVE_FEEDBACK, 'feedback_drive_id' => $drive->id],
+        ]);
+        $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'provider_id' => 'wamid.concurrent-client-fb',
+            'status' => 'delivered', 'sent_at' => $sentAt, 'transition_key' => 'drive:'.$drive->id,
+            'payload_redacted' => ['logical_template' => 'test_drive_feedback_question', 'feedback_drive_id' => $drive->id],
+        ]);
+
+        $worker = $this->worker(<<<'PHP'
+        config(['udo.whatsapp_documented_journey' => true, 'udo.client_whatsapp_journey' => true, 'udo.low_rating_threshold' => 3]);
+        echo app(App\Services\InboundMessageHandler::class)->handle(
+            'concurrent-fb-second', '+919876543090', 'text', ['text' => 'RATING 5'],
+            Carbon\CarbonImmutable::now('UTC')
+        );
+        PHP);
+
+        try {
+            DB::transaction(function () use ($lead, $worker): void {
+                Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
+                $this->startWorker($worker);
+                $this->assertSame('test_drive_feedback_recorded', app(InboundMessageHandler::class)->handle(
+                    'concurrent-fb-first', $lead->wa_number, 'text', ['text' => 'FEEDBACK 1 Late'], CarbonImmutable::now('UTC'),
+                ));
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $this->assertStringContainsString('ignored', $worker->getOutput());
+            $this->assertSame(1, $drive->fresh()->feedback_rating);
+            $this->assertNull($drive->fresh()->customer_rating);
+            $this->assertDatabaseCount('staff_notifications', 1);
+            $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        } finally {
+            $worker->stop();
+        }
+    }
+
     private function lead(string $number = '+919876543099'): Lead
     {
         return Lead::create([

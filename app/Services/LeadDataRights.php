@@ -15,6 +15,8 @@ class LeadDataRights
     {
         $lead->load(['consents', 'testDrives.showroom:id,name,address', 'followUpTasks', 'purchase', 'messageLogs']);
         AuditLog::record($actor, $lead, null, ['data_access' => 'export'], action: 'lead.data_exported');
+        $feedback = app(TestDriveFeedback::class);
+        $resolvedFeedback = $feedback->forDrives($lead->testDrives);
 
         return [
             'lead' => $lead->only([
@@ -26,6 +28,7 @@ class LeadDataRights
             'consents' => $lead->consents->map->only(['purpose', 'text_version', 'channel', 'granted_at', 'withdrawn_at', 'whatsapp_journey_answers']),
             'test_drives' => $lead->testDrives->map(fn ($drive) => [
                 ...$drive->only(['date', 'time_slot', 'attendance', 'booked_at', 'attended_at', 'feedback_rating', 'feedback_text', 'customer_rating', 'customer_feedback', 'feedback_at']),
+                'resolved_feedback' => $feedback->exportAttributes($drive, $resolvedFeedback[$drive->id] ?? null),
                 'showroom' => $drive->showroom?->name,
             ]),
             'follow_up_tasks' => $lead->followUpTasks->map->only(['subject', 'status', 'remarks', 'due_at', 'completed_at']),

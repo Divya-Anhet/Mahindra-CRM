@@ -12,6 +12,7 @@ use App\Models\Referral;
 use App\Models\User;
 use App\Services\BonusService;
 use App\Services\OperationsReport;
+use App\Services\TestDriveFeedback;
 use App\Services\WhatsAppReferralService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -30,12 +31,16 @@ class ReportingController extends Controller
         ]);
     }
 
-    public function lead(Lead $lead)
+    public function lead(Lead $lead, TestDriveFeedback $feedback)
     {
-        return response()->json(['data' => $lead->load([
+        $lead->load([
             'stand:id,name', 'salesperson:id,name', 'referrer:id,name', 'model:id,display_name',
             'consents', 'latestOutboundMessage', 'testDrives', 'referrals.referred:id,name,status',
-        ])]);
+        ]);
+        $resolved = $feedback->forDrives($lead->testDrives);
+        $lead->testDrives->each(fn ($drive) => $drive->setAttribute('resolved_feedback', $feedback->exportAttributes($drive, $resolved[$drive->id] ?? null)));
+
+        return response()->json(['data' => $lead]);
     }
 
     public function analytics(OperationsReportRequest $request, OperationsReport $reports)

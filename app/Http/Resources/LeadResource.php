@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\TestDriveFeedback;
 use App\Support\DisplayTime;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -64,6 +65,7 @@ class LeadResource extends JsonResource
                 'attendance' => $latestDrive->attendance,
                 'booked_at' => $latestDrive->booked_at?->toIso8601String(),
                 'attended_at' => $latestDrive->attended_at?->toIso8601String(),
+                ...app(TestDriveFeedback::class)->apiAttributes($latestDrive),
             ] : null,
             'message_status' => $latestOutbound?->status,
             'message_purpose' => data_get($latestOutbound?->payload_redacted, 'logical_template')

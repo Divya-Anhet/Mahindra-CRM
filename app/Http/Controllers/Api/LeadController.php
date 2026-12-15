@@ -12,6 +12,7 @@ use App\Http\Resources\LeadResource;
 use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Services\LeadCaptureService;
+use App\Services\TestDriveFeedback;
 use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ use Illuminate\Validation\Rule;
 
 class LeadController extends Controller
 {
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request, TestDriveFeedback $feedback): AnonymousResourceCollection
     {
         $filters = $request->validate([
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
@@ -50,6 +51,8 @@ class LeadController extends Controller
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
             ->paginate(20);
+
+        $feedback->preloadForDrives($leads->getCollection()->pluck('latestTestDrive')->filter());
 
         return LeadResource::collection($leads);
     }

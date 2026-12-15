@@ -438,6 +438,12 @@ class OutboundMessageService
             return null;
         }
 
+        $rawTransitionKey = $transitionKey;
+        $activeConsentId = $lead->consents()->whereNull('withdrawn_at')->max('id');
+        if ($feedbackDriveId === null && preg_match('/\Adrive:([1-9][0-9]*)\z/', $rawTransitionKey, $driveMatch)) {
+            $feedbackDriveId = (int) $driveMatch[1];
+        }
+
         $renewal = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
         if ($renewal !== null && ! str_starts_with($transitionKey, 'lead_reenrolled:')) {
             $transitionKey = "renewed:{$renewal}:".hash('sha256', $transitionKey);
@@ -497,7 +503,7 @@ class OutboundMessageService
             ? $lead->consents()->whereNull('withdrawn_at')->max('id')
             : null;
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId, $activeConsentId, $renewal): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -515,6 +521,8 @@ class OutboundMessageService
                         'test_drive_id' => $testDriveId,
                         ...($slotDriveId === null ? [] : ['slot_drive_id' => $slotDriveId]),
                         ...($bookingConsentId === null ? [] : ['booking_consent_id' => $bookingConsentId]),
+                        ...($activeConsentId === null ? [] : ['consent_id' => $activeConsentId]),
+                        ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
                         ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ],
                     'transition_key' => $transitionKey,
