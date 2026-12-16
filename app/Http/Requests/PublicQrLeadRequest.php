@@ -9,6 +9,11 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class PublicQrLeadRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $this->merge(LeadIntakeFields::normalizeInput($this->all()));
+    }
+
     public function rules(): array
     {
         return [

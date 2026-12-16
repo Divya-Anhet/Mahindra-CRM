@@ -29,6 +29,12 @@
                         <option value="{{ $showroom->id }}" @selected((string) old('showroom_id', $user->showroom_id) === (string) $showroom->id)>{{ $showroom->name }}{{ $showroom->active ? '' : ' (inactive)' }}</option>
                     @endforeach
                 </x-ui.select>
+                <x-ui.select name="manager_id" label="Reporting manager" help="Optional for salespeople; receives D+2 task escalations.">
+                    <option value="">Unassigned</option>
+                    @foreach($managers as $manager)
+                        <option value="{{ $manager->id }}" @selected((string) old('manager_id', $user->manager_id) === (string) $manager->id)>{{ $manager->name }} ({{ $manager->role->label() }})</option>
+                    @endforeach
+                </x-ui.select>
                 <div class="span-all">@include('master.status', ['active' => $user->active])</div>
                 @if($localPasswords)
                     <x-ui.input name="password" label="Local password" type="password" autocomplete="new-password" minlength="8" maxlength="72" help="Optional. Use exactly 8 digits or at least 12 characters." />

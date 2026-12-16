@@ -436,10 +436,12 @@ class SalespersonDashboard {
     required this.todayLabel,
     required this.updatedAtIst,
     required this.stands,
+    this.vehicleBrands = const [],
   });
 
   factory SalespersonDashboard.fromJson(Map<String, dynamic> json) {
     final rawStands = json['stands'] as List<dynamic>? ?? const [];
+    final rawBrands = json['vehicle_brands'] as List<dynamic>? ?? const [];
     return SalespersonDashboard(
       standId: (json['stand_id'] as num?)?.toInt(),
       totalLeads: (json['total_leads'] as num?)?.toInt() ?? 0,
@@ -455,6 +457,11 @@ class SalespersonDashboard {
                 DashboardStandOption.fromJson(item as Map<String, dynamic>),
           )
           .toList(growable: false),
+      vehicleBrands: rawBrands
+          .whereType<String>()
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList(growable: false),
     );
   }
 
@@ -467,4 +474,5 @@ class SalespersonDashboard {
   final String todayLabel;
   final String updatedAtIst;
   final List<DashboardStandOption> stands;
+  final List<String> vehicleBrands;
 }

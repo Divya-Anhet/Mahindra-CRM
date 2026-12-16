@@ -42,6 +42,23 @@ class StaffManagement
                     throw ValidationException::withMessages(['showroom_id' => 'Assign showroom staff to a showroom.']);
                 }
 
+                if ($user->role !== StaffRole::Salesperson) {
+                    $user->manager_id = null;
+                }
+
+                if ($user->manager_id !== null) {
+                    if ($user->exists && (int) $user->manager_id === (int) $user->id) {
+                        throw ValidationException::withMessages(['manager_id' => 'A user cannot be assigned as their own manager.']);
+                    }
+
+                    $manager = User::where('active', true)
+                        ->whereIn('role', [StaffRole::Manager->value, StaffRole::Admin->value])
+                        ->find($user->manager_id);
+                    if ($manager === null) {
+                        throw ValidationException::withMessages(['manager_id' => 'Select an active manager or administrator.']);
+                    }
+                }
+
                 $revokeSessions = $user->exists && $user->isDirty(User::SESSION_FIELDS);
                 $after = $user->auditFields();
 

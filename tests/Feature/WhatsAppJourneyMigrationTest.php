@@ -22,7 +22,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
     #[TestWith([4])]
     public function test_migration_command_resumes_after_each_consent_scope_ddl(int $committedSteps): void
     {
-        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 1]));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000400_scope_whatsapp_journey_to_consent')]));
         $lead = Lead::create(['name' => 'Legacy task owner', 'wa_number' => '+919876543097', 'language' => 'en',
             'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]);
         $task = DB::table('whatsapp_follow_up_tasks')->insertGetId(['lead_id' => $lead->id, 'purpose' => 'purchase_interest', 'status' => 'completed']);
@@ -53,7 +53,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
 
     public function test_earlier_journey_migrations_resume_missing_indexes_and_constraints(): void
     {
-        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 4]));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000100_add_whatsapp_journey_responses')]));
         if (! Schema::hasColumn('leads', 'purchase_interest')) {
             Schema::table('leads', fn ($table) => $table->boolean('purchase_interest')->nullable());
         }
@@ -85,7 +85,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
 
     public function test_incompatible_partial_migration_fails_with_an_actionable_diagnostic(): void
     {
-        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 1]));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000400_scope_whatsapp_journey_to_consent')]));
         Schema::table('consents', fn ($table) => $table->string('whatsapp_journey_answers')->nullable());
         try {
             try {
@@ -128,6 +128,11 @@ class WhatsAppJourneyMigrationTest extends TestCase
 
     public function test_rollback_preflight_lists_all_history_before_any_schema_reversal(): void
     {
+        $extraSteps = $this->rollbackStepsThrough('2026_12_15_000400_scope_whatsapp_journey_to_consent') - 1;
+        if ($extraSteps > 0) {
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $extraSteps]));
+        }
+
         DB::beginTransaction();
         try {
             $lead = Lead::create(['name' => 'Mixed journey', 'wa_number' => '+919876543095', 'language' => 'en',
@@ -162,12 +167,15 @@ class WhatsAppJourneyMigrationTest extends TestCase
             $this->assertDatabaseCount('whatsapp_follow_up_tasks', 2);
         } finally {
             DB::rollBack();
+            if ($extraSteps > 0) {
+                Artisan::call('migrate');
+            }
         }
     }
 
     public function test_ec2_staging_upgrade_and_shared_column_rollback_cooperation(): void
     {
-        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_14_000000_add_client_lead_capture_fields')]));
 
         $m1 = require database_path('migrations/2026_12_15_000100_add_whatsapp_journey_responses.php');
         $m2 = require database_path('migrations/2026_12_15_000200_create_pending_whatsapp_statuses.php');
@@ -206,15 +214,15 @@ class WhatsAppJourneyMigrationTest extends TestCase
             $this->assertTrue(Schema::hasColumn('consents', 'whatsapp_journey_answers'));
 
             try {
-                Artisan::call('migrate:rollback', ['--step' => 4]);
+                Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000100_add_whatsapp_journey_responses')]);
                 $this->fail('Journey data must block rollback of 2026_12_15 migrations.');
             } catch (\RuntimeException $e) {
                 $this->assertStringContainsString('test_drive_response', $e->getMessage());
             }
 
             DB::table('leads')->where('id', $leadId)->delete();
-            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 2]));
-            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 5]));
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000300_add_provider_delivery_timestamps')]));
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_14_000000_add_client_lead_capture_fields')]));
             $this->assertTrue(Schema::hasColumn('leads', 'purchase_interest'));
             $this->assertTrue(Schema::hasColumn('leads', 'test_drive_response'));
             $this->assertTrue(Schema::hasColumn('leads', 'finance_assistance'));
@@ -229,7 +237,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
 
     public function test_client_migrations_resume_partial_ddl_and_block_destructive_rollback(): void
     {
-        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_14_000000_add_client_lead_capture_fields')]));
         Schema::table('leads', function ($table): void {
             $table->char('classification', 1)->default('E');
             $table->boolean('purchase_interest')->nullable();
@@ -269,7 +277,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
             ]);
 
             try {
-                Artisan::call('migrate:rollback', ['--step' => 5]);
+                Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_14_000400_add_automation_key_to_follow_up_tasks')]);
                 $this->fail('Populated follow_up_tasks.automation_key must block rollback.');
             } catch (\RuntimeException $e) {
                 $this->assertStringContainsString('automation_key', $e->getMessage());
@@ -278,11 +286,20 @@ class WhatsAppJourneyMigrationTest extends TestCase
             DB::table('follow_up_tasks')->where('lead_id', $leadId)->delete();
             DB::table('leads')->where('id', $leadId)->delete();
             DB::table('users')->where('id', $userId)->delete();
-            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 9]));
+            $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_14_000000_add_client_lead_capture_fields')]));
             $this->assertFalse(Schema::hasColumn('leads', 'classification'));
             $this->assertFalse(Schema::hasTable('follow_up_tasks'));
         } finally {
             Artisan::call('migrate');
         }
+    }
+
+    private function rollbackStepsThrough(string $migration): int
+    {
+        $applied = DB::table('migrations')->orderByDesc('batch')->orderByDesc('migration')->pluck('migration');
+        $index = $applied->search($migration);
+        $this->assertNotFalse($index, "Migration {$migration} is not applied.");
+
+        return $index + 1;
     }
 }

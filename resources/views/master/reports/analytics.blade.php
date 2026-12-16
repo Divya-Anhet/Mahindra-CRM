@@ -9,4 +9,7 @@
     <div class="module-section">
         @include('master.reports.performance')
     </div>
+    <div class="module-section">
+        @include('master.reports.stand_performance')
+    </div>
 @endsection

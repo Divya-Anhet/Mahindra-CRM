@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\StaffRole;
 use App\Models\FollowUpTask;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -11,8 +12,8 @@ class FollowUpTaskRequest extends FormRequest
     public function authorize(): bool
     {
         return $this->isMethod('POST')
-            ? $this->user()->can('view-all-leads-reports')
-            : $this->user()->can('field-capture');
+            ? $this->user()->can('view-team-leads-reports')
+            : ($this->user()->can('field-capture') || $this->user()->can('view-team-leads-reports'));
     }
 
     public function rules(): array
@@ -21,7 +22,7 @@ class FollowUpTaskRequest extends FormRequest
             return [
                 'subject' => ['required', 'string', 'max:120'],
                 'due_at' => ['required', 'date_format:Y-m-d\TH:i'],
-                'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('active', true)->where('role', 'admin')],
+                'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('active', true)->whereIn('role', [StaffRole::Admin->value, StaffRole::Manager->value])],
                 'test_drive_id' => ['nullable', 'integer', Rule::exists('test_drives', 'id')->where('lead_id', $this->route('lead')?->id)],
             ];
         }

@@ -115,7 +115,7 @@
                 </form>
             @endif
 
-            @can('view-all-leads-reports')
+            @can('view-team-leads-reports')
                 @if($lead->salesperson && $lead->anonymized_at === null)
                     <h2 style="margin-block-start: var(--s5);">Assign follow-up task</h2>
                     <form method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">

@@ -10,6 +10,7 @@ use App\Models\VehicleModel;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -48,6 +49,19 @@ class InboundMessageHandler
         }
 
         if ($lead === null) {
+            $chatbot = app(ChatbotFlowService::class);
+            if ($chatbot->whatsappEnabled()) {
+                $strictProvider = (bool) ($payload['provider_event'] ?? false) || config('udo.whatsapp_driver') === 'cloud';
+                if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
+                    return 'ignored';
+                }
+
+                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId);
+                if ($outcome !== 'unknown_lead') {
+                    return $outcome;
+                }
+            }
+
             Log::info('whatsapp.inbound.unknown_lead', [
                 'provider_id' => $providerMessageId,
             ]);
@@ -65,7 +79,8 @@ class InboundMessageHandler
                 // The lead lock serializes its replies. The unique inbound ID index also protects across leads.
                 $duplicate = MessageLog::where('direction', 'in')
                     ->where('provider_id', $providerMessageId)
-                    ->exists();
+                    ->exists()
+                    || Cache::has('wa_bot_msg:'.hash('sha256', $providerMessageId));
 
                 if ($duplicate) {
                     return 'duplicate_provider_id';

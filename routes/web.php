@@ -32,6 +32,10 @@ use Illuminate\Support\Facades\Route;
 Route::get('p/assistance', [PublicAssistanceController::class, 'show'])->name('public.assistance');
 Route::post('p/assistance/sales', [PublicAssistanceController::class, 'store'])
     ->middleware('throttle:10,1')->name('public.assistance.sales');
+Route::post('p/assistance/service', [PublicAssistanceController::class, 'storeServiceCallback'])
+    ->middleware('throttle:10,1')->name('public.assistance.service');
+Route::post('p/assistance/chat', [PublicAssistanceController::class, 'chat'])
+    ->middleware('throttle:20,1')->name('public.assistance.chat');
 Route::post('p/q/{token}/plate', QrPlateScanController::class)
     ->middleware('throttle:qr-lead-capture')->name('public.qr.plate');
 
@@ -76,14 +80,9 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('test-drive-slots/{slot}', [TestDriveSlotController::class, 'update'])->name('test-drive-slots.update');
     });
 
-    Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:view-team-leads-reports')->group(function () {
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
-        Route::get('reports/leads.csv', [ReportExportController::class, 'leads'])->middleware('staff.access:manage-data-rights')->name('reports.leads.export');
-        Route::get('reports/performance.csv', [ReportExportController::class, 'performance'])->middleware('staff.access:manage-data-rights')->name('reports.performance.export');
-        Route::post('leads/whatsapp', [BulkWhatsAppController::class, 'store'])->middleware('throttle:10,1')->name('leads.whatsapp');
         Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
-        Route::post('leads/{lead}/order-status', [LeadOrderStatusController::class, 'store'])->name('leads.order-status');
-        Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
         Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
         Route::patch('tasks/{task}', [FollowUpTaskController::class, 'update'])->name('tasks.update');
         Route::post('whatsapp-follow-ups/{task}/complete', [FollowUpTaskController::class, 'completeWhatsApp'])
@@ -91,6 +90,16 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::get('analytics', [ReportingController::class, 'analytics'])->name('analytics');
         Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
         Route::get('performance', [ReportingController::class, 'performance'])->name('performance');
+    });
+
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
+        Route::get('reports/leads.csv', [ReportExportController::class, 'leads'])->middleware('staff.access:manage-data-rights')->name('reports.leads.export');
+        Route::get('reports/performance.csv', [ReportExportController::class, 'performance'])->middleware('staff.access:manage-data-rights')->name('reports.performance.export');
+        Route::post('leads/whatsapp', [BulkWhatsAppController::class, 'store'])->middleware('throttle:10,1')->name('leads.whatsapp');
+        Route::get('whatsapp-campaigns', [BulkWhatsAppController::class, 'index'])->name('campaigns.index');
+        Route::get('whatsapp-campaigns/{campaign}', [BulkWhatsAppController::class, 'show'])->whereNumber('campaign')->name('campaigns.show');
+        Route::post('leads/{lead}/order-status', [LeadOrderStatusController::class, 'store'])->name('leads.order-status');
+        Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
         Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
     });
 
@@ -107,13 +116,16 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::post('bonuses/{bonus}/reversals', [BonusController::class, 'reverse'])->name('bonuses.reverse');
     });
 
+    Route::prefix('admin')->name('admin.')->middleware('staff.access:view-lead-detail')->group(function () {
+        Route::get('leads/{lead}', [AdminLeadController::class, 'show'])->name('leads.show');
+    });
+
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
         Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
         Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
         Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])
             ->middleware('staff.access:confirm-attendance')
             ->name('test-drives.attendance');
-        Route::get('leads/{lead}', [AdminLeadController::class, 'show'])->name('leads.show');
         Route::post('leads/{lead}/purchase', [LeadPurchaseController::class, 'store'])
             ->middleware('staff.access:mark-purchase')
             ->name('leads.purchase');

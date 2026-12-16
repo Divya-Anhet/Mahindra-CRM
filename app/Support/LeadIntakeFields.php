@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\AppSetting;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class LeadIntakeFields
@@ -57,9 +59,61 @@ class LeadIntakeFields
         return $location;
     }
 
+    /**
+     * @return list<string>
+     */
+    public static function configuredBrands(): array
+    {
+        $configured = Schema::hasTable('app_settings')
+            ? AppSetting::query()->value('vehicle_brands')
+            : null;
+        $raw = is_array($configured) && $configured !== []
+            ? $configured
+            : (array) config('udo.vehicle_brands', []);
+
+        return array_values(array_unique(array_filter(
+            array_map(static fn ($brand): string => is_string($brand) ? trim($brand) : '', $raw),
+            static fn (string $brand): bool => $brand !== '',
+        )));
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public static function normalizeInput(array $input): array
+    {
+        if (! is_array($input['driver_vehicle_details'] ?? null)) {
+            return $input;
+        }
+
+        $details = $input['driver_vehicle_details'];
+        $selectedBrand = is_string($details['brand'] ?? null) ? trim($details['brand']) : null;
+        $otherBrand = is_string($details['brand_other'] ?? null) ? trim($details['brand_other']) : null;
+
+        if ($selectedBrand === '__other__') {
+            $details['brand'] = $otherBrand !== null && $otherBrand !== '' ? $otherBrand : null;
+        } elseif ($selectedBrand !== null) {
+            $details['brand'] = $selectedBrand !== '' ? $selectedBrand : null;
+        }
+
+        unset($details['brand_other']);
+        $input['driver_vehicle_details'] = $details;
+
+        return $input;
+    }
+
     public static function attributes(array $input): array
     {
         $details = array_filter($input['driver_vehicle_details'] ?? [], fn ($value) => $value !== null);
+        if (isset($details['brand']) && is_string($details['brand'])) {
+            $trimmed = trim($details['brand']);
+            if ($trimmed === '') {
+                unset($details['brand']);
+            } else {
+                $details['brand'] = $trimmed;
+            }
+        }
         if (isset($details['registration_number'])) {
             $details['registration_number'] = strtoupper(str_replace([' ', '-'], '', $details['registration_number']));
         }

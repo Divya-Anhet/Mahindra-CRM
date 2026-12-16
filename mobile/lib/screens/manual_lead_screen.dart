@@ -12,12 +12,14 @@ class ManualLeadScreen extends StatefulWidget {
     required this.api,
     required this.token,
     required this.stands,
+    this.vehicleBrands = const [],
     this.lead,
   });
 
   final UdoApi api;
   final String token;
   final List<DashboardStandOption> stands;
+  final List<String> vehicleBrands;
   final LeadRecord? lead;
 
   @override
@@ -33,6 +35,9 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   late String? _location = widget.lead?.locationDescription;
   late int? _standId = widget.lead?.standId;
   late String _followUp = widget.lead?.phoneFollowUpStatus ?? 'pending';
+  static const _otherBrandValue = '__other__';
+  String _selectedBrandChoice = '';
+  String? _otherBrandText;
   bool _saving = false;
   String? _error;
 
@@ -69,6 +74,15 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   void initState() {
     super.initState();
     _details.addAll(widget.lead?.driverVehicleDetails ?? {});
+    final initialBrand = (_details['brand'] as String?)?.trim() ?? '';
+    if (widget.vehicleBrands.isNotEmpty && initialBrand.isNotEmpty) {
+      if (widget.vehicleBrands.contains(initialBrand)) {
+        _selectedBrandChoice = initialBrand;
+      } else {
+        _selectedBrandChoice = _otherBrandValue;
+        _otherBrandText = initialBrand;
+      }
+    }
   }
 
   String _newSubmissionKey() {
@@ -152,6 +166,67 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
           DropdownMenuItem(value: option.key, child: Text(option.value)),
       ],
       onChanged: (value) => _details[field] = value == '' ? null : value,
+    );
+  }
+
+  Widget _brandField() {
+    if (widget.vehicleBrands.isEmpty) {
+      return _field('brand', 'Current vehicle brand');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: UdoTheme.space3,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _selectedBrandChoice,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Current vehicle brand'),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('Select a brand')),
+            for (final brand in widget.vehicleBrands)
+              DropdownMenuItem(value: brand, child: Text(brand)),
+            const DropdownMenuItem(
+              value: _otherBrandValue,
+              child: Text('Other (specify)'),
+            ),
+          ],
+          onChanged: (value) {
+            setState(() {
+              _selectedBrandChoice = value ?? '';
+              if (_selectedBrandChoice == _otherBrandValue) {
+                final text = _otherBrandText?.trim() ?? '';
+                _details['brand'] = text.isEmpty ? null : text;
+              } else {
+                _details['brand'] = _selectedBrandChoice.isEmpty
+                    ? null
+                    : _selectedBrandChoice;
+              }
+            });
+          },
+          onSaved: (value) {
+            final choice = value ?? '';
+            if (choice != _otherBrandValue) {
+              _details['brand'] = choice.isEmpty ? null : choice;
+            }
+          },
+        ),
+        if (_selectedBrandChoice == _otherBrandValue)
+          TextFormField(
+            initialValue: _otherBrandText,
+            decoration: const InputDecoration(
+              labelText: 'Specify vehicle brand',
+              counterText: '',
+            ),
+            maxLength: 100,
+            textInputAction: TextInputAction.next,
+            onChanged: (value) => _otherBrandText = value,
+            onSaved: (value) {
+              final text = value?.trim() ?? '';
+              _details['brand'] = text.isEmpty ? null : text;
+            },
+          ),
+      ],
     );
   }
 
@@ -288,7 +363,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                         'registration_number',
                         'Vehicle registration number',
                       ),
-                      _field('brand', 'Current vehicle brand'),
+                      _brandField(),
                       _field(
                         'vehicle_age',
                         'Existing vehicle age (years)',

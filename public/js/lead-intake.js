@@ -26,6 +26,22 @@ document.querySelectorAll('[data-lead-location]').forEach((location) => {
     });
 });
 
+document.querySelectorAll('[data-brand-select]').forEach((group) => {
+    const select = group.querySelector('select');
+    const otherWrap = group.querySelector('[data-brand-other]');
+    if (!select || !otherWrap) return;
+    const otherInput = otherWrap.querySelector('input');
+    const sync = () => {
+        const isOther = select.value === '__other__';
+        otherWrap.hidden = !isOther;
+        if (otherInput) {
+            otherInput.disabled = !isOther;
+        }
+    };
+    select.addEventListener('change', sync);
+    sync();
+});
+
 document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
     const form = scan.closest('form');
     const photo = scan.querySelector('input[type=file]');

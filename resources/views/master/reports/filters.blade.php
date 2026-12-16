@@ -19,6 +19,7 @@
             <option value="general_qr" @selected(request('source') === 'general_qr')>General QR</option>
             <option value="manual" @selected(request('source') === 'manual')>Manual entry</option>
             <option value="website" @selected(request('source') === 'website')>Website sales enquiry</option>
+            <option value="whatsapp" @selected(request('source') === 'whatsapp')>WhatsApp chatbot</option>
             <option value="referral" @selected(request('source') === 'referral')>Referral</option>
         </x-ui.select>
         <x-ui.select name="status" label="Lead status">

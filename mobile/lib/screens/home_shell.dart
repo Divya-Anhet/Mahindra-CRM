@@ -203,6 +203,7 @@ class _HomeShellState extends State<HomeShell> {
           api: widget.api,
           token: widget.session.token,
           stands: _dashboard?.stands ?? const [],
+          vehicleBrands: _dashboard?.vehicleBrands ?? const [],
         ),
       ),
     );

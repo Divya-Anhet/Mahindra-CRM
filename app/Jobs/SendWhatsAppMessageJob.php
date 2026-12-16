@@ -10,6 +10,7 @@ use App\Models\MessageLog;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
 use App\Models\WhatsAppCampaign;
+use App\Services\ChatbotFlowService;
 use App\Services\LeadStateMachine;
 use App\Services\OperationsNotifications;
 use App\Services\OutboundMessageService;
@@ -21,6 +22,7 @@ use App\Services\WhatsAppReferralService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -31,7 +33,12 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
     public int $tries = 4;
 
-    public function __construct(public readonly int $messageLogId) {}
+    public int $maxExceptions = 4;
+
+    public function __construct(
+        public readonly int $messageLogId,
+        public readonly bool $isBulkCampaign = false,
+    ) {}
 
     /**
      * @return list<int>
@@ -41,9 +48,33 @@ class SendWhatsAppMessageJob implements ShouldQueue
         return [30, 120, 300];
     }
 
+    public function retryUntil(): ?CarbonImmutable
+    {
+        return $this->usesBulkRateLimit() ? CarbonImmutable::now('UTC')->addDay() : null;
+    }
+
     public function middleware(): array
     {
-        return [(new WithoutOverlapping((string) $this->messageLogId))->releaseAfter(15)->expireAfter(80)];
+        $middleware = [
+            (new WithoutOverlapping((string) $this->messageLogId))->releaseAfter(15)->expireAfter(80),
+        ];
+
+        if ($this->isBulkCampaign) {
+            $middleware[] = new RateLimited('whatsapp-bulk');
+        }
+
+        return $middleware;
+    }
+
+    private function usesBulkRateLimit(): bool
+    {
+        if (! $this->isBulkCampaign) {
+            return false;
+        }
+
+        $configured = config('udo.whatsapp_bulk.rate_per_minute');
+
+        return is_numeric($configured) && (int) $configured > 0;
     }
 
     public function handle(
@@ -253,9 +284,13 @@ class SendWhatsAppMessageJob implements ShouldQueue
             return;
         }
 
-        $willRetry = $result->isTransientFailure() && $this->attempts() < $this->tries;
+        $deliveryAttempts = $this->usesBulkRateLimit()
+            ? ((int) ($meta['bulk_delivery_attempts'] ?? 0)) + 1
+            : $this->attempts();
+        $willRetry = $result->isTransientFailure() && $deliveryAttempts < $this->tries;
         $failure = [
             ...$endedDispatch,
+            ...($this->usesBulkRateLimit() ? ['payload_redacted' => array_replace($meta, ['bulk_delivery_attempts' => $deliveryAttempts])] : []),
             'message_type' => $actualType,
             'status' => $willRetry ? 'queued' : 'failed',
             'error_code' => $result->errorCode,
@@ -271,7 +306,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         if ($willRetry) {
             $delays = $this->backoff();
-            $delay = $delays[min($this->attempts() - 1, count($delays) - 1)];
+            $delay = $delays[min(max(0, $deliveryAttempts - 1), count($delays) - 1)];
             $this->release($delay);
 
             return;
@@ -422,21 +457,49 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
     private function sendCustomerSession(WhatsAppGateway $gateway, OutboundMessageService $outbound, Lead $lead, string $action): WhatsAppSendResult
     {
-        if (! config('udo.client_whatsapp_journey') || ! $outbound->hasOpenCustomerWindow($lead)) {
+        $chatbot = app(ChatbotFlowService::class);
+        if (! $chatbot->whatsappEnabled() || ! $outbound->hasOpenCustomerWindow($lead)) {
             return WhatsAppSendResult::permanentFailure('window_closed', 'The customer messaging session is unavailable.');
         }
 
         return match ($action) {
-            'chat_welcome' => $gateway->sendReplyButtons($lead->wa_number, "Welcome to Mahindra! How can we assist you today?\nReply STOP to opt out.", [
+            'chat_welcome' => $gateway->sendReplyButtons($lead->wa_number, $chatbot->welcomeMessage()."\nReply STOP to opt out.", [
                 ['id' => 'chat:sales', 'title' => 'Sales'],
                 ['id' => 'chat:service', 'title' => 'Service'],
             ]),
-            'chat_sales' => $gateway->sendText($lead->wa_number, "Thank you. The sales team will follow up on your enquiry.\nReply STOP to opt out."),
-            'chat_service' => filled(config('udo.service_contact'))
-                ? $gateway->sendText($lead->wa_number, 'Contact Mahindra Service at '.config('udo.service_contact').".\nReply STOP to opt out.")
-                : WhatsAppSendResult::permanentFailure('service_unconfigured', 'Service contact is unavailable.'),
+            'chat_sales' => $gateway->sendText($lead->wa_number, implode("\n", array_filter([
+                $chatbot->salesInfo(),
+                $chatbot->salesContact() !== null ? 'Sales contact: '.$chatbot->salesContact() : null,
+                'Our sales team will follow up on your enquiry.',
+                'Reply STOP to opt out.',
+            ]))),
+            'chat_service' => $this->sendCustomerServiceSession($gateway, $lead, $chatbot),
+            'chat_service_callback' => $gateway->sendText($lead->wa_number, "Mahindra Service has received your callback request.\nReply STOP to opt out."),
             default => WhatsAppSendResult::permanentFailure('unknown_session_action', 'Unknown customer session action.'),
         };
+    }
+
+    private function sendCustomerServiceSession(WhatsAppGateway $gateway, Lead $lead, ChatbotFlowService $chatbot): WhatsAppSendResult
+    {
+        $contact = $chatbot->serviceContact();
+        $assignee = $chatbot->serviceAssignee();
+        if ($contact === null && $assignee === null) {
+            return WhatsAppSendResult::permanentFailure('service_unconfigured', 'Service contact is unavailable.');
+        }
+
+        $lines = array_filter([
+            $contact !== null ? 'Contact Mahindra Service at '.$contact.'.' : null,
+            $assignee !== null ? 'You can also request a callback from the service team.' : null,
+            'Reply STOP to opt out.',
+        ]);
+
+        if ($assignee !== null) {
+            return $gateway->sendReplyButtons($lead->wa_number, implode("\n", $lines), [
+                ['id' => 'chat:service_callback', 'title' => 'Request callback'],
+            ]);
+        }
+
+        return $gateway->sendText($lead->wa_number, implode("\n", $lines));
     }
 
     private function dispatchViaGateway(

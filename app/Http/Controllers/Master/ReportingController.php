@@ -23,11 +23,12 @@ class ReportingController extends Controller
 {
     public function leads(OperationsReportRequest $request, OperationsReport $reports)
     {
-        $leads = $reports->leads($request->validated())->with(['stand:id,name', 'salesperson:id,name', 'referrer:id,name', 'model:id,display_name'])
+        $filters = $this->scopedFilters($request, $request->validated());
+        $leads = $reports->leads($filters)->with(['stand:id,name', 'salesperson:id,name', 'referrer:id,name', 'model:id,display_name'])
             ->latest('id')->paginate(25)->withQueryString();
 
         return $request->routeIs('api.*') ? response()->json($leads) : view('master.reports.leads', [
-            'leads' => $leads, ...$this->filterOptions(),
+            'leads' => $leads, ...$this->filterOptions($request->user()),
         ]);
     }
 
@@ -45,26 +46,27 @@ class ReportingController extends Controller
 
     public function analytics(OperationsReportRequest $request, OperationsReport $reports)
     {
-        $filters = $request->validated();
+        $filters = $this->scopedFilters($request, $request->validated());
 
         return view('master.reports.analytics', [
             'counts' => $this->funnelCounts($reports, $filters),
             'people' => $this->performancePage($reports, $filters),
-            ...$this->filterOptions(),
+            'standPerformance' => $this->standPerformancePage($reports, $filters),
+            ...$this->filterOptions($request->user()),
         ]);
     }
 
     public function funnel(OperationsReportRequest $request, OperationsReport $reports)
     {
         return $request->routeIs('api.*')
-            ? response()->json(['data' => $this->funnelCounts($reports, $request->validated())])
+            ? response()->json(['data' => $this->funnelCounts($reports, $this->scopedFilters($request, $request->validated()))])
             : $this->analytics($request, $reports);
     }
 
     public function performance(OperationsReportRequest $request, OperationsReport $reports)
     {
         return $request->routeIs('api.*')
-            ? response()->json($this->performancePage($reports, $request->validated()))
+            ? response()->json($this->performancePage($reports, $this->scopedFilters($request, $request->validated())))
             : $this->analytics($request, $reports);
     }
 
@@ -120,11 +122,34 @@ class ReportingController extends Controller
         return $reports->performance($filters)->orderBy('name')->paginate(25)->withQueryString();
     }
 
-    private function filterOptions(): array
+    private function standPerformancePage(OperationsReport $reports, array $filters)
     {
+        return $reports->standPerformance($filters)->orderBy('name')->paginate(25, ['*'], 'stand_page')->withQueryString()->fragment('stand-performance');
+    }
+
+    private function filterOptions(?User $viewer = null): array
+    {
+        $salespeopleQuery = $viewer?->role === StaffRole::Manager
+            ? User::where('manager_id', $viewer->id)
+            : User::whereIn('role', [StaffRole::Salesperson, StaffRole::Admin]);
+
         return [
-            'salespeople' => User::whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])->orderBy('name')->get(['id', 'name']),
+            'salespeople' => $salespeopleQuery->orderBy('name')->get(['id', 'name']),
             'stands' => AutoStand::orderBy('name')->get(['id', 'name']),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function scopedFilters(Request $request, array $filters): array
+    {
+        $user = $request->user();
+        if ($user?->role === StaffRole::Manager) {
+            $filters['team_salesperson_ids'] = $user->teamMembers()->pluck('id')->all();
+        }
+
+        return $filters;
     }
 }

@@ -23,6 +23,13 @@ class FollowUpTasks
     {
         return DB::transaction(function () use ($lead, $actor, $input): FollowUpTask {
             $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($actor->role === StaffRole::Manager) {
+                abort_unless($locked->salesperson?->manager_id === $actor->id, 404);
+                if (isset($input['manager_id']) && (int) $input['manager_id'] !== $actor->id) {
+                    throw ValidationException::withMessages(['manager_id' => 'Managers can assign escalations only to themselves.']);
+                }
+                $input['manager_id'] ??= $actor->id;
+            }
             abort_if($locked->anonymized_at !== null, 409);
             if ($locked->salesperson_id === null || ! $locked->salesperson?->active) {
                 throw ValidationException::withMessages(['subject' => 'This lead needs an active salesperson.']);
@@ -67,8 +74,7 @@ class FollowUpTasks
                 return;
             }
 
-            $managerId = User::where('active', true)->where('role', StaffRole::Admin)
-                ->whereKey((int) config('udo.follow_up_automation.manager_id'))->value('id');
+            $managerId = $this->resolveManagerId($assignee);
             $key = $trigger->value.($drive === null ? '' : ':'.$drive->id);
             $task = $locked->followUpTasks()->firstOrCreate(['automation_key' => $key], [
                 'salesperson_id' => $assignee->id,
@@ -89,7 +95,9 @@ class FollowUpTasks
     {
         return DB::transaction(function () use ($task, $actor, $input): FollowUpTask {
             $locked = FollowUpTask::lockForUpdate()->findOrFail($task->id);
-            abort_unless($actor->can('view-all-leads-reports') || $locked->salesperson_id === $actor->id, 404);
+            $canManageTeamTask = $actor->role === StaffRole::Manager
+                && ($locked->manager_id === $actor->id || $locked->salesperson?->manager_id === $actor->id);
+            abort_unless($actor->can('view-all-leads-reports') || $canManageTeamTask || $locked->salesperson_id === $actor->id, 404);
             abort_if($locked->lead->anonymized_at !== null, 409);
             $before = $this->state($locked);
             $locked->status = $input['status'];
@@ -112,7 +120,7 @@ class FollowUpTasks
         FollowUpTask::open()->where('due_at', '<=', now('UTC')->subMinutes($dayOneMinutes))
             ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
             ->where(fn ($query) => $query->whereNull('reminded_at')->orWhere(fn ($escalations) => $escalations
-                ->whereNull('escalated_at')->whereNotNull('manager_id')->where('due_at', '<=', now('UTC')->subMinutes($dayTwoMinutes))))
+                ->whereNull('escalated_at')->where('due_at', '<=', now('UTC')->subMinutes($dayTwoMinutes))))
             ->eachById(function (FollowUpTask $task) use ($dayOneMinutes, $dayTwoMinutes): void {
                 DB::transaction(function () use ($task, $dayOneMinutes, $dayTwoMinutes): void {
                     $locked = FollowUpTask::open()->lockForUpdate()->find($task->id);
@@ -138,15 +146,43 @@ class FollowUpTasks
         if ($task->escalated_at !== null) {
             return true;
         }
-        if (! $task->manager?->active) {
+        $managerId = $task->manager_id ?? $this->resolveManagerId($task->salesperson);
+        $manager = $managerId === null ? null : User::where('active', true)
+            ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
+            ->find($managerId);
+        if ($manager === null) {
             return false;
         }
 
-        $task->update(['escalated_at' => now('UTC'), 'escalation_trigger' => $actor === null ? 'd2' : 'manual']);
-        $this->notifications->followUp($task, $task->manager_id, 'task_escalated', 'Salesperson follow-up escalated');
+        $task->update([
+            'manager_id' => $manager->id,
+            'escalated_at' => now('UTC'),
+            'escalation_trigger' => $actor === null ? 'd2' : 'manual',
+        ]);
+        $this->notifications->followUp($task, $manager->id, 'task_escalated', 'Salesperson follow-up escalated');
         AuditLog::record($actor, $task, null, $this->state($task), action: 'follow_up.escalated');
 
         return true;
+    }
+
+    private function resolveManagerId(?User $salesperson): ?int
+    {
+        $assignedManagerId = $salesperson?->manager_id;
+        if ($assignedManagerId !== null) {
+            $assigned = User::where('active', true)
+                ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
+                ->whereKey($assignedManagerId)
+                ->value('id');
+            if ($assigned !== null) {
+                return (int) $assigned;
+            }
+        }
+
+        $fallbackId = (int) config('udo.follow_up_automation.manager_id');
+
+        return $fallbackId > 0
+            ? User::where('active', true)->whereIn('role', [StaffRole::Manager, StaffRole::Admin])->whereKey($fallbackId)->value('id')
+            : null;
     }
 
     public function completeWhatsAppTask(int $taskId, User $actor, bool $allowAdmin = false): WhatsAppFollowUpTask
@@ -156,9 +192,10 @@ class FollowUpTasks
             $lead = Lead::lockForUpdate()->findOrFail($entry->lead_id);
             $isOwner = $entry->assigned_staff_id === $actor->id && $lead->salesperson_id === $actor->id;
             $isAdmin = $allowAdmin && $actor->can('view-all-leads-reports');
+            $isManager = $allowAdmin && $actor->role === StaffRole::Manager && $lead->salesperson?->manager_id === $actor->id;
 
             if ($allowAdmin) {
-                abort_unless($isAdmin || $isOwner, 404);
+                abort_unless($isAdmin || $isManager || $isOwner, 404);
                 abort_if($lead->anonymized_at !== null, 409);
             } else {
                 abort_unless($isOwner && $lead->anonymized_at === null, 404);

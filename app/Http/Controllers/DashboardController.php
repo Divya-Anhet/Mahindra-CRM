@@ -23,8 +23,8 @@ class DashboardController extends Controller
     {
         $user = $request->user();
 
-        if ($user->can('manage-master-data') || $user->can('view-all-leads-reports')) {
-            return view('dashboard', $this->adminMetrics($request));
+        if ($user->can('manage-master-data') || $user->can('view-team-leads-reports')) {
+            return view('dashboard', $this->adminMetrics($request, $user));
         }
 
         if ($user->can('manage-test-drives')) {
@@ -37,10 +37,12 @@ class DashboardController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function adminMetrics(Request $request): array
+    private function adminMetrics(Request $request, User $actor): array
     {
         $tz = (string) config('udo.display_timezone', 'Asia/Kolkata');
         $nowLocal = CarbonImmutable::now($tz);
+        $isManager = $actor->role === StaffRole::Manager;
+        $teamIds = $isManager ? $actor->teamMembers()->pluck('id')->all() : null;
 
         $range = $request->string('range')->toString();
         if (! in_array($range, ['today', '7d', '30d', 'all'], true)) {
@@ -59,6 +61,7 @@ class DashboardController extends Controller
         };
 
         $scopeLeads = fn ($query) => $query
+            ->when($teamIds !== null, fn ($q) => $q->whereIn('salesperson_id', $teamIds ?: [-1]))
             ->when($standId, fn ($q) => $q->where('stand_id', $standId))
             ->when($salespersonId, fn ($q) => $q->where('salesperson_id', $salespersonId))
             ->when($classification, fn ($q) => $q->where('classification', $classification));
@@ -94,12 +97,17 @@ class DashboardController extends Controller
         $totalReferrals = Referral::query()
             ->where('status', 'accepted')
             ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
-            ->when($standId || $salespersonId || $classification, fn ($q) => $q->whereHas('referred', $scopeLeads))
+            ->when($teamIds !== null || $standId || $salespersonId || $classification, fn ($q) => $q->whereHas('referred', $scopeLeads))
             ->count();
 
-        $pendingTasks = FollowUpTask::open()->whereHas('lead', function ($query) use ($scopeLeads): void {
-            $scopeLeads($query)->whereNull('anonymized_at');
-        })->when($rangeStartUtc, fn ($query) => $query->where('due_at', '>=', $rangeStartUtc));
+        $pendingTasks = FollowUpTask::open()
+            ->whereHas('lead', function ($query) use ($scopeLeads): void {
+                $scopeLeads($query)->whereNull('anonymized_at');
+            })
+            ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
+                ->where('manager_id', $actor->id)
+                ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
+            ->when($rangeStartUtc, fn ($query) => $query->where('due_at', '>=', $rangeStartUtc));
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 
@@ -146,7 +154,8 @@ class DashboardController extends Controller
 
         // Top 5 Salesperson Performance
         $topSalespeople = User::query()
-            ->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+            ->when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),
+                fn ($q) => $q->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin]))
             ->where('active', true)
             ->when($salespersonId, fn ($q) => $q->where('id', $salespersonId))
             ->withCount([
@@ -183,7 +192,8 @@ class DashboardController extends Controller
             ->where('active', true)
             ->when($standId, fn ($q) => $q->where('id', $standId))
             ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $salespersonId, $classification): void {
+                'leads as leads_count' => function ($q) use ($rangeStartUtc, $salespersonId, $classification, $teamIds): void {
+                    $q->when($teamIds !== null, fn ($r) => $r->whereIn('salesperson_id', $teamIds ?: [-1]));
                     $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
                         ->when($salespersonId, fn ($sq) => $sq->where('salesperson_id', $salespersonId));
@@ -231,7 +241,8 @@ class DashboardController extends Controller
             ],
             'filterOptions' => [
                 'stands' => AutoStand::where('active', true)->orderBy('name')->get(['id', 'name']),
-                'salespeople' => User::whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+                'salespeople' => User::when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),
+                    fn ($q) => $q->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin]))
                     ->where('active', true)
                     ->orderBy('name')
                     ->get(['id', 'name']),

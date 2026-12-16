@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\StaffRole;
+use App\Models\AutoStand;
 use App\Models\Lead;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -34,12 +35,17 @@ class OperationsReport
             $leads->where(fn (Builder $query) => $query->whereLike('name', $term)->orWhereLike('wa_number', $term));
         }
 
+        if (isset($filters['team_salesperson_ids'])) {
+            $leads->whereIn('salesperson_id', $filters['team_salesperson_ids'] ?: [-1]);
+        }
+
         return $this->within($leads, 'created_at', $filters);
     }
 
     public function performance(array $filters): Builder
     {
         return User::select(['id', 'name', 'active'])->where('role', StaffRole::Salesperson)
+            ->when(isset($filters['team_salesperson_ids']), fn (Builder $query) => $query->whereIn('id', $filters['team_salesperson_ids'] ?: [-1]))
             ->when($filters['salesperson_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
             ->withCount([
                 'visits' => fn (Builder $query) => $this->within($this->forStand($query, $filters), 'started_at', $filters),
@@ -54,9 +60,34 @@ class OperationsReport
             ]);
     }
 
+    public function standPerformance(array $filters): Builder
+    {
+        return AutoStand::select(['id', 'name', 'locality', 'active'])
+            ->when($filters['stand_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
+            ->withCount([
+                'visits' => fn (Builder $query) => $this->within($this->forStaff($query, $filters), 'started_at', $filters),
+                'leads' => fn (Builder $query) => $this->within($this->forStaff($query, $filters), 'created_at', $filters),
+                'leads as referred_count' => fn (Builder $query) => $this->within($this->forStaff($query, $filters)->where('source', 'referral'), 'created_at', $filters),
+                'leads as booked_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('testDrives.confirmationMessage',
+                    fn (Builder $message) => $this->within($message->whereNotNull('sent_at'), 'sent_at', $filters)),
+                'leads as attended_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('testDrives',
+                    fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
+                'leads as purchased_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('purchase',
+                    fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
+            ]);
+    }
+
     private function forStand(Builder $query, array $filters): Builder
     {
         return $query->when(isset($filters['stand_id']), fn (Builder $records) => $records->where('stand_id', $filters['stand_id']))
+            ->when(isset($filters['classification']) && $query->getModel() instanceof Lead,
+                fn (Builder $records) => $records->where('classification', $filters['classification']));
+    }
+
+    private function forStaff(Builder $query, array $filters): Builder
+    {
+        return $query->when(isset($filters['team_salesperson_ids']), fn (Builder $records) => $records->whereIn('salesperson_id', $filters['team_salesperson_ids'] ?: [-1]))
+            ->when(isset($filters['salesperson_id']), fn (Builder $records) => $records->where('salesperson_id', $filters['salesperson_id']))
             ->when(isset($filters['classification']) && $query->getModel() instanceof Lead,
                 fn (Builder $records) => $records->where('classification', $filters['classification']));
     }

@@ -59,7 +59,13 @@ class OperationsNotifications
 
     public function lowTestDriveRating(Lead $lead, TestDrive $drive): void
     {
-        foreach ($this->activeAdminIds() as $id) {
+        $recipients = $this->activeAdminIds();
+        $managerId = $lead->salesperson?->manager_id;
+        if ($managerId !== null && User::where('active', true)->whereIn('role', [StaffRole::Manager, StaffRole::Admin])->whereKey($managerId)->exists()) {
+            $recipients = $recipients->push($managerId);
+        }
+
+        foreach ($recipients->filter()->unique() as $id) {
             $this->write($id, 'low_test_drive_rating', 'Low test drive rating', "low_test_drive_rating:{$drive->id}", $lead->id, $drive->id);
         }
     }
@@ -76,13 +82,25 @@ class OperationsNotifications
         $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
     }
 
+    public function serviceCallback(User $assignee, string $channel, string $eventKey, ?Lead $lead = null): void
+    {
+        if (! $assignee->active) {
+            return;
+        }
+
+        $subject = $channel === 'whatsapp'
+            ? 'Service callback requested via WhatsApp'
+            : 'Service callback requested via website';
+        $this->write($assignee->id, 'service_callback', $subject, $eventKey, $lead?->id);
+    }
+
     /** @return Collection<int, int> */
     private function activeAdminIds(): Collection
     {
         return User::where('role', StaffRole::Admin)->where('active', true)->pluck('id');
     }
 
-    private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void
+    private function write(int $userId, string $type, string $subject, string $key, ?int $leadId = null, ?int $driveId = null): void
     {
         if ($driveId !== null && in_array($type, ['low_test_drive_rating', 'test_drive_feedback_alert'], true)) {
             $alreadyAlerted = StaffNotification::where('user_id', $userId)

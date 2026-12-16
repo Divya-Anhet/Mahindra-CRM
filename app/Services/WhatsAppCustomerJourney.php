@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\FollowUpTask;
@@ -27,7 +28,9 @@ class WhatsAppCustomerJourney
         ?string $replyTo = null,
         bool $providerEvent = false,
     ): ?string {
-        if (! config('udo.client_whatsapp_journey')) {
+        $chatbot = app(ChatbotFlowService::class);
+        $clientJourney = (bool) config('udo.client_whatsapp_journey');
+        if (! $clientJourney && ! $chatbot->whatsappEnabled()) {
             return null;
         }
         $strictProvider = $providerEvent || config('udo.whatsapp_driver') === 'cloud';
@@ -36,7 +39,7 @@ class WhatsAppCustomerJourney
         }
         $key = hash('sha256', $providerId);
 
-        if (preg_match('/\A(purchase_interest|finance_assistance|booking_response):(yes|no)\z/', $input, $match)) {
+        if ($clientJourney && preg_match('/\A(purchase_interest|finance_assistance|booking_response):(yes|no)\z/', $input, $match)) {
             [, $field, $value] = $match;
             if ($lead->status === LeadStatus::Purchased) {
                 return null;
@@ -95,23 +98,39 @@ class WhatsAppCustomerJourney
 
         $hasRating = preg_match('/\A(?:rate:|rating\s+)([1-5])(?:\s+(.{1,1000}))?\z/isu', $input, $match) === 1;
         $hasReview = preg_match('/\A(negative feedback|review)\s+(.{1,1000})\z/isu', $input, $review) === 1;
-        if ($hasRating || $hasReview) {
+        if ($clientJourney && ($hasRating || $hasReview)) {
             return $this->handleFeedback($lead, $providerId, $receivedAt, $replyTo, $hasRating, $hasReview, $match ?? [], $review ?? []);
         }
 
-        if (in_array(strtolower($input), ['hi', 'hello'], true)) {
+        if (! $chatbot->whatsappEnabled()) {
+            return null;
+        }
+
+        if (in_array(strtolower(trim($input)), ['hi', 'hello'], true)) {
             return $this->outbound->queueCustomerSession($lead, 'chat_welcome', $key) ? 'chat_welcome_queued' : null;
         }
         if ($input === 'chat:sales') {
-            $this->notifications->customerResponse($lead, $lead->salesperson_id, 'chat_sales', 'Customer asked to speak to Sales', $key);
+            $recipient = $lead->salesperson_id ?? $chatbot->salesAssignee()?->id;
+            $this->notifications->customerResponse($lead, $recipient, 'chat_sales', 'Customer asked to speak to Sales', $key);
             $this->outbound->queueCustomerSession($lead, 'chat_sales', $key);
 
             return 'chat_sales_requested';
         }
-        if ($input === 'chat:service' && filled(config('udo.service_contact'))) {
+        if ($input === 'chat:service' && ($chatbot->serviceContact() !== null || $chatbot->serviceAssignee() !== null)) {
             $this->outbound->queueCustomerSession($lead, 'chat_service', $key);
 
             return 'chat_service_requested';
+        }
+        if ($input === 'chat:service_callback' && $chatbot->serviceAssignee() !== null) {
+            $chatbot->captureServiceCallback([
+                'name' => $lead->name,
+                'wa_number' => $lead->wa_number,
+                'submission_key' => $chatbot->deterministicUuid($providerId),
+                'phone_contact_requested' => true,
+            ], channel: 'whatsapp', existingLead: $lead);
+            $this->outbound->queueCustomerSession($lead, 'chat_service_callback', $key);
+
+            return 'chat_service_callback_requested';
         }
 
         return null;
@@ -194,7 +213,11 @@ class WhatsAppCustomerJourney
         ], action: 'test_drive.customer_feedback');
 
         $threshold = (int) config('udo.low_rating_threshold');
+        $assignedManagerId = $lead->salesperson?->manager?->active && in_array($lead->salesperson->manager->role, [StaffRole::Manager, StaffRole::Admin], true)
+            ? $lead->salesperson->manager_id
+            : null;
         $manager = FollowUpTask::where('test_drive_id', $drive->id)->whereNotNull('manager_id')->latest('id')->value('manager_id')
+            ?? $assignedManagerId
             ?? ((int) config('udo.feedback_manager_id') ?: null);
         if ($negative || ($rating !== null && $threshold >= 1 && $threshold <= 5 && $rating <= $threshold)) {
             $this->notifications->customerResponse($lead, $manager, 'test_drive_feedback_alert', 'Test-drive feedback needs review', 'drive:'.$drive->id, $drive->id);

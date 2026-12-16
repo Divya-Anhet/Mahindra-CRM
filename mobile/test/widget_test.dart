@@ -1072,4 +1072,51 @@ void main() {
     expect(UdoApi.normalizeStaffMobile('1234567890'), isNull);
     expect(UdoApi.normalizeStaffMobile(''), isNull);
   });
+
+  testWidgets(
+    'supports configured vehicle brand dropdown and preserves historical unlisted brands',
+    (tester) async {
+      final api = FakeUdoApi();
+      final legacyLead = LeadRecord.fromJson({
+        'id': 44,
+        'name': 'Historical Driver',
+        'wa_number': '+919876543299',
+        'source': 'manual',
+        'status': 'new',
+        'driver_vehicle_details': {'brand': 'Legacy Unlisted Brand'},
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UdoTheme.light(),
+          home: ManualLeadScreen(
+            api: api,
+            token: 'test-token',
+            stands: const [
+              DashboardStandOption(
+                id: 1,
+                name: 'Marathahalli Auto Stand',
+                locality: 'Marathahalli',
+              ),
+            ],
+            vehicleBrands: const ['Bajaj', 'Piaggio'],
+            lead: legacyLead,
+          ),
+        ),
+      );
+
+      expect(find.text('Other (specify)'), findsOneWidget);
+      expect(find.text('Legacy Unlisted Brand'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Save lead'));
+      await tester.tap(find.text('Save lead'));
+      await tester.pumpAndSettle();
+
+      expect(
+        (api.submittedLead?['driver_vehicle_details']
+            as Map<String, dynamic>?)?['brand'],
+        'Legacy Unlisted Brand',
+      );
+    },
+  );
 }

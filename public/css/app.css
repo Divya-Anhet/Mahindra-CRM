@@ -329,6 +329,15 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
 .consent-meta { font-size: .875rem; color: var(--muted); }
 .checkbox-row { display: flex; align-items: flex-start; gap: var(--s3); min-height: 2.75rem; padding-block: .2rem; cursor: pointer; font-weight: 600; }
 .checkbox-row input[type="checkbox"] { flex: 0 0 auto; width: 1.375rem; height: 1.375rem; min-height: 0; margin: .15rem 0 0; accent-color: var(--accent); cursor: pointer; }
+.chatbot-widget { display: grid; gap: var(--s3); margin-block-end: var(--s4); }
+.chatbot-log { display: grid; gap: var(--s2); max-height: 22rem; overflow-y: auto; padding: var(--s3); border: 1px solid var(--line); border-radius: .55rem; background: var(--canvas); }
+.chatbot-msg { max-width: 85%; padding: .6rem .85rem; border-radius: .55rem; font-size: .94rem; line-height: 1.4; white-space: pre-line; }
+.chatbot-msg--bot { justify-self: start; background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+.chatbot-msg--user { justify-self: end; background: var(--accent); color: #fff; }
+.chatbot-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.chatbot-form { padding: var(--s3); border: 1px solid var(--line); border-radius: .55rem; background: var(--canvas); }
+.chatbot-fallback { margin-top: var(--s3); }
+.chatbot-fallback__section { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
 
 @media (max-width: 58rem) {
     .app-shell { height: auto; min-height: 100vh; overflow: visible; grid-template-columns: minmax(0, 1fr); }

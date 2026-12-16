@@ -8,6 +8,7 @@ use App\Models\AutoStand;
 use App\Models\Lead;
 use App\Models\Referral;
 use App\Models\TestDrive;
+use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -80,6 +81,7 @@ class SalespersonDashboardController extends Controller
                 'today_label' => 'Today, '.$nowLocal->format('d M Y'),
                 'updated_at_ist' => $nowLocal->format('h:i A'),
                 'stands' => $stands,
+                'vehicle_brands' => LeadIntakeFields::configuredBrands(),
             ],
         ]);
     }

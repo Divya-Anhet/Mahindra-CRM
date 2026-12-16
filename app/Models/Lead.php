@@ -164,6 +164,7 @@ class Lead extends Model
         return match ($this->source) {
             'manual' => 'Manual entry',
             'website' => 'Website sales enquiry',
+            'whatsapp' => 'WhatsApp chatbot',
             'general_qr' => 'General QR',
             'referral' => 'Referral',
             default => 'Visit QR',

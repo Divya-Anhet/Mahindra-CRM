@@ -20,6 +20,8 @@ class AdminLeadController extends Controller
         if ($user->role === StaffRole::ShowroomStaff) {
             $belongsToShowroom = $lead->testDrives()->where('showroom_id', $user->showroom_id)->exists();
             abort_if(! $belongsToShowroom, 404);
+        } elseif ($user->role === StaffRole::Manager) {
+            abort_unless($lead->salesperson?->manager_id === $user->id, 404);
         }
 
         $lead->load([
@@ -44,14 +46,17 @@ class AdminLeadController extends Controller
             'statusHistory.actor:id,name',
         ]);
 
-        $taskManagers = $user->can('view-all-leads-reports')
-            ? User::where('role', StaffRole::Admin)->where('active', true)->orderBy('name')->get(['id', 'name'])
-            : collect();
+        $taskManagers = $user->role === StaffRole::Manager
+            ? User::whereKey($user->id)->get(['id', 'name'])
+            : ($user->can('view-all-leads-reports')
+                ? User::whereIn('role', [StaffRole::Admin, StaffRole::Manager])->where('active', true)->orderBy('name')->get(['id', 'name'])
+                : collect());
 
         $plate = $lead->driver_vehicle_details['registration_number'] ?? null;
-        $plateMatches = $user->can('view-all-leads-reports') && filled($plate)
+        $plateMatches = $user->can('view-team-leads-reports') && filled($plate)
             ? Lead::where('id', '!=', $lead->id)->whereNull('anonymized_at')
                 ->where('driver_vehicle_details->registration_number', $plate)
+                ->when($user->role === StaffRole::Manager, fn ($query) => $query->whereIn('salesperson_id', $user->teamMembers()->pluck('id')->all() ?: [-1]))
                 ->orderByDesc('id')->limit(10)->get(['id', 'name'])
             : collect();
 

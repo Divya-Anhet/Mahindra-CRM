@@ -3,7 +3,12 @@
 @section('title', 'Leads')
 
 @section('content')
-    <div class="page-heading"><h1>Leads</h1></div>
+    <div class="page-heading">
+        <h1>Leads</h1>
+        @can('view-all-leads-reports')
+            <a class="btn btn-outline" href="{{ route('admin.campaigns.index') }}">Campaign history</a>
+        @endcan
+    </div>
     @include('master.reports.filters')
     @if(config('udo.whatsapp_bulk.enabled'))
         <form id="lead-whatsapp" class="card filter-grid" method="POST" enctype="multipart/form-data" action="{{ route('admin.leads.whatsapp') }}" style="margin-block-end: var(--s4);">
