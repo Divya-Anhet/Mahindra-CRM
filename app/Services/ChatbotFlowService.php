@@ -1,0 +1,409 @@
+<?php
+
+namespace App\Services;
+
+use App\Contracts\WhatsAppGateway;
+use App\Enums\StaffRole;
+use App\Models\AuditLog;
+use App\Models\Lead;
+use App\Models\StaffNotification;
+use App\Models\Suppression;
+use App\Models\User;
+use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+
+class ChatbotFlowService
+{
+    public function __construct(
+        private readonly LeadCaptureService $capture,
+        private readonly OperationsNotifications $notifications,
+    ) {}
+
+    public function whatsappEnabled(): bool
+    {
+        return (bool) config('udo.chatbot.enabled') || (bool) config('udo.client_whatsapp_journey');
+    }
+
+    public function websiteAvailable(): bool
+    {
+        return $this->salesAssignee() !== null
+            || $this->salesContact() !== null
+            || $this->serviceContact() !== null
+            || $this->serviceAssignee() !== null;
+    }
+
+    public function welcomeMessage(): string
+    {
+        $configured = config('udo.chatbot.welcome_message');
+
+        return is_string($configured) && trim($configured) !== ''
+            ? trim($configured)
+            : 'Welcome to Mahindra! How can we assist you today?';
+    }
+
+    public function salesInfo(): string
+    {
+        $configured = config('udo.chatbot.sales_info');
+
+        return is_string($configured) && trim($configured) !== ''
+            ? trim($configured)
+            : 'Ask about Mahindra UDO or arrange a call from our sales team.';
+    }
+
+    public function salesContact(): ?string
+    {
+        $contact = config('udo.sales_contact');
+
+        return is_string($contact) && trim($contact) !== '' ? trim($contact) : null;
+    }
+
+    public function serviceContact(): ?string
+    {
+        $contact = config('udo.service_contact');
+
+        return is_string($contact) && trim($contact) !== '' ? trim($contact) : null;
+    }
+
+    public function salesNotice(): ?string
+    {
+        $notice = config('udo.website_sales_notice');
+
+        return is_string($notice) && trim($notice) !== '' ? trim($notice) : null;
+    }
+
+    public function serviceNotice(): ?string
+    {
+        $notice = config('udo.chatbot.service_notice');
+
+        return is_string($notice) && trim($notice) !== '' ? trim($notice) : null;
+    }
+
+    public function salesAssignee(): ?User
+    {
+        $id = filter_var(config('udo.website_sales_assignee_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false || $this->salesNotice() === null) {
+            return null;
+        }
+
+        return User::where('role', StaffRole::Salesperson)->where('active', true)->find($id);
+    }
+
+    public function serviceAssignee(): ?User
+    {
+        $id = filter_var(config('udo.chatbot.service_assignee_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false || $this->serviceNotice() === null) {
+            return null;
+        }
+
+        return User::where('active', true)->find($id);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function websiteState(): array
+    {
+        $options = [];
+        if ($this->salesContact() !== null || $this->salesAssignee() !== null) {
+            $options[] = ['id' => 'sales', 'label' => 'Sales'];
+        }
+        if ($this->serviceContact() !== null || $this->serviceAssignee() !== null) {
+            $options[] = ['id' => 'service', 'label' => 'Service'];
+        }
+
+        return [
+            'welcome' => $this->welcomeMessage(),
+            'options' => $options,
+            'sales' => [
+                'enabled' => $this->salesContact() !== null || $this->salesAssignee() !== null,
+                'info' => $this->salesInfo(),
+                'contact' => $this->salesContact(),
+                'can_request_callback' => $this->salesAssignee() !== null,
+                'notice' => $this->salesNotice(),
+            ],
+            'service' => [
+                'enabled' => $this->serviceContact() !== null || $this->serviceAssignee() !== null,
+                'contact' => $this->serviceContact(),
+                'can_request_callback' => $this->serviceAssignee() !== null,
+                'notice' => $this->serviceNotice(),
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{outcome: string, lead_id: ?int}
+     */
+    public function captureWebsiteSalesEnquiry(array $input): array
+    {
+        $assignee = $this->salesAssignee();
+        abort_if($assignee === null, 503, 'Sales enquiries are temporarily unavailable.');
+
+        try {
+            $lead = $this->capture->captureWebsiteEnquiry($assignee, $input);
+
+            return ['outcome' => 'captured', 'lead_id' => $lead->id];
+        } catch (ConflictHttpException) {
+            return ['outcome' => 'acknowledged', 'lead_id' => null];
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array{outcome: string}
+     */
+    public function captureServiceCallback(array $input, string $channel = 'website', ?Lead $existingLead = null): array
+    {
+        $assignee = $this->serviceAssignee();
+        abort_if($assignee === null, 503, 'Service callbacks are temporarily unavailable.');
+
+        $number = MobileNumber::normalizeDriver((string) $input['wa_number']);
+        $hash = MobileNumber::hashForSuppression($number);
+        if (Suppression::active()->where('number_hash', $hash)->exists()) {
+            return ['outcome' => 'acknowledged'];
+        }
+
+        $key = 'service_callback:'.hash('sha256', (string) $input['submission_key']);
+
+        DB::transaction(function () use ($assignee, $channel, $existingLead, $input, $key, $number): void {
+            $lead = $existingLead ?? Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
+            $subject = $channel === 'whatsapp'
+                ? 'Service callback requested via WhatsApp'
+                : 'Service callback requested via website';
+            $before = StaffNotification::where('user_id', $assignee->id)->where('event_key', $key)->exists();
+            if ($before) {
+                return;
+            }
+
+            $this->notifications->serviceCallback($assignee, $channel, $key, $lead);
+            AuditLog::record(null, $lead ?? $assignee, null, [
+                'channel' => $channel,
+                'lead_id' => $lead?->id,
+                'assignee_id' => $assignee->id,
+                'masked_mobile' => MobileNumber::mask($number),
+                'requester_name' => Str::limit((string) ($input['name'] ?? ''), 80, ''),
+                'phone_contact_requested' => true,
+            ], action: 'chatbot.service_callback');
+        }, 3);
+
+        return ['outcome' => 'captured'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    public function handleUnknownWhatsApp(string $normalizedNumber, string $type, array $payload, string $providerMessageId): string
+    {
+        if (! $this->whatsappEnabled()) {
+            return 'unknown_lead';
+        }
+
+        $hash = MobileNumber::hashForSuppression($normalizedNumber);
+        if ($this->isStop($payload)) {
+            Suppression::firstOrCreate(
+                ['number_hash' => $hash],
+                ['reason' => 'whatsapp_stop_unknown', 'source_lead_id' => null, 'created_at' => CarbonImmutable::now('UTC')],
+            );
+
+            return 'opted_out';
+        }
+
+        if (Suppression::active()->where('number_hash', $hash)->exists()) {
+            return 'suppressed';
+        }
+
+        $input = $this->extractValue($payload);
+        $stateKey = 'wa_bot_state:'.$hash;
+        $state = Cache::get($stateKey);
+        $normalizedInput = strtolower(trim($input));
+
+        $isGreeting = $type === 'text' && in_array($normalizedInput, ['hi', 'hello'], true);
+        $isMenuChoice = in_array($input, ['chat:sales', 'chat:service', 'chat:service_callback'], true);
+        $hasPendingReply = is_array($state) && $type === 'text' && $input !== '' && in_array($state['step'] ?? null, ['awaiting_sales_name', 'awaiting_service_name'], true);
+
+        if (! $isGreeting && ! $isMenuChoice && ! $hasPendingReply) {
+            return 'unknown_lead';
+        }
+
+        if (! Cache::add('wa_bot_msg:'.hash('sha256', $providerMessageId), true, CarbonImmutable::now('UTC')->addDay())) {
+            return 'duplicate_provider_id';
+        }
+
+        $gateway = app(WhatsAppGateway::class);
+
+        if ($isGreeting) {
+            Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
+            $gateway->sendReplyButtons(
+                $normalizedNumber,
+                $this->welcomeMessage()."\nReply STOP to opt out.",
+                [
+                    ['id' => 'chat:sales', 'title' => 'Sales'],
+                    ['id' => 'chat:service', 'title' => 'Service'],
+                ],
+            );
+
+            return 'chat_welcome_sent';
+        }
+
+        if ($input === 'chat:sales') {
+            $lines = [$this->salesInfo()];
+            if ($this->salesContact() !== null) {
+                $lines[] = 'Sales contact: '.$this->salesContact();
+            }
+            if ($this->salesAssignee() !== null) {
+                Cache::put($stateKey, ['step' => 'awaiting_sales_name'], now('UTC')->addMinutes(30));
+                $lines[] = 'Reply with your full name to request a callback from our sales team.';
+            } else {
+                Cache::forget($stateKey);
+            }
+            $lines[] = 'Reply STOP to opt out.';
+            $gateway->sendText($normalizedNumber, implode("\n", $lines));
+
+            return 'chat_sales_sent';
+        }
+
+        if ($input === 'chat:service') {
+            $contact = $this->serviceContact();
+            $serviceAssignee = $this->serviceAssignee();
+            if ($contact === null && $serviceAssignee === null) {
+                Cache::forget($stateKey);
+
+                return 'chat_service_unconfigured';
+            }
+
+            $lines = [];
+            if ($contact !== null) {
+                $lines[] = 'Contact Mahindra Service at '.$contact.'.';
+            }
+            if ($serviceAssignee !== null) {
+                Cache::put($stateKey, ['step' => 'service_menu'], now('UTC')->addMinutes(30));
+                $lines[] = 'You can also request a callback from the service team.';
+                $lines[] = 'Reply STOP to opt out.';
+                $gateway->sendReplyButtons(
+                    $normalizedNumber,
+                    implode("\n", $lines),
+                    [['id' => 'chat:service_callback', 'title' => 'Request callback']],
+                );
+
+                return 'chat_service_sent';
+            }
+
+            $lines[] = 'Reply STOP to opt out.';
+            Cache::forget($stateKey);
+            $gateway->sendText($normalizedNumber, implode("\n", $lines));
+
+            return 'chat_service_sent';
+        }
+
+        if ($input === 'chat:service_callback') {
+            if ($this->serviceAssignee() === null) {
+                Cache::forget($stateKey);
+
+                return 'chat_service_unconfigured';
+            }
+
+            Cache::put($stateKey, ['step' => 'awaiting_service_name'], now('UTC')->addMinutes(30));
+            $gateway->sendText(
+                $normalizedNumber,
+                "Reply with your full name so the Mahindra Service team can call you back.\nReply STOP to opt out.",
+            );
+
+            return 'chat_service_prompted';
+        }
+
+        if ($hasPendingReply) {
+            $name = Str::limit(trim(preg_replace('/\s+/u', ' ', $input) ?? ''), 150, '');
+            if (mb_strlen($name) < 2) {
+                return 'ignored';
+            }
+
+            $step = $state['step'];
+            Cache::forget($stateKey);
+            $submissionKey = $this->deterministicUuid($providerMessageId);
+
+            if ($step === 'awaiting_sales_name') {
+                $assignee = $this->salesAssignee();
+                if ($assignee === null) {
+                    return 'ignored';
+                }
+
+                try {
+                    $this->capture->captureChatSalesEnquiry($assignee, [
+                        'name' => $name,
+                        'wa_number' => $normalizedNumber,
+                        'submission_key' => $submissionKey,
+                    ]);
+                } catch (ConflictHttpException) {
+                    // Preserve uniform response when the number already exists without creating a duplicate lead.
+                }
+
+                $gateway->sendText(
+                    $normalizedNumber,
+                    "Thank you, {$name}. Our sales team has received your enquiry.\nReply STOP to opt out.",
+                );
+
+                return 'chat_sales_captured';
+            }
+
+            if ($step === 'awaiting_service_name' && $this->serviceAssignee() !== null) {
+                $this->captureServiceCallback([
+                    'name' => $name,
+                    'wa_number' => $normalizedNumber,
+                    'submission_key' => $submissionKey,
+                    'phone_contact_requested' => true,
+                ], channel: 'whatsapp');
+
+                $gateway->sendText(
+                    $normalizedNumber,
+                    "Thank you, {$name}. Mahindra Service has received your callback request.\nReply STOP to opt out.",
+                );
+
+                return 'chat_service_callback_requested';
+            }
+        }
+
+        return 'unknown_lead';
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractValue(array $payload): string
+    {
+        foreach (['button_id', 'list_reply_id', 'text'] as $key) {
+            if (is_string($payload[$key] ?? null) && trim($payload[$key]) !== '') {
+                return trim($payload[$key]);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function isStop(array $payload): bool
+    {
+        $text = strtolower(trim((string) ($payload['text'] ?? '')));
+
+        return in_array($text, ['stop', 'unsubscribe', 'optout', 'opt-out', 'opt out'], true);
+    }
+
+    public function deterministicUuid(string $seed): string
+    {
+        $hex = hash('sha256', 'chatbot:'.$seed);
+
+        return sprintf(
+            '%s-%s-4%s-a%s-%s',
+            substr($hex, 0, 8),
+            substr($hex, 8, 4),
+            substr($hex, 13, 3),
+            substr($hex, 17, 3),
+            substr($hex, 20, 12),
+        );
+    }
+}

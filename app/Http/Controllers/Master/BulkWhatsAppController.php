@@ -7,17 +7,58 @@ use App\Http\Requests\BulkWhatsAppRequest;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AuditLog;
 use App\Models\Lead;
+use App\Models\MessageLog;
 use App\Models\WhatsAppCampaign;
 use App\Services\OutboundMessageService;
 use App\Services\TemplateRegistry;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 use Throwable;
 
 class BulkWhatsAppController extends Controller
 {
+    public function index(Request $request): View
+    {
+        abort_unless($request->user()?->active && $request->user()->can('view-all-leads-reports'), 403);
+
+        $campaigns = WhatsAppCampaign::with('creator:id,name')
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        return view('master.campaigns.index', [
+            'campaigns' => $campaigns,
+            'stats' => $this->campaignSummaries($campaigns->pluck('id')->all()),
+        ]);
+    }
+
+    public function show(Request $request, WhatsAppCampaign $campaign): View
+    {
+        abort_unless($request->user()?->active && $request->user()->can('view-all-leads-reports'), 403);
+
+        $campaign->loadMissing('creator:id,name');
+
+        $logs = MessageLog::with(['lead:id,name,wa_number,stand_id,salesperson_id', 'lead.stand:id,name', 'lead.salesperson:id,name'])
+            ->where('direction', 'out')
+            ->where('transition_key', "campaign:{$campaign->id}")
+            ->orderBy('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $summary = $this->campaignSummaries([$campaign->id])[$campaign->id]
+            ?? ['mode' => null, 'total' => 0, 'queued' => 0, 'sent' => 0, 'delivered' => 0, 'read' => 0, 'failed' => 0];
+
+        return view('master.campaigns.show', [
+            'campaign' => $campaign,
+            'logs' => $logs,
+            'summary' => $summary,
+        ]);
+    }
+
     public function store(BulkWhatsAppRequest $request, OutboundMessageService $outbound, TemplateRegistry $templates): RedirectResponse
     {
         $input = $request->validated();
@@ -94,7 +135,7 @@ class BulkWhatsAppController extends Controller
                         'direction' => 'out', 'template_name' => $name, 'message_type' => $messageType,
                         'status' => 'queued', 'payload_redacted' => $meta, 'transition_key' => "campaign:{$campaign->id}",
                     ]);
-                    SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                    SendWhatsAppMessageJob::dispatch($log->id, isBulkCampaign: true)->afterCommit();
                     $queued++;
                 }
 
@@ -120,5 +161,43 @@ class BulkWhatsAppController extends Controller
         return redirect()->route('admin.leads.index')->with('success', $replay
             ? 'This message was already submitted.'
             : "Queued for {$queued} leads. Skipped {$skipped} ineligible leads.");
+    }
+
+    /**
+     * @param  list<int>  $campaignIds
+     * @return array<int, array{mode: ?string, total: int, queued: int, sent: int, delivered: int, read: int, failed: int}>
+     */
+    private function campaignSummaries(array $campaignIds): array
+    {
+        if ($campaignIds === []) {
+            return [];
+        }
+
+        $keys = array_map(static fn (int $id): string => "campaign:{$id}", $campaignIds);
+        $rows = MessageLog::where('direction', 'out')
+            ->whereIn('transition_key', $keys)
+            ->selectRaw('transition_key, status, MAX(message_type) as message_type, COUNT(*) as total')
+            ->groupBy('transition_key', 'status')
+            ->get();
+
+        $grouped = [];
+        foreach ($rows as $row) {
+            $id = (int) substr((string) $row->transition_key, strlen('campaign:'));
+            $grouped[$id] ??= ['mode' => null, 'total' => 0, 'queued' => 0, 'sent' => 0, 'delivered' => 0, 'read' => 0, 'failed' => 0];
+            $count = (int) $row->total;
+            $grouped[$id]['total'] += $count;
+
+            if ($row->message_type === 'campaign_session' || $row->message_type === 'template') {
+                $grouped[$id]['mode'] ??= $row->message_type === 'campaign_session'
+                    ? 'Custom message'
+                    : 'Approved bulk template';
+            }
+
+            if (isset($grouped[$id][$row->status])) {
+                $grouped[$id][$row->status] += $count;
+            }
+        }
+
+        return $grouped;
     }
 }

@@ -1,0 +1,313 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\FollowUpTrigger;
+use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
+use App\Models\AutoStand;
+use App\Models\ConsentText;
+use App\Models\FollowUpTask;
+use App\Models\Lead;
+use App\Models\StaffNotification;
+use App\Models\TestDrive;
+use App\Models\User;
+use App\Models\WhatsAppFollowUpTask;
+use App\Services\FollowUpTasks;
+use App\Services\InboundMessageHandler;
+use App\Services\TemplateRegistry;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Tests\TestCase;
+
+class ManagerRoleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'udo.auth_mode' => 'local-password',
+            'udo.public_url' => 'https://udo.test',
+            'udo.whatsapp_driver' => 'fake',
+        ]);
+    }
+
+    public function test_manager_role_creation_hierarchy_validation_and_sign_in_rules(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876570001', 'Primary Admin');
+
+        $this->actingAs($admin, 'web')
+            ->post(route('admin.users.store'), [
+                'name' => 'Regional Manager',
+                'mobile' => '9876570002',
+                'role' => StaffRole::Manager->value,
+                'active' => 1,
+                'password' => 'SecretPass1234',
+                'password_confirmation' => 'SecretPass1234',
+            ])
+            ->assertRedirect(route('admin.users.index'));
+
+        $manager = User::where('mobile', '+919876570002')->sole();
+        $this->assertSame(StaffRole::Manager, $manager->role);
+
+        $sales = $this->staff(StaffRole::Salesperson, '9876570003', 'Team Seller');
+
+        // Self-manager assignment must be rejected.
+        $this->actingAs($admin, 'web')
+            ->patch(route('admin.users.update', $sales), [
+                'name' => 'Team Seller',
+                'mobile' => '9876570003',
+                'role' => StaffRole::Salesperson->value,
+                'manager_id' => $sales->id,
+                'active' => 1,
+            ])
+            ->assertSessionHasErrors('manager_id');
+
+        // Valid manager assignment persists and audits cleanly.
+        $this->actingAs($admin, 'web')
+            ->patch(route('admin.users.update', $sales), [
+                'name' => 'Team Seller',
+                'mobile' => '9876570003',
+                'role' => StaffRole::Salesperson->value,
+                'manager_id' => $manager->id,
+                'active' => 1,
+            ])
+            ->assertRedirect(route('admin.users.index'));
+
+        $this->assertSame($manager->id, $sales->fresh()->manager_id);
+
+        // Managers cannot authenticate via the mobile salesperson endpoint.
+        $this->postJson('/api/v1/auth/login', [
+            'mobile' => '+919876570002',
+            'password' => 'SecretPass1234',
+            'device_name' => 'Android',
+        ])->assertForbidden();
+    }
+
+    public function test_manager_is_strictly_scoped_to_assigned_team_and_blocked_from_admin_and_cross_team_data(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876570010', 'Sys Admin');
+        $managerA = $this->staff(StaffRole::Manager, '9876570011', 'Manager Alpha');
+        $managerB = $this->staff(StaffRole::Manager, '9876570012', 'Manager Beta');
+        $sellerA = $this->staff(StaffRole::Salesperson, '9876570013', 'Seller Alpha', $managerA->id);
+        $sellerB = $this->staff(StaffRole::Salesperson, '9876570014', 'Seller Beta', $managerB->id);
+
+        $leadA = $this->lead($sellerA, '9876570015', 'Lead Alpha');
+        $leadB = $this->lead($sellerB, '9876570016', 'Lead Beta');
+
+        $taskA = FollowUpTask::create([
+            'lead_id' => $leadA->id,
+            'salesperson_id' => $sellerA->id,
+            'manager_id' => $managerA->id,
+            'subject' => 'Alpha follow-up',
+            'status' => 'pending',
+            'due_at' => now('UTC')->addHour(),
+        ]);
+        $taskB = FollowUpTask::create([
+            'lead_id' => $leadB->id,
+            'salesperson_id' => $sellerB->id,
+            'manager_id' => $managerB->id,
+            'subject' => 'Beta follow-up',
+            'status' => 'pending',
+            'due_at' => now('UTC')->addHour(),
+        ]);
+
+        $waTaskA = WhatsAppFollowUpTask::create([
+            'lead_id' => $leadA->id,
+            'assigned_staff_id' => $sellerA->id,
+            'purpose' => 'purchase_interest',
+            'status' => 'pending',
+        ]);
+        $waTaskB = WhatsAppFollowUpTask::create([
+            'lead_id' => $leadB->id,
+            'assigned_staff_id' => $sellerB->id,
+            'purpose' => 'purchase_interest',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($managerA, 'web');
+
+        // Dashboard, leads, analytics, and tasks only expose Team Alpha.
+        $this->get(route('dashboard'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta');
+        $this->get(route('admin.leads.index'))->assertOk()->assertSee('Lead Alpha')->assertDontSee('Lead Beta');
+        $this->get(route('admin.analytics'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta');
+        $this->get(route('admin.tasks.index'))->assertOk()
+            ->assertSee('Alpha follow-up')
+            ->assertDontSee('Beta follow-up');
+
+        // Own-team lead and task management succeed.
+        $this->get(route('admin.leads.show', $leadA))->assertOk()->assertSee('Lead Alpha');
+        $this->post(route('admin.leads.tasks.store', $leadA), [
+            'subject' => 'Team manager review',
+            'due_at' => now('Asia/Kolkata')->addHours(2)->format('Y-m-d\TH:i'),
+        ])->assertRedirect(route('admin.tasks.index'));
+        $this->patch(route('admin.tasks.update', $taskA), [
+            'status' => 'completed',
+            'remarks' => 'Verified with Seller Alpha.',
+        ])->assertRedirect();
+        $this->post(route('admin.whatsapp-follow-ups.complete', $waTaskA->id))->assertRedirect();
+        $this->assertSame('completed', $waTaskA->fresh()->status);
+
+        // Cross-team access is blocked cleanly.
+        $this->get(route('admin.leads.show', $leadB))->assertNotFound();
+        $this->post(route('admin.leads.tasks.store', $leadB), [
+            'subject' => 'Unauthorized',
+            'due_at' => now('Asia/Kolkata')->addHours(2)->format('Y-m-d\TH:i'),
+        ])->assertNotFound();
+        $this->patch(route('admin.tasks.update', $taskB), ['status' => 'completed'])->assertNotFound();
+        $this->post(route('admin.whatsapp-follow-ups.complete', $waTaskB->id))->assertNotFound();
+
+        // Admin-only routes remain inaccessible to Managers.
+        $this->get(route('admin.users.index'))->assertForbidden();
+        $this->get(route('admin.settings.show'))->assertForbidden();
+        $this->get(route('admin.campaigns.index'))->assertForbidden();
+        $this->get(route('admin.bonuses.index'))->assertForbidden();
+        $this->patch(route('admin.leads.classification', $leadA), ['classification' => 'B'])->assertForbidden();
+
+        // Admin retains full visibility across both teams.
+        $this->actingAs($admin, 'web')
+            ->get(route('admin.leads.index'))
+            ->assertOk()
+            ->assertSee('Lead Alpha')
+            ->assertSee('Lead Beta');
+    }
+
+    public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
+    {
+        config(['udo.follow_up_automation.minutes.new_lead' => 60]);
+
+        $managerA = $this->staff(StaffRole::Manager, '9876570021', 'Esc Manager A');
+        $otherManager = $this->staff(StaffRole::Manager, '9876570022', 'Esc Manager B');
+        $sellerA = $this->staff(StaffRole::Salesperson, '9876570023', 'Esc Seller A', $managerA->id);
+        $lead = $this->lead($sellerA, '9876570024', 'Esc Lead');
+
+        app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
+        $task = FollowUpTask::where('lead_id', $lead->id)->sole();
+        $this->assertSame($managerA->id, $task->manager_id);
+
+        // Simulate D+1 reached cleanly.
+        $task->update(['due_at' => now('UTC')->subDays(1)->subMinutes(10)]);
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+
+        $task->refresh();
+        $this->assertNotNull($task->reminded_at);
+        $this->assertNull($task->escalated_at);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $sellerA->id, 'type' => 'task_d1', 'lead_id' => $lead->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.reminded', 'record_id' => $task->id]);
+
+        // Simulate D+2 reached cleanly.
+        $task->update(['due_at' => now('UTC')->subDays(2)->subMinutes(10)]);
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+
+        $task->refresh();
+        $this->assertNotNull($task->escalated_at);
+        $this->assertSame('d2', $task->escalation_trigger);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'task_escalated', 'lead_id' => $lead->id]);
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $otherManager->id, 'type' => 'task_escalated']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.escalated', 'record_id' => $task->id]);
+    }
+
+    public function test_low_rating_alert_notifies_salespersons_assigned_manager_and_admins_without_cross_team_leak(): void
+    {
+        Queue::fake();
+        config([
+            'udo.whatsapp_documented_journey' => true,
+            'udo.whatsapp_feedback_alert_below' => 3,
+        ]);
+
+        $admin = $this->staff(StaffRole::Admin, '9876570031', 'Alert Admin');
+        $managerA = $this->staff(StaffRole::Manager, '9876570032', 'Alert Manager A');
+        $managerB = $this->staff(StaffRole::Manager, '9876570033', 'Alert Manager B');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570034', 'Alert Seller', $managerA->id);
+
+        $lead = $this->lead($seller, '9876570035', 'Low Rating Driver');
+        $text = ConsentText::create(['version' => 'mgr-v1', 'purpose' => 'Updates', 'controller_name' => 'CAI', 'body' => 'Terms', 'active' => true]);
+        $consent = $lead->consents()->create(['consent_text_id' => $text->id, 'purpose' => 'Updates', 'text_version' => 'mgr-v1', 'channel' => 'qr_form', 'granted_at' => now('UTC')->subHour()]);
+        $drive = TestDrive::create([
+            'lead_id' => $lead->id,
+            'booked_at' => now('UTC')->subMinutes(30),
+            'attendance' => 'attended',
+            'attended_at' => now('UTC')->subMinutes(10),
+        ]);
+        $prompt = $lead->messageLogs()->create([
+            'direction' => 'out',
+            'message_type' => 'session_text',
+            'template_name' => TemplateRegistry::TEST_DRIVE_FEEDBACK,
+            'provider_id' => 'wamid.fb.prompt.mgr',
+            'status' => 'delivered',
+            'sent_at' => now('UTC')->subMinutes(5),
+            'payload_redacted' => [
+                'logical_template' => TemplateRegistry::TEST_DRIVE_FEEDBACK,
+                'consent_id' => $consent->id,
+                'feedback_drive_id' => $drive->id,
+            ],
+        ]);
+
+        $outcome = app(InboundMessageHandler::class)->handle(
+            'wamid.fb.reply.mgr',
+            $lead->wa_number,
+            'text',
+            ['text' => 'FEEDBACK 2 Needs cleaner showroom', 'reply_to' => $prompt->provider_id],
+            CarbonImmutable::now('UTC'),
+        );
+        $this->assertSame('test_drive_feedback_recorded', $outcome);
+
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $managerB->id, 'type' => 'low_test_drive_rating']);
+        $this->assertSame(2, StaffNotification::where('test_drive_id', $drive->id)->where('type', 'low_test_drive_rating')->count());
+    }
+
+    public function test_manager_migration_blocks_destructive_rollback_when_manager_records_exist_and_resumes_safely(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '9876570041', 'Protected Manager');
+
+        try {
+            Artisan::call('migrate:rollback', ['--step' => 1]);
+            $this->fail('Rollback must fail when manager role records exist.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('manager', $e->getMessage());
+        }
+
+        // Remove manager history on isolated test DB and confirm clean rollback + re-migrate.
+        User::whereKey($manager->id)->delete();
+        $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 1]));
+        $this->assertSame(0, Artisan::call('migrate'));
+        $this->assertSame(0, Artisan::call('migrate'));
+    }
+
+    private function staff(StaffRole $role, string $number, string $name, ?int $managerId = null): User
+    {
+        return User::create([
+            'name' => $name,
+            'mobile' => '+91'.$number,
+            'role' => $role,
+            'manager_id' => $managerId,
+            'active' => true,
+            'password' => Hash::make('Password1234'),
+        ]);
+    }
+
+    private function lead(User $seller, string $number, string $name): Lead
+    {
+        $stand = AutoStand::firstOrCreate(['name' => 'Manager Test Stand'], ['locality' => 'Central', 'auto_count' => 10, 'active' => true]);
+
+        return Lead::create([
+            'name' => $name,
+            'wa_number' => '+91'.$number,
+            'source' => 'manual',
+            'stand_id' => $stand->id,
+            'salesperson_id' => $seller->id,
+            'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+    }
+}

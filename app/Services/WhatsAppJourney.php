@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Lead;
 use App\Models\MessageLog;
@@ -11,6 +12,7 @@ use App\Services\WhatsApp\PromptStillSending;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class WhatsAppJourney
 {
@@ -23,6 +25,33 @@ class WhatsAppJourney
 
     public function recordDecision(Lead $lead, string $purpose, bool $answer): void
     {
+        $this->storeConsentScopedDecision($lead, $purpose, $answer);
+        $renewal = $this->activeRenewal($lead);
+
+        if ($answer) {
+            $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
+                ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
+                : $lead->salesperson_id;
+
+            WhatsAppFollowUpTask::firstOrCreate([
+                'lead_id' => $lead->id,
+                'purpose' => $purpose,
+                'journey_scope' => $renewal?->id ?? 0,
+            ], ['assigned_staff_id' => $assigneeId]);
+            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
+        } else {
+            $this->offerReferral($lead);
+        }
+    }
+
+    public function currentDecision(Lead $lead, string $purpose): ?bool
+    {
+        return $this->decision($lead, $purpose);
+    }
+
+    public function storeConsentScopedDecision(Lead $lead, string $purpose, bool $answer): ?bool
+    {
+        $previous = $this->decision($lead, $purpose);
         $renewal = $this->activeRenewal($lead);
         if ($renewal !== null) {
             $answers = $renewal->whatsapp_journey_answers ?? [];
@@ -33,16 +62,7 @@ class WhatsAppJourney
         }
         $lead->forceFill(['last_activity_at' => now('UTC')])->save();
 
-        if ($answer) {
-            WhatsAppFollowUpTask::firstOrCreate([
-                'lead_id' => $lead->id,
-                'purpose' => $purpose,
-                'journey_scope' => $renewal?->id ?? 0,
-            ], ['assigned_staff_id' => $lead->salesperson_id]);
-            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0);
-        } else {
-            $this->offerReferral($lead);
-        }
+        return $previous;
     }
 
     private function activeRenewal(Lead $lead): ?Consent
@@ -132,7 +152,9 @@ class WhatsAppJourney
             return false;
         }
 
-        $consentId = data_get($prompt->payload_redacted, 'booking_consent_id');
+        $consentId = data_get($prompt->payload_redacted, 'booking_consent_id')
+            ?? data_get($prompt->payload_redacted, 'consent_id')
+            ?? data_get($prompt->payload_redacted, 'staging_consent_id');
 
         return $consentId !== null
             ? (int) $consentId === $consent->id
@@ -253,8 +275,16 @@ class WhatsAppJourney
 
     private function retryFeedback(Lead $lead, MessageLog $attempt, bool $deliveryFailure = false): void
     {
-        $drive = $lead->testDrives()->whereKey(data_get($attempt->payload_redacted, 'feedback_drive_id'))
-            ->where('attendance', 'attended')->whereNull('feedback_rating')->first();
+        $driveQuery = $lead->testDrives()->whereKey(data_get($attempt->payload_redacted, 'feedback_drive_id'))
+            ->where('attendance', 'attended')
+            ->whereNull('feedback_rating')
+            ->whereNull('feedback_text');
+        if (Schema::hasColumn('test_drives', 'customer_rating')) {
+            $driveQuery->whereNull('customer_rating')
+                ->whereNull('customer_feedback')
+                ->whereNull('feedback_at');
+        }
+        $drive = $driveQuery->first();
         if ($drive === null) {
             return;
         }
@@ -310,24 +340,49 @@ class WhatsAppJourney
         return $purpose.'_recorded';
     }
 
-    public function feedback(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo): ?string
+    public function feedback(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo, ?string $providerMessageId = null): ?string
     {
         if (! preg_match('/\Afeedback\s+([1-5])(?:\s+(.{1,1000}))?\z/isu', trim($message), $reply)) {
             return null;
         }
 
+        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
         $request = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK);
-        if (! $this->canAnswer($request, $receivedAt, $replyTo)) {
+        if ($consent === null || $request === null
+            || ! $this->belongsToActiveBookingConsent($lead, $request)
+            || ! $this->canAnswer($request, $receivedAt, $replyTo)
+            || $receivedAt->lt($consent->granted_at)) {
             return 'ignored';
         }
-        $drive = $lead->testDrives()->whereKey(data_get($request?->payload_redacted, 'feedback_drive_id'))
+        $drive = $lead->testDrives()->whereKey(data_get($request->payload_redacted, 'feedback_drive_id'))
             ->where('attendance', 'attended')->lockForUpdate()->first();
-        if ($drive === null || $drive->feedback_rating !== null) {
+        if ($drive === null || $drive->hasRecordedFeedback()) {
             return 'ignored';
         }
 
         $rating = (int) $reply[1];
-        $drive->forceFill(['feedback_rating' => $rating, 'feedback_text' => $reply[2] ?? null])->save();
+        $text = isset($reply[2]) ? trim($reply[2]) : null;
+        $text = $text === '' ? null : $text;
+        $submittedAt = $receivedAt->utc();
+        $before = $drive->only(['feedback_rating']);
+        $updates = ['feedback_rating' => $rating, 'feedback_text' => $text];
+        if (Schema::hasColumn('test_drives', 'feedback_at')) {
+            $updates['feedback_at'] = $submittedAt;
+        }
+        $drive->forceFill($updates)->save();
+        if ($providerMessageId !== null) {
+            $inboundLog = $lead->messageLogs()->where('direction', 'in')->where('provider_id', $providerMessageId)->first();
+            if ($inboundLog !== null) {
+                $inboundLog->forceFill([
+                    'payload_redacted' => [...($inboundLog->payload_redacted ?? []), 'feedback_drive_id' => $drive->id],
+                ])->save();
+            }
+        }
+        AuditLog::record(null, $drive, $before, [
+            'feedback_rating' => $rating,
+            'has_feedback' => $text !== null,
+            'feedback_at' => $submittedAt->toIso8601String(),
+        ], action: 'test_drive.feedback');
         $threshold = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
             'options' => ['min_range' => 1, 'max_range' => 5],
         ]);

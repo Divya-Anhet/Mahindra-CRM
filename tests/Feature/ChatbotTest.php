@@ -1,0 +1,257 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Contracts\WhatsAppGateway;
+use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
+use App\Models\AutoStand;
+use App\Models\ConsentText;
+use App\Models\Lead;
+use App\Models\StaffNotification;
+use App\Models\User;
+use App\Services\InboundMessageHandler;
+use App\Services\WhatsApp\FakeWhatsAppGateway;
+use App\Services\WhatsApp\WhatsAppSendResult;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Mockery;
+use Tests\TestCase;
+
+class ChatbotTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'udo.whatsapp_driver' => 'fake',
+            'udo.chatbot.enabled' => true,
+            'udo.client_whatsapp_journey' => false,
+            'udo.whatsapp_documented_journey' => true,
+            'udo.public_url' => 'https://udo.test',
+        ]);
+    }
+
+    public function test_first_time_whatsapp_hi_sends_welcome_without_granting_consent_and_deduplicates(): void
+    {
+        $gateway = Mockery::mock(WhatsAppGateway::class);
+        $gateway->shouldReceive('sendReplyButtons')
+            ->once()
+            ->withArgs(function (string $to, string $body, array $buttons): bool {
+                return $to === '+919876560001'
+                    && str_contains($body, 'Welcome to Mahindra! How can we assist you today?')
+                    && $buttons === [
+                        ['id' => 'chat:sales', 'title' => 'Sales'],
+                        ['id' => 'chat:service', 'title' => 'Service'],
+                    ];
+            })
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.welcome.1'));
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+
+        $inbound = app(InboundMessageHandler::class);
+        $this->assertSame('chat_welcome_sent', $inbound->handle('wamid.hi.1', '9876560001', 'text', ['text' => 'Hi']));
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.hi.1', '9876560001', 'text', ['text' => 'Hi']));
+
+        // Must never auto-create a lead or grant marketing consent merely from greeting.
+        $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560001']);
+        $this->assertDatabaseCount('consents', 0);
+    }
+
+    public function test_first_time_whatsapp_sales_captures_central_lead_without_consent_or_duplicates(): void
+    {
+        $salesAssignee = $this->staff(StaffRole::Salesperson, '9876560010', 'Chatbot Sales');
+        config([
+            'udo.website_sales_assignee_id' => $salesAssignee->id,
+            'udo.website_sales_notice' => 'Our sales representative will call you back.',
+            'udo.sales_contact' => '+919800000010',
+        ]);
+
+        $gateway = Mockery::mock(WhatsAppGateway::class);
+        $gateway->shouldReceive('sendText')->twice()->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales'));
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+
+        $inbound = app(InboundMessageHandler::class);
+        $this->assertSame('chat_sales_sent', $inbound->handle('wamid.sales.btn', '9876560011', 'interactive', ['button_id' => 'chat:sales']));
+        $this->assertSame('chat_sales_captured', $inbound->handle('wamid.sales.name', '9876560011', 'text', ['text' => 'Karthik Driver']));
+
+        $lead = Lead::where('wa_number', '+919876560011')->sole();
+        $this->assertSame('whatsapp', $lead->source);
+        $this->assertSame('Karthik Driver', $lead->name);
+        $this->assertSame($salesAssignee->id, $lead->salesperson_id);
+        $this->assertSame('pending', $lead->phone_follow_up_status);
+        $this->assertDatabaseMissing('consents', ['lead_id' => $lead->id]);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $salesAssignee->id, 'lead_id' => $lead->id]);
+
+        // Duplicate replay does not create a second lead.
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.sales.name', '9876560011', 'text', ['text' => 'Karthik Driver']));
+        $this->assertDatabaseCount('leads', 1);
+    }
+
+    public function test_whatsapp_service_does_not_fabricate_contacts_and_supports_configured_callback(): void
+    {
+        config(['udo.service_contact' => null, 'udo.chatbot.service_assignee_id' => null, 'udo.chatbot.service_notice' => null]);
+
+        $inbound = app(InboundMessageHandler::class);
+        $this->assertSame('chat_service_unconfigured', $inbound->handle('wamid.svc.unconf', '9876560021', 'interactive', ['button_id' => 'chat:service']));
+
+        $serviceAssignee = $this->staff(StaffRole::Admin, '9876560020', 'Service Coordinator');
+        config([
+            'udo.service_contact' => '+919800000020',
+            'udo.chatbot.service_assignee_id' => $serviceAssignee->id,
+            'udo.chatbot.service_notice' => 'Mahindra Service will contact you.',
+        ]);
+
+        $gateway = Mockery::mock(WhatsAppGateway::class);
+        $gateway->shouldReceive('sendReplyButtons')
+            ->once()
+            ->withArgs(fn (string $to, string $body, array $buttons): bool => $to === '+919876560022'
+                && str_contains($body, '+919800000020')
+                && $buttons === [['id' => 'chat:service_callback', 'title' => 'Request callback']])
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.1'));
+        $gateway->shouldReceive('sendText')->twice()->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.2'));
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+
+        $this->assertSame('chat_service_sent', $inbound->handle('wamid.svc.menu', '9876560022', 'interactive', ['button_id' => 'chat:service']));
+        $this->assertSame('chat_service_prompted', $inbound->handle('wamid.svc.cb', '9876560022', 'interactive', ['button_id' => 'chat:service_callback']));
+        $this->assertSame('chat_service_callback_requested', $inbound->handle('wamid.svc.name', '9876560022', 'text', ['text' => 'Mani Service']));
+
+        $this->assertDatabaseHas('staff_notifications', [
+            'user_id' => $serviceAssignee->id,
+            'type' => 'service_callback',
+        ]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
+        $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560022']);
+        $this->assertDatabaseCount('consents', 0);
+    }
+
+    public function test_unknown_whatsapp_stop_creates_suppression_and_blocks_subsequent_chatbot_messages(): void
+    {
+        $inbound = app(InboundMessageHandler::class);
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.unknown', '9876560031', 'text', ['text' => 'STOP']));
+        $this->assertDatabaseCount('suppressions', 1);
+        $this->assertSame('suppressed', $inbound->handle('wamid.hi.after.stop', '9876560031', 'text', ['text' => 'Hi']));
+    }
+
+    public function test_existing_lead_chatbot_preserves_active_journey_state_and_rejects_future_timestamps(): void
+    {
+        Queue::fake();
+        $seller = $this->staff(StaffRole::Salesperson, '9876560040', 'Journey Seller');
+        $stand = AutoStand::create(['name' => 'Bot Stand', 'locality' => 'East', 'auto_count' => 12, 'active' => true]);
+        ConsentText::create(['version' => 'bot-v1', 'purpose' => 'Product updates', 'controller_name' => 'CAI', 'body' => 'Synthetic consent.', 'active' => true]);
+
+        $lead = Lead::create([
+            'name' => 'Active Journey Driver',
+            'wa_number' => '+919876560041',
+            'source' => 'qr',
+            'stand_id' => $stand->id,
+            'salesperson_id' => $seller->id,
+            'status' => LeadStatus::CatalogSent,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+        $lead->forceFill(['purchase_interest' => true])->save();
+        $lead->consents()->create([
+            'consent_text_id' => ConsentText::firstOrFail()->id,
+            'purpose' => 'Product updates',
+            'text_version' => 'bot-v1',
+            'channel' => 'qr_form',
+            'granted_at' => now('UTC')->subMinutes(10),
+        ]);
+
+        $inbound = app(InboundMessageHandler::class);
+        config(['udo.service_contact' => '+919800000040', 'udo.whatsapp_driver' => 'cloud']);
+
+        // Future timestamp rejected.
+        $this->assertSame('ignored', $inbound->handle('wamid.future.bot', '9876560049', 'text', ['text' => 'Hi', 'provider_event' => true], CarbonImmutable::now('UTC')->addMinutes(5)));
+
+        // Valid Hi greeting on active lead queues chat_welcome without disturbing LeadStatus::CatalogSent or purchase_interest.
+        $this->app->instance(WhatsAppGateway::class, new FakeWhatsAppGateway);
+        $this->assertSame('chat_welcome_queued', $inbound->handle('wamid.existing.hi', $lead->wa_number, 'text', ['text' => 'Hi', 'provider_event' => true], CarbonImmutable::now('UTC')));
+        $lead->refresh();
+        $this->assertSame(LeadStatus::CatalogSent, $lead->status);
+        $this->assertTrue($lead->purchase_interest);
+        $this->assertDatabaseHas('message_logs', ['lead_id' => $lead->id, 'template_name' => 'chat_welcome', 'message_type' => 'customer_session']);
+    }
+
+    public function test_website_interactive_chatbot_shares_backend_flow_and_records_sales_and_service_requests(): void
+    {
+        config([
+            'udo.sales_contact' => null,
+            'udo.service_contact' => null,
+            'udo.website_sales_assignee_id' => null,
+            'udo.website_sales_notice' => null,
+            'udo.chatbot.service_assignee_id' => null,
+            'udo.chatbot.service_notice' => null,
+        ]);
+
+        // Returns 404 while unconfigured rather than showing fabricated contacts.
+        $this->get(route('public.assistance'))->assertNotFound();
+
+        $sales = $this->staff(StaffRole::Salesperson, '9876560050', 'Web Sales Assignee');
+        $serviceAdmin = $this->staff(StaffRole::Admin, '9876560051', 'Web Service Assignee');
+        config([
+            'udo.sales_contact' => '+919800000050',
+            'udo.service_contact' => '+919800000051',
+            'udo.website_sales_assignee_id' => $sales->id,
+            'udo.website_sales_notice' => 'Sales callback consent notice.',
+            'udo.chatbot.service_assignee_id' => $serviceAdmin->id,
+            'udo.chatbot.service_notice' => 'Service callback notice.',
+        ]);
+
+        $this->get(route('public.assistance'))
+            ->assertOk()
+            ->assertSee('Mahindra UDO Assistant')
+            ->assertSee('Welcome to Mahindra! How can we assist you today?');
+
+        $this->postJson(route('public.assistance.chat'), ['action' => 'select_sales'])
+            ->assertOk()
+            ->assertJsonPath('data.form', 'sales')
+            ->assertJsonPath('data.contact.value', '+919800000050');
+
+        $this->postJson(route('public.assistance.chat'), ['action' => 'select_service'])
+            ->assertOk()
+            ->assertJsonPath('data.form', 'service')
+            ->assertJsonPath('data.contact.value', '+919800000051');
+
+        $this->postJson(route('public.assistance.chat'), [
+            'action' => 'submit_sales_enquiry',
+            'name' => 'Web Chatbot Buyer',
+            'wa_number' => '9876560052',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => 1,
+        ])->assertOk();
+
+        $salesLead = Lead::where('wa_number', '+919876560052')->sole();
+        $this->assertSame('website', $salesLead->source);
+        $this->assertSame($sales->id, $salesLead->salesperson_id);
+        $this->assertDatabaseMissing('consents', ['lead_id' => $salesLead->id]);
+
+        $this->postJson(route('public.assistance.chat'), [
+            'action' => 'submit_service_callback',
+            'name' => 'Service Caller',
+            'wa_number' => '9876560053',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => 1,
+        ])->assertOk();
+
+        $notification = StaffNotification::where('user_id', $serviceAdmin->id)->where('type', 'service_callback')->sole();
+        $this->assertNull($notification->lead_id);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
+        $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560053']);
+        $this->assertDatabaseCount('consents', 0);
+    }
+
+    private function staff(StaffRole $role, string $number, string $name): User
+    {
+        return User::create([
+            'name' => $name,
+            'mobile' => '+91'.$number,
+            'role' => $role,
+            'active' => true,
+        ]);
+    }
+}

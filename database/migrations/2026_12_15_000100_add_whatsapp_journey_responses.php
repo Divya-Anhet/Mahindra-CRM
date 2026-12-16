@@ -50,6 +50,8 @@ return new class extends Migration
         JourneySchema::assertRollbackSafe();
         Schema::dropIfExists('whatsapp_follow_up_tasks');
         JourneySchema::dropColumns('test_drives', ['feedback_rating', 'feedback_text']);
-        JourneySchema::dropColumns('leads', self::ANSWERS);
+        if (! JourneySchema::migrationApplied('2026_12_14_000000_add_client_lead_capture_fields')) {
+            JourneySchema::dropColumns('leads', self::ANSWERS);
+        }
     }
 };

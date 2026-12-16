@@ -27,6 +27,7 @@ class StaffRequest extends FormRequest
             'mobile' => [$presence, 'required', 'string', 'regex:/^\+[1-9][0-9]{7,14}$/D', Rule::unique('users')->ignore($this->route('user'))],
             'role' => [$presence, 'required', Rule::enum(StaffRole::class)->only(StaffRole::assignable())],
             'showroom_id' => ['nullable', 'integer', Rule::exists('showrooms', 'id')],
+            'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('active', true)->whereIn('role', [StaffRole::Manager->value, StaffRole::Admin->value])],
             'active' => [$presence, 'required', 'boolean'],
             'password' => StaffAuthentication::localPasswordsEnabled()
                 ? ['bail', 'nullable', 'string', 'confirmed', new LocalPassword(forProvisioning: true)]

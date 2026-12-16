@@ -8,6 +8,7 @@ use App\Models\CatalogAsset;
 use App\Models\Consent;
 use App\Models\Lead;
 use App\Models\MessageLog;
+use App\Models\Purchase;
 use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\VehicleModel;
@@ -330,15 +331,34 @@ class OutboundMessageService
 
     public function queueDeclineThanks(Lead $lead, string $transitionKey): ?MessageLog
     {
-        return $this->queueSend(
-            lead: $lead,
-            logicalName: TemplateRegistry::DECLINE_THANKS,
-            transitionKey: $transitionKey,
-            placeholders: [
-                'driver_name' => $lead->name,
-            ],
-            allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
-        );
+        return DB::transaction(function () use ($lead, $transitionKey): ?MessageLog {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($this->canSendToLead($locked) !== null) {
+                return null;
+            }
+
+            $renewal = $locked->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+            $existing = $locked->messageLogs()->where('direction', 'out')
+                ->whereIn('payload_redacted->logical_template', [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL])
+                ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
+                    ->where('transition_key', 'like', "renewed:{$renewal}:%")
+                    ->orWhere('payload_redacted->staging_consent_id', $renewal)))
+                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->latest('id')->first();
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            return $this->queueSend(
+                lead: $locked,
+                logicalName: TemplateRegistry::DECLINE_THANKS,
+                transitionKey: $transitionKey,
+                placeholders: [
+                    'driver_name' => $locked->name,
+                ],
+                allowSession: $this->templates->managesFirstContactApproval() || config('udo.whatsapp_documented_journey'),
+            );
+        }, 3);
     }
 
     public function queueBookingReferral(Lead $lead, int $driveId): void
@@ -355,6 +375,62 @@ class OutboundMessageService
     public function queueTestDriveSlots(Lead $lead, int $driveId, string $transitionKey): void
     {
         $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true, slotDriveId: $driveId);
+    }
+
+    public function queuePurchaseNotification(Lead $lead, ?Purchase $purchase = null): ?MessageLog
+    {
+        return DB::transaction(function () use ($lead, $purchase): ?MessageLog {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($this->canSendToLead($locked) !== null) {
+                return null;
+            }
+
+            $docEnabled = (bool) config('udo.whatsapp_documented_journey');
+            $clientEnabled = (bool) config('udo.client_whatsapp_journey');
+            if (! $docEnabled && ! $clientEnabled) {
+                return null;
+            }
+
+            $renewal = $locked->consents()
+                ->where('channel', 'staging_reenrollment')
+                ->whereNull('withdrawn_at')
+                ->max('id');
+            $alreadyActive = $locked->messageLogs()
+                ->where('direction', 'out')
+                ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
+                    ->where('transition_key', 'like', "renewed:{$renewal}:%")
+                    ->orWhere('payload_redacted->staging_consent_id', $renewal)))
+                ->whereIn('payload_redacted->logical_template', [TemplateRegistry::PURCHASE_UPDATE, 'vehicle_purchased'])
+                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->exists();
+            if ($alreadyActive) {
+                return null;
+            }
+
+            $docTemplate = $docEnabled ? $this->templates->resolve(TemplateRegistry::PURCHASE_UPDATE, $locked->language) : null;
+            $clientTemplate = $clientEnabled ? $this->templates->resolve('vehicle_purchased', $locked->language) : null;
+
+            if ($docEnabled) {
+                if ($docTemplate !== null) {
+                    return $this->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+                }
+                if ($clientEnabled && $clientTemplate !== null) {
+                    $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
+
+                    return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+                }
+
+                return $this->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+            }
+
+            if ($clientTemplate === null) {
+                return null;
+            }
+
+            $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
+
+            return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+        }, 3);
     }
 
     public function queueCustomerTemplate(Lead $lead, string $logical, string $eventKey): ?MessageLog
@@ -419,6 +495,12 @@ class OutboundMessageService
             return null;
         }
 
+        $rawTransitionKey = $transitionKey;
+        $activeConsentId = $lead->consents()->whereNull('withdrawn_at')->max('id');
+        if ($feedbackDriveId === null && preg_match('/\Adrive:([1-9][0-9]*)\z/', $rawTransitionKey, $driveMatch)) {
+            $feedbackDriveId = (int) $driveMatch[1];
+        }
+
         $renewal = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
         if ($renewal !== null && ! str_starts_with($transitionKey, 'lead_reenrolled:')) {
             $transitionKey = "renewed:{$renewal}:".hash('sha256', $transitionKey);
@@ -441,7 +523,8 @@ class OutboundMessageService
             ]);
         }
 
-        $template = $templateOverride ?? $this->templates->resolve($logicalName, $lead->language, $asset?->file_type);
+        $preferredLanguage = $lead->language ?: 'en';
+        $template = $templateOverride ?? $this->templates->resolve($logicalName, $preferredLanguage, $asset?->file_type);
         $sessionOnly = $template === null && $allowSession && $this->hasOpenCustomerWindow($lead);
         if ($template === null && ! $sessionOnly) {
             return MessageLog::create([
@@ -454,7 +537,7 @@ class OutboundMessageService
                 'error' => "Template '{$logicalName}' is not mapped in app_settings.",
                 'payload_redacted' => [
                     'logical_template' => $logicalName,
-                    'language' => $lead->language,
+                    'language' => $preferredLanguage,
                     'placeholders' => $placeholders,
                     ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
@@ -463,7 +546,7 @@ class OutboundMessageService
             ]);
         }
 
-        $template ??= ['name' => $logicalName.'_session', 'language' => $lead->language];
+        $template ??= ['name' => $logicalName.'_session', 'language' => $preferredLanguage];
 
         $existing = MessageLog::where('lead_id', $lead->id)
             ->where('template_name', $template['name'])
@@ -478,7 +561,7 @@ class OutboundMessageService
             ? $lead->consents()->whereNull('withdrawn_at')->max('id')
             : null;
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId, $activeConsentId, $renewal): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
@@ -496,6 +579,8 @@ class OutboundMessageService
                         'test_drive_id' => $testDriveId,
                         ...($slotDriveId === null ? [] : ['slot_drive_id' => $slotDriveId]),
                         ...($bookingConsentId === null ? [] : ['booking_consent_id' => $bookingConsentId]),
+                        ...($activeConsentId === null ? [] : ['consent_id' => $activeConsentId]),
+                        ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
                         ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ],
                     'transition_key' => $transitionKey,

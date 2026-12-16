@@ -7,7 +7,9 @@ use App\Models\AutoStand;
 use App\Services\LeadCaptureService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
+use App\Support\LeadIntakeFields;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -34,6 +36,20 @@ class PublicQrLeadController extends Controller
                 : collect(),
             'consentText' => $consentText,
             'submissionKey' => (string) Str::uuid(),
+        ]);
+    }
+
+    public function checkPlate(Request $request, string $token, QrTokenService $qrTokens): JsonResponse
+    {
+        abort_if($qrTokens->resolve($token) === null, 410, 'This QR link is no longer valid.');
+        $validated = $request->validate([
+            'registration_number' => ['nullable', 'string', 'max:20', 'regex:/\A[A-Za-z0-9 -]+\z/'],
+        ]);
+
+        return response()->json([
+            'data' => [
+                'duplicate' => LeadIntakeFields::hasDuplicateRegistrationNumber($validated['registration_number'] ?? null),
+            ],
         ]);
     }
 

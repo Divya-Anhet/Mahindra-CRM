@@ -2,49 +2,132 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\StaffRole;
 use App\Http\Requests\PublicSalesEnquiryRequest;
-use App\Models\User;
-use App\Services\LeadCaptureService;
+use App\Services\ChatbotFlowService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class PublicAssistanceController extends Controller
 {
-    public function show(): View
+    public function show(ChatbotFlowService $chatbot): View
     {
-        $canRequestSales = $this->salesAssignee() !== null;
-        abort_unless($canRequestSales || config('udo.sales_contact') || config('udo.service_contact'), 404);
+        abort_unless($chatbot->websiteAvailable(), 404);
 
         return view('public.assistance', [
-            'canRequestSales' => $canRequestSales,
+            'state' => $chatbot->websiteState(),
+            'canRequestSales' => $chatbot->salesAssignee() !== null,
+            'canRequestService' => $chatbot->serviceAssignee() !== null,
             'submissionKey' => (string) Str::uuid(),
         ]);
     }
 
-    public function store(PublicSalesEnquiryRequest $request, LeadCaptureService $capture): RedirectResponse
+    public function store(PublicSalesEnquiryRequest $request, ChatbotFlowService $chatbot): RedirectResponse
     {
-        $assignee = $this->salesAssignee();
-        abort_if($assignee === null, 503, 'Sales enquiries are temporarily unavailable.');
-
-        try {
-            $capture->captureWebsiteEnquiry($assignee, $request->validated());
-        } catch (ConflictHttpException) {
-            // Use the same confirmation for an existing or suppressed number.
-        }
+        $chatbot->captureWebsiteSalesEnquiry($request->validated());
 
         return redirect()->route('public.assistance')->with('sales_enquiry_received', true);
     }
 
-    private function salesAssignee(): ?User
+    public function storeServiceCallback(PublicSalesEnquiryRequest $request, ChatbotFlowService $chatbot): RedirectResponse
     {
-        $id = filter_var(config('udo.website_sales_assignee_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if ($id === false || blank(config('udo.website_sales_notice'))) {
-            return null;
+        $chatbot->captureServiceCallback($request->validated(), channel: 'website');
+
+        return redirect()->route('public.assistance')->with('service_callback_received', true);
+    }
+
+    public function chat(Request $request, ChatbotFlowService $chatbot): JsonResponse
+    {
+        abort_unless($chatbot->websiteAvailable(), 404);
+
+        $input = $request->validate([
+            'action' => ['required', Rule::in(['welcome', 'select_sales', 'select_service', 'submit_sales_enquiry', 'submit_service_callback'])],
+        ]);
+        $state = $chatbot->websiteState();
+
+        if ($input['action'] === 'welcome') {
+            return response()->json([
+                'data' => [
+                    'messages' => [$state['welcome']],
+                    'options' => $state['options'],
+                    'form' => null,
+                    'contact' => null,
+                    'notice' => null,
+                ],
+            ]);
         }
 
-        return User::where('role', StaffRole::Salesperson)->where('active', true)->find($id);
+        if ($input['action'] === 'select_sales') {
+            abort_unless($state['sales']['enabled'], 404);
+
+            return response()->json([
+                'data' => [
+                    'messages' => [$state['sales']['info']],
+                    'options' => [
+                        ['id' => 'select_service', 'label' => 'Service'],
+                        ['id' => 'welcome', 'label' => 'Main menu'],
+                    ],
+                    'form' => $state['sales']['can_request_callback'] ? 'sales' : null,
+                    'contact' => $state['sales']['contact'] !== null
+                        ? ['label' => 'Call Mahindra Sales', 'value' => $state['sales']['contact'], 'href' => 'tel:'.$state['sales']['contact']]
+                        : null,
+                    'notice' => $state['sales']['notice'],
+                ],
+            ]);
+        }
+
+        if ($input['action'] === 'select_service') {
+            abort_unless($state['service']['enabled'], 404);
+
+            $messages = $state['service']['contact'] !== null
+                ? ['Contact Mahindra Service at '.$state['service']['contact'].'.']
+                : ['Request a callback from the Mahindra Service team below.'];
+
+            return response()->json([
+                'data' => [
+                    'messages' => $messages,
+                    'options' => [
+                        ['id' => 'select_sales', 'label' => 'Sales'],
+                        ['id' => 'welcome', 'label' => 'Main menu'],
+                    ],
+                    'form' => $state['service']['can_request_callback'] ? 'service' : null,
+                    'contact' => $state['service']['contact'] !== null
+                        ? ['label' => 'Call Mahindra Service', 'value' => $state['service']['contact'], 'href' => 'tel:'.$state['service']['contact']]
+                        : null,
+                    'notice' => $state['service']['notice'],
+                ],
+            ]);
+        }
+
+        $formInput = $request->validate(app(PublicSalesEnquiryRequest::class)->rules());
+
+        if ($input['action'] === 'submit_sales_enquiry') {
+            $chatbot->captureWebsiteSalesEnquiry($formInput);
+
+            return response()->json([
+                'data' => [
+                    'messages' => ['Thank you. Your sales enquiry has been received by Mahindra Sales.'],
+                    'options' => $state['options'],
+                    'form' => null,
+                    'contact' => null,
+                    'notice' => null,
+                ],
+            ]);
+        }
+
+        $chatbot->captureServiceCallback($formInput, channel: 'website');
+
+        return response()->json([
+            'data' => [
+                'messages' => ['Thank you. Your service callback request has been received by Mahindra Service.'],
+                'options' => $state['options'],
+                'form' => null,
+                'contact' => null,
+                'notice' => null,
+            ],
+        ]);
     }
 }

@@ -158,8 +158,11 @@ class TemplateRegistry
     /**
      * @return array{logical_name: string, name: string, language: string}|null
      */
-    public function resolve(string $logicalName, string $preferredLanguage = 'en', ?string $fileType = null): ?array
+    public function resolve(string $logicalName, ?string $preferredLanguage = 'en', ?string $fileType = null): ?array
     {
+        $fallbackLanguage = is_string($preferredLanguage) && trim($preferredLanguage) !== ''
+            ? trim($preferredLanguage)
+            : 'en';
         $settings = AppSetting::singleton();
         $map = $settings->template_map ?? [];
         $variant = $logicalName === self::CATALOG ? match ($fileType) {
@@ -180,7 +183,7 @@ class TemplateRegistry
 
         $language = isset($entry['language']) && is_string($entry['language']) && trim($entry['language']) !== ''
             ? trim($entry['language'])
-            : $preferredLanguage;
+            : $fallbackLanguage;
 
         return [
             'logical_name' => $logicalName,

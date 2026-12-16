@@ -45,6 +45,7 @@
             @endif
 
             <h2>Driver and existing vehicle</h2>
+            @php($configuredBrands = \App\Support\LeadIntakeFields::configuredBrands())
             @foreach(\App\Support\LeadIntakeFields::LABELS as $field => $label)
                 @php($name = 'driver_vehicle_details['.$field.']')
                 @php($errorName = 'driver_vehicle_details.'.$field)
@@ -55,12 +56,32 @@
                             <option value="{{ $value }}" @selected(old($errorName) === $value)>{{ $option }}</option>
                         @endforeach
                     </x-ui.select>
+                @elseif($field === 'brand' && $configuredBrands !== [])
+                    @php($oldBrand = old($errorName))
+                    @php($useOtherBrand = $oldBrand === '__other__' || (filled($oldBrand) && ! in_array($oldBrand, $configuredBrands, true)))
+                    <div data-brand-select>
+                        <x-ui.select :name="$name" :label="$label">
+                            <option value="">Select an option</option>
+                            @foreach($configuredBrands as $brandOption)
+                                <option value="{{ $brandOption }}" @selected($oldBrand === $brandOption)>{{ $brandOption }}</option>
+                            @endforeach
+                            <option value="__other__" @selected($useOtherBrand)>Other (specify)</option>
+                        </x-ui.select>
+                        <div data-brand-other @if(! $useOtherBrand) hidden @endif>
+                            <x-ui.input name="driver_vehicle_details[brand_other]" label="Specify vehicle brand"
+                                :value="$oldBrand === '__other__' ? old('driver_vehicle_details.brand_other') : ($useOtherBrand ? $oldBrand : '')"
+                                maxlength="100" />
+                        </div>
+                    </div>
                 @else
                     <x-ui.input :name="$name" :label="$label" :value="old($errorName)"
                         :type="in_array($field, ['driver_age', 'vehicle_age']) ? 'number' : 'text'" />
                 @endif
                 <x-ui.field-error :name="$errorName" />
                 @if($field === 'registration_number')
+                    <div class="field" data-plate-check="{{ route('public.qr.plate-check', $token) }}">
+                        <p role="status" class="field-help" hidden></p>
+                    </div>
                     @if(config('udo.plate_ocr_executable'))
                         <div class="field" data-plate-scan="{{ route('public.qr.plate', $token) }}">
                             <label for="plate-photo">Scan vehicle registration plate</label>

@@ -2,15 +2,24 @@
 
 return [
     'plate_ocr_executable' => env('UDO_PLATE_OCR_EXECUTABLE'),
+    'vehicle_brands' => array_values(array_filter(array_map('trim', explode(',', (string) env('UDO_VEHICLE_BRANDS', ''))))),
     'order_status_source' => env('UDO_ORDER_STATUS_SOURCE'),
     'website_sales_assignee_id' => env('UDO_WEBSITE_SALES_ASSIGNEE_ID'),
     'website_sales_notice' => env('UDO_WEBSITE_SALES_NOTICE'),
     'sales_contact' => env('UDO_SALES_CONTACT'),
+    'chatbot' => [
+        'enabled' => (bool) env('UDO_WHATSAPP_CHATBOT_ENABLED', false),
+        'welcome_message' => env('UDO_CHATBOT_WELCOME_MESSAGE', 'Welcome to Mahindra! How can we assist you today?'),
+        'sales_info' => env('UDO_CHATBOT_SALES_INFO', 'Ask about Mahindra UDO or arrange a call from our sales team.'),
+        'service_assignee_id' => env('UDO_SERVICE_CALLBACK_ASSIGNEE_ID'),
+        'service_notice' => env('UDO_SERVICE_CALLBACK_NOTICE'),
+    ],
     'whatsapp_bulk' => [
         'enabled' => env('UDO_WHATSAPP_BULK_ENABLED', false),
         'consent_purposes' => array_filter(array_map('trim', explode('|', (string) env('UDO_WHATSAPP_BULK_CONSENT_PURPOSES', '')))),
         'attachment_types' => array_filter(array_map('trim', explode(',', (string) env('UDO_WHATSAPP_BULK_ATTACHMENTS', '')))),
         'attachment_max_kb' => env('UDO_WHATSAPP_BULK_ATTACHMENT_MAX_KB'),
+        'rate_per_minute' => env('UDO_WHATSAPP_BULK_RATE_PER_MINUTE'),
     ],
     'client_whatsapp_journey' => env('UDO_CLIENT_WHATSAPP_JOURNEY', false),
     'finance_recipient_id' => env('UDO_FINANCE_RECIPIENT_ID'),

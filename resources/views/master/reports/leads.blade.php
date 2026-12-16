@@ -3,7 +3,12 @@
 @section('title', 'Leads')
 
 @section('content')
-    <div class="page-heading"><h1>Leads</h1></div>
+    <div class="page-heading">
+        <h1>Leads</h1>
+        @can('view-all-leads-reports')
+            <a class="btn btn-outline" href="{{ route('admin.campaigns.index') }}">Campaign history</a>
+        @endcan
+    </div>
     @include('master.reports.filters')
     @if(config('udo.whatsapp_bulk.enabled'))
         <form id="lead-whatsapp" class="card filter-grid" method="POST" enctype="multipart/form-data" action="{{ route('admin.leads.whatsapp') }}" style="margin-block-end: var(--s4);">
@@ -27,8 +32,15 @@
             <tbody>
                 @forelse($leads as $lead)
                     <tr>
-                        <td data-label="Driver"><a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</td>
-                        <td data-label="Source">{{ $lead->source === 'qr' ? 'Visit QR' : 'Referral' }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
+                        <td data-label="Driver">
+                            @if(config('udo.whatsapp_bulk.enabled'))
+                                <label class="checkbox-row">
+                                    <input type="checkbox" form="lead-whatsapp" name="lead_ids[]" value="{{ $lead->id }}" @checked(in_array((string) $lead->id, old('lead_ids', [])))>
+                                    Select {{ $lead->name }}
+                                </label>
+                            @endif
+                            <a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</td>
+                        <td data-label="Source">{{ $lead->sourceLabel() }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
                         <td data-label="Staff">{{ $lead->salesperson?->name ?? '—' }}</td>
                         <td data-label="Vehicle and status">{{ $lead->model?->display_name ?? '—' }}<br>{{ $lead->classification->label() }} · {{ $lead->status->label() }}
                             @if($lead->exchange_follow_up)

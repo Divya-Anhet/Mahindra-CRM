@@ -34,6 +34,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $isAdmin = static fn (User $user): bool => $user->role === StaffRole::Admin;
+        $isManagerOrAdmin = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Manager;
         $fieldStaff = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Salesperson;
         $testDriveStaff = static fn (User $user): bool => $isAdmin($user)
             || ($user->role === StaffRole::ShowroomStaff && $user->canSignIn());
@@ -43,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('field-capture', $fieldStaff);
         Gate::define('view-own-leads', $fieldStaff);
         Gate::define('view-all-leads-reports', $isAdmin);
+        Gate::define('view-team-leads-reports', $isManagerOrAdmin);
+        Gate::define('view-lead-detail', static fn (User $user): bool => $isManagerOrAdmin($user) || $testDriveStaff($user));
         Gate::define('manage-test-drives', $testDriveStaff);
         Gate::define('confirm-attendance', $testDriveStaff);
         Gate::define('mark-purchase', $testDriveStaff);
@@ -92,5 +95,18 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('referral-capture', fn (Request $request): array => [
             Limit::perMinute(15)->by('referral-ip:'.$request->ip()),
         ]);
+
+        RateLimiter::for('whatsapp-bulk', function (object $job): Limit {
+            if (! ($job->isBulkCampaign ?? false)) {
+                return Limit::none();
+            }
+
+            $configured = config('udo.whatsapp_bulk.rate_per_minute');
+            $perMinute = is_numeric($configured) ? (int) $configured : 0;
+
+            return $perMinute > 0
+                ? Limit::perMinute($perMinute)->by('whatsapp-bulk')
+                : Limit::none();
+        });
     }
 }

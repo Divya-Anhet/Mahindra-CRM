@@ -48,9 +48,17 @@ class Lead extends Model
     {
         return [
             'status' => LeadStatus::class,
+            'classification' => LeadClassification::class,
+            'driver_vehicle_details' => 'array',
+            'latitude' => 'float',
+            'longitude' => 'float',
+            'exchange_follow_up' => 'boolean',
             'purchase_interest' => 'boolean',
             'test_drive_response' => 'boolean',
             'finance_assistance' => 'boolean',
+            'booking_response' => 'boolean',
+            'advance_payment_received_at' => 'datetime',
+            'order_confirmed_at' => 'datetime',
             'last_activity_at' => 'datetime',
             'anonymized_at' => 'datetime',
         ];
@@ -120,6 +128,11 @@ class Lead extends Model
         return $this->hasMany(FollowUpTask::class);
     }
 
+    public function whatsappFollowUpTasks(): HasMany
+    {
+        return $this->hasMany(WhatsAppFollowUpTask::class, 'lead_id');
+    }
+
     public function testDrives(): HasMany
     {
         return $this->hasMany(TestDrive::class, 'lead_id');
@@ -151,6 +164,7 @@ class Lead extends Model
         return match ($this->source) {
             'manual' => 'Manual entry',
             'website' => 'Website sales enquiry',
+            'whatsapp' => 'WhatsApp chatbot',
             'general_qr' => 'General QR',
             'referral' => 'Referral',
             default => 'Visit QR',

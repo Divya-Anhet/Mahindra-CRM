@@ -8,6 +8,27 @@
         @isset($bonuses)<a class="btn btn-outline" href="#bonus-approvals">Bonus approvals</a>@endisset
     </div>
     @isset($edges)
+    <section class="card" aria-labelledby="portal-referral-heading" style="margin-block-end: var(--s4);">
+        <h2 id="portal-referral-heading">Add referral lead</h2>
+        <p class="field-help" style="margin-block-end: var(--s3);">Creates a referral lead for phone follow-up without granting WhatsApp consent or sending unsolicited WhatsApp messages.</p>
+        <form method="POST" action="{{ route('admin.referrals.store') }}" class="filter-grid" data-busy-label="Saving…">
+            @csrf
+            <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
+            <x-ui.select name="referrer_lead_id" label="Referring customer" required>
+                <option value="">Select referrer</option>
+                @foreach($eligibleReferrers as $referrerOption)
+                    <option value="{{ $referrerOption->id }}" @selected((string) old('referrer_lead_id', $root?->id) === (string) $referrerOption->id)>
+                        {{ $referrerOption->name }} ({{ \App\Support\MobileNumber::mask($referrerOption->wa_number) }})
+                    </option>
+                @endforeach
+            </x-ui.select>
+            <x-ui.input name="name" label="Referred driver name" maxlength="150" required />
+            <x-ui.input name="wa_number" type="tel" label="Referred mobile number" maxlength="25" required />
+            <div class="filter-actions">
+                <button class="btn" type="submit">Add referral lead</button>
+            </div>
+        </form>
+    </section>
     @if($shareLink)
         <div class="card" style="margin-block-end: var(--s4);">
             <x-ui.input name="share-link" label="Shareable referral link" :value="$shareLink" readonly />

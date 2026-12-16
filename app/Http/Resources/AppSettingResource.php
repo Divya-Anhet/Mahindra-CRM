@@ -16,6 +16,7 @@ class AppSettingResource extends JsonResource
             'bonus_test_drive_amount' => $this->bonus_test_drive_amount,
             'bonus_purchase_amount' => $this->bonus_purchase_amount,
             'retention_days' => $this->retention_days,
+            'vehicle_brands' => $this->vehicle_brands ?? [],
             'updated_at' => $this->updated_at?->toIso8601String(),
             'updated_at_ist' => DisplayTime::format($this->updated_at),
         ];

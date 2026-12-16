@@ -26,6 +26,7 @@ class FakeUdoApi extends UdoApi {
   LeadRecord? updatedLead;
   List<StaffNotification> notifications = const [];
   final readNotices = <int>{};
+  bool duplicatePlateResult = false;
 
   @override
   Future<StaffSession> signIn(String mobile, String password) async {
@@ -97,6 +98,13 @@ class FakeUdoApi extends UdoApi {
     lastPage: 1,
     total: notifications.length,
   );
+
+  @override
+  Future<bool> checkDuplicateRegistrationNumber(
+    String token,
+    String registrationNumber, {
+    int? ignoreLeadId,
+  }) async => duplicatePlateResult;
 
   @override
   Future<void> readNotification(String token, int id) async {
@@ -1076,4 +1084,109 @@ void main() {
     expect(UdoApi.normalizeStaffMobile('1234567890'), isNull);
     expect(UdoApi.normalizeStaffMobile(''), isNull);
   });
+
+  testWidgets(
+    'supports configured vehicle brand dropdown and preserves historical unlisted brands',
+    (tester) async {
+      final api = FakeUdoApi();
+      final legacyLead = LeadRecord.fromJson({
+        'id': 44,
+        'name': 'Historical Driver',
+        'wa_number': '+919876543299',
+        'source': 'manual',
+        'status': 'new',
+        'driver_vehicle_details': {'brand': 'Legacy Unlisted Brand'},
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UdoTheme.light(),
+          home: ManualLeadScreen(
+            api: api,
+            token: 'test-token',
+            stands: const [
+              DashboardStandOption(
+                id: 1,
+                name: 'Marathahalli Auto Stand',
+                locality: 'Marathahalli',
+              ),
+            ],
+            vehicleBrands: const ['Bajaj', 'Piaggio'],
+            lead: legacyLead,
+          ),
+        ),
+      );
+
+      expect(find.text('Other (specify)'), findsOneWidget);
+      expect(find.text('Legacy Unlisted Brand'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Save lead'));
+      await tester.tap(find.text('Save lead'));
+      await tester.pumpAndSettle();
+
+      expect(
+        (api.submittedLead?['driver_vehicle_details']
+            as Map<String, dynamic>?)?['brand'],
+        'Legacy Unlisted Brand',
+      );
+    },
+  );
+
+  testWidgets(
+    'shows non-blocking duplicate registration plate notice and allows saving',
+    (tester) async {
+      final api = FakeUdoApi()..duplicatePlateResult = true;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UdoTheme.light(),
+          home: ManualLeadScreen(
+            api: api,
+            token: 'test-token',
+            stands: const [
+              DashboardStandOption(
+                id: 1,
+                name: 'Marathahalli Auto Stand',
+                locality: 'Marathahalli',
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Driver name'),
+        'Second Driver',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Mobile number'),
+        '9876543288',
+      );
+      final plateField = find.widgetWithText(
+        TextFormField,
+        'Vehicle registration number',
+      );
+      await tester.ensureVisible(plateField);
+      await tester.enterText(plateField, 'KA01AB1234');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('already appears on an existing enquiry'),
+        findsOneWidget,
+      );
+
+      await tester.ensureVisible(find.text('Save lead'));
+      await tester.tap(find.text('Save lead'));
+      await tester.pumpAndSettle();
+
+      expect(api.submittedLead?['name'], 'Second Driver');
+      expect(
+        (api.submittedLead?['driver_vehicle_details']
+            as Map<String, dynamic>?)?['registration_number'],
+        'KA01AB1234',
+      );
+    },
+  );
 }

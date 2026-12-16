@@ -10,6 +10,7 @@ use App\Models\VehicleModel;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -48,6 +49,19 @@ class InboundMessageHandler
         }
 
         if ($lead === null) {
+            $chatbot = app(ChatbotFlowService::class);
+            if ($chatbot->whatsappEnabled()) {
+                $strictProvider = (bool) ($payload['provider_event'] ?? false) || config('udo.whatsapp_driver') === 'cloud';
+                if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
+                    return 'ignored';
+                }
+
+                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId);
+                if ($outcome !== 'unknown_lead') {
+                    return $outcome;
+                }
+            }
+
             Log::info('whatsapp.inbound.unknown_lead', [
                 'provider_id' => $providerMessageId,
             ]);
@@ -65,7 +79,8 @@ class InboundMessageHandler
                 // The lead lock serializes its replies. The unique inbound ID index also protects across leads.
                 $duplicate = MessageLog::where('direction', 'in')
                     ->where('provider_id', $providerMessageId)
-                    ->exists();
+                    ->exists()
+                    || Cache::has('wa_bot_msg:'.hash('sha256', $providerMessageId));
 
                 if ($duplicate) {
                     return 'duplicate_provider_id';
@@ -105,19 +120,18 @@ class InboundMessageHandler
 
                 $journey = config('udo.whatsapp_documented_journey') ? app(WhatsAppJourney::class) : null;
                 if ($journey !== null && $type === 'text') {
-                    $feedback = $journey->feedback($lockedLead, (string) ($payload['text'] ?? ''), $messageAt, $replyTo);
+                    $feedback = $journey->feedback($lockedLead, (string) ($payload['text'] ?? ''), $messageAt, $replyTo, $providerMessageId);
                     if ($feedback !== null) {
                         return $feedback;
                     }
                 }
-                if ($lockedLead->status === LeadStatus::Purchased) {
-                    return 'ignored';
-                }
-                $journey?->retryOutstandingOffers($lockedLead);
-                if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
-                    $answer = $journey->answer($lockedLead, $this->valueFrom($payload), $messageAt, $replyTo);
-                    if ($answer !== null) {
-                        return $answer;
+                if ($lockedLead->status !== LeadStatus::Purchased) {
+                    $journey?->retryOutstandingOffers($lockedLead);
+                    if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
+                        $answer = $journey->answer($lockedLead, $this->valueFrom($payload), $messageAt, $replyTo);
+                        if ($answer !== null) {
+                            return $answer;
+                        }
                     }
                 }
 
@@ -126,6 +140,21 @@ class InboundMessageHandler
                     if ($welcome?->wasRecentlyCreated) {
                         return 'first_contact_queued';
                     }
+                }
+
+                $response = app(WhatsAppCustomerJourney::class)->reply(
+                    $lockedLead,
+                    $this->valueFrom($payload),
+                    $providerMessageId,
+                    $messageAt,
+                    $replyTo,
+                    (bool) ($payload['provider_event'] ?? false),
+                );
+                if ($response !== null) {
+                    return $response;
+                }
+                if ($lockedLead->status === LeadStatus::Purchased) {
+                    return 'ignored';
                 }
 
                 if ($lockedLead->status === LeadStatus::WhatsappSent) {
@@ -177,14 +206,22 @@ class InboundMessageHandler
                         return 'ignored';
                     }
 
-                    if ($journey !== null && $decision !== null) {
-                        $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
-                        $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                    if ($decision !== null) {
+                        if ($journey !== null) {
+                            $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
+                            $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                        } elseif (config('udo.client_whatsapp_journey')) {
+                            app(WhatsAppJourney::class)->storeConsentScopedDecision($lockedLead, 'test_drive_response', $decision === 'yes');
+                        }
                     }
 
                     if ($decision === 'yes') {
-                        $lockedLead->update(['test_drive_response' => true]);
                         $drive = $this->testDrives->requestFromInbound($lockedLead);
+                        if ($journey === null && config('udo.client_whatsapp_journey')) {
+                            app(OperationsNotifications::class)->customerResponse($lockedLead, $lockedLead->salesperson_id,
+                                'test_drive_requested', 'Customer confirmed test-drive interest', 'drive:'.$drive->id);
+                            $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
+                        }
                         if ($drive->showroom_id === null) {
                             match (config('udo.slot_strategy')) {
                                 'fixed_next_day' => $this->testDrives->assignFixedNextDay($drive),
@@ -342,10 +379,13 @@ class InboundMessageHandler
      */
     private function redactPayload(string $type, array $payload): array
     {
+        $replyTo = $payload['reply_to'] ?? null;
+
         return array_filter([
             'type' => $type,
             'button_id' => isset($payload['button_id']) ? (string) $payload['button_id'] : null,
             'list_reply_id' => isset($payload['list_reply_id']) ? (string) $payload['list_reply_id'] : null,
+            'reply_to' => is_string($replyTo) && $replyTo !== '' ? $replyTo : null,
             'keyword' => $this->isStopKeyword($payload) ? 'opt_out' : null,
         ], fn ($value): bool => $value !== null);
     }
