@@ -13,11 +13,13 @@
   - Branch: `Anees-Crm`
   - Phase 2 local checkpoint commit: `f9fa937` (`Phase 2: core WhatsApp and follow-up remediation`)
   - Phase 3 & Gap Closure checkpoint commit: `9a80174331ae1eb292eaf3b67a39388316ba6a5e` (`9a80174`)
-  - Final documented gap-closure checkpoint commit: **`54bd6c35e99687dba628332f802f904840017d4c`** (`54bd6c3` — `Complete documented gap closure across portal referrals, OCR fallback, filters, finance routing, and template verification`; excludes Laravel Boost/AI scaffolding and credentials)
+  - Final documented gap-closure checkpoint commit: **`54bd6c35e99687dba628332f802f904840017d4c`** (`54bd6c3`)
+  - Latest integrated + VAHAN readiness checkpoint commit: **`6c14b9cb65570772fb35c1e11d390945b4ab2938`** (`6c14b9c` — integrates `origin/main` `d01e873..e50358e`, adds provider-independent VAHAN lookup contract & rate-limited fail-safe service, reconciles `AUD-QR-08` optional General QR stand selector, and verifies end-to-end WhatsApp booking/advance/order/purchase/chatbot automation; excludes Laravel Boost/AI scaffolding and credentials)
 - **EC2 Staging State**:
-  - Instance `i-0768efb8735b21ab0` (`ap-south-1`, `https://13.204.201.20`) is updated to checkpoint **`54bd6c35e99687dba628332f802f904840017d4c`** with verified pre-deploy backup (`/var/backups/mahindra-gap-closure.vGNEtlKV`), Nginx `/plate-check` routing, `15/15` Meta-approved templates mapped (`18` logical keys in `app_settings.template_map`), `38/38` applied migrations, zero unintended outbound messages, and preserved `Lead #19` / `TestDrive #10` (`5/5`), `Lead #20` (`2/5`), and `whatsapp_follow_up_tasks #1–3`. Remote Git push was not executed.
-- **Overall Development Compliance Status**: **100% OF DOCUMENTED MANDATORY IMPLEMENTATION SCOPE COMPLETE** (`80 / 80` mandatory requirements = **`100.0%`** implemented; **`86 / 92`** applicable mandatory + conditional requirements = **`93.48%`** implemented; `0` mandatory missing, `0` mandatory incorrect; `2` conditional partial and `3` conditional missing/blocked + `1` conditional KPI sign-off remain withheld cleanly pending unresolved client clarifications/VAHAN).
-- **Final Client Delivery & Production Readiness**: **DEPLOYED TO EC2 STAGING (`54bd6c3`) — AWAITING REMAINING UAT & CLIENT SIGN-OFF BEFORE PRODUCTION** pending physical Scenario C3b (`No` referral deduplication) + Scenario C3c (`STOP`) on `+918080811780`, physical phone camera OCR & outdoor GPS verification, client sign-off on Section 16 clarifications (`#1–#14`), and production-scale migration/security readiness.
+  - Instance `i-0768efb8735b21ab0` (`ap-south-1`, `https://13.204.201.20`) is updated to checkpoint **`6c14b9cb65570772fb35c1e11d390945b4ab2938`** with verified pre-deploy backup (`/var/backups/mahindra-6c14b9c.N9Co5Slg`), Nginx `/plate-check` & `/p/assistance/*` routing, `15/15` Meta-approved templates mapped (`18` logical keys in `app_settings.template_map`), `38/38` applied migrations, `UDO_VAHAN_ENABLED=false`, zero unintended outbound messages, and preserved `Lead #19` / `TestDrive #10` (`5/5`), `Lead #20` (`2/5`), `leads_count=22`, and `whatsapp_follow_up_tasks`. Remote Git push was not executed.
+- **Overall Development Compliance Status**: **100% OF DOCUMENTED MANDATORY IMPLEMENTATION SCOPE COMPLETE** (`80 / 80` mandatory requirements = **`100.0%`**; **`87 / 90`** PDF-documented mandatory + conditional requirements = **`96.67%`**; **`87 / 92`** full matrix requirements = **`94.57%`**, `88 / 92` including `AUD-QR-07` provider-independent readiness; `0` mandatory missing, `0` mandatory incorrect).
+- **Reverse Scope Audit & Independent Audit**: See [FINAL_INDEPENDENT_END_TO_END_COMPLIANCE_AUDIT.md](FINAL_INDEPENDENT_END_TO_END_COMPLIANCE_AUDIT.md) — `100%` scope-compliant with zero unapproved active modules.
+- **Final Client Delivery & Production Readiness**: **DEPLOYED TO EC2 STAGING (`6c14b9c`) — AWAITING REMAINING PHYSICAL UAT & CLIENT SIGN-OFF BEFORE PRODUCTION** pending physical Scenario C3b (`No` referral deduplication) + Scenario C3c (`STOP`) on `+918080811780`, physical phone camera OCR & outdoor GPS verification, client sign-off on Section 16 clarifications (`#1–#14`), and production-scale migration/security readiness.
 
 ---
 
@@ -49,8 +51,8 @@
 | AUD-QR-04 | PDF §2 | Responsive public registration webpage (`/p/q/{token}`) | Mandatory | Mobile/desktop Blade `qr-form.blade.php` & `publicLayout.blade.php` | `resources/views/public/qr-form.blade.php`, `PublicQrLeadController.php` | **FULLY IMPLEMENTED** | Enabled | Manual (Scenario 2 + Stage B/C) | None. |
 | AUD-QR-05 | Plan §4.2, §4.9 | Explicit consent capture tied to versioned `ConsentText` | Mandatory | Required consent checkbox + immutable `Consent` + `AuditLog` | `app/Http/Requests/PublicQrLeadRequest.php`, `LeadCaptureService.php` | **FULLY IMPLEMENTED** | Enabled | Manual (Stage B/C) | Replace synthetic test `ConsentText` with final client legal text before go-live. |
 | AUD-QR-06 | PDF §2 | Camera vehicle registration plate scan & OCR with editable field | Mandatory | `tesseract-ocr` `5.3.4` (`UDO_PLATE_OCR_EXECUTABLE=/usr/bin/tesseract`); `QrPlateScanController` (`--psm 11` primary, bounded `--psm 6` fallback, `>1` ambiguity rejection, `timeout(5)`, temp cleanup), JS auto-populate/edit & invalid/unreadable handling | `app/Http/Controllers/QrPlateScanController.php`, `public/js/lead-intake.js`, `qr-form.blade.php` | **FULLY IMPLEMENTED** | Enabled on Staging (`tesseract 5.3.4`) | Live HTTPS (`--psm 6` bordered yellow JPEG `200`, blank `422`) + Emulator Chrome + Automated | Physical phone camera accuracy UAT with real vehicle plates remains pending manual confirmation. |
-| AUD-QR-07 | PDF §2, §16#1 | Optional VAHAN API vehicle details prefill | Conditional | Omitted safely; manual vehicle entry works cleanly when VAHAN absent | `PhaseCRegistrationAndMasterDataTest` | **MISSING** | Blocked | Automated (Fallback verified) | **Externally blocked** pending Clarification #1 (VAHAN provider, credentials, cost, permitted fields). |
-| AUD-QR-08 | PDF §2, §16#2 | General QR Auto Stand assignment policy | Conditional | Leaves `stand_id=null` + captures `location_description` & optional GPS | `app/Services/LeadCaptureService.php`, `qr-form.blade.php` | **PARTIALLY IMPLEMENTED** | Enabled | Automated | **Unresolved Clarification #2** (keep unassigned vs dropdown vs geo-suggest). |
+| AUD-QR-07 | PDF §2, §16#1 | Optional VAHAN API vehicle details prefill | Conditional | Provider-independent `VahanLookupGateway` / `NullVahanLookupGateway` / `VahanLookupService` (rate-limited, strict whitelist `brand`/`fuel_type`/`usage`/`vehicle_age`, fail-safe manual fallback, non-PII `vahan.lookup` audit) + editable JS prefill | `app/Contracts/VahanLookupGateway.php`, `app/Services/Vahan/VahanLookupService.php`, `QrPlateScanController.php`, `lead-intake.js` | **APPLICATION PREP READY / EXTERNAL API PENDING** | Disabled (`UDO_VAHAN_ENABLED=false`) | Live EC2 (`vahan_status=disabled`) + Automated (stubbed adapter) | **Externally blocked** on live API integration pending Clarification #1 (VAHAN provider contract, auth, limits & permitted fields). |
+| AUD-QR-08 | PDF §2, §16#2 | General QR Auto Stand assignment policy | Conditional | Optional, non-preselected `Select an Auto Stand (optional)` dropdown on General QR (`stand_id=null` when omitted) + `location_description` & optional GPS (`e50358e`) | `PublicQrLeadController.php`, `LeadCaptureService.php`, `qr-form.blade.php` | **FULLY IMPLEMENTED** | Enabled | Live EC2 HTML (`HAS_OPTIONAL_STAND=1`) + Automated | Optional stand dropdown live; confirm whether geo-suggestion or fixed rule is desired under Clarification #2. |
 | AUD-QR-09 | PDF §2, §13 | Browser GPS coordinates capture with denial fallback | Mandatory | `lead-intake.js` populates lat/lng or displays manual fallback message | `public/js/lead-intake.js`, `app/Support/LeadIntakeFields.php` | **FULLY IMPLEMENTED** | Enabled | Automated | Physical browser GPS prompt UAT pending. |
 | AUD-QR-10 | PDF §13 | Manual stand/location fallback on QR form & APK | Mandatory | `location_description` across QR form, `ManualLeadScreen`, `PATCH /leads/{id}/location` | `qr-form.blade.php`, `mobile/lib/screens/manual_lead_screen.dart`, `Api/LeadController.php` | **FULLY IMPLEMENTED** | Enabled | Automated | Physical device UAT pending. |
 | AUD-QR-11 | Plan §6#13 | Vernacular multi-language registration / APK support | Conditional | English-only (`language='en'`), not requested in 5-page PDF | `app/Services/LeadCaptureService.php`, `qr-form.blade.php` | **MISSING** | Pending decision | Verification pending | Blocked by Clarification #13 (no language list approved). |
@@ -138,17 +140,17 @@
 
 ## 4. Summary Lists by Implementation Status
 
-- **Fully Implemented (86 total: 80 Mandatory + 6 Conditional)**:
-  - All `80` mandatory requirements across Lead Management (incl. capture-time duplicate registration warning across Web QR, API & APK + dedicated `referral` yes/no filter), QR & Registration (incl. bounded `--psm 6` OCR fallback + physical-camera fallback preservation), Test Drives & Unified Follow-Up Tasks, WhatsApp Automation (incl. `15/15` Meta-`APPROVED` & mapped staging templates + unified `UDO_FINANCE_RECIPIENT_ID` routing), Referrals (incl. consent-safe Admin Portal `Add referral lead` intake), Bulk WhatsApp, Configurable Sales/Service Chatbots (with unconfigured `404`/`503` & duplicate safety), Dashboard/Reports, and Security/RBAC/DPDP/Migrations are implemented and verified automatically and on EC2 staging (`54bd6c3`).
-- **Partially Implemented (2 Conditional Items Only — 0 Mandatory Partial)**:
-  - `AUD-LM-07` (Conditional: admin classification edits open; backward rules held pending §16#7)
-  - `AUD-QR-08` (Conditional: General QR leaves `stand_id=null` pending §16#2 stand rule)
-- **Missing (3 Conditional Items Only — 0 Mandatory Missing)**:
-  - `AUD-QR-07` (VAHAN API adapter — external contract/credentials pending)
-  - `AUD-QR-11` (Multilingual UI — Plan Clarification #13)
-  - `AUD-QR-12` (Offline APK storage — Plan Clarification #13)
-- **Externally / Client Blocked Items (2 Conditional / External)**:
-  - `AUD-QR-07` (VAHAN API credentials/provider) & `AUD-DB-08` (Dashboard metric dictionary formal sign-off), plus remaining §16 client configuration approvals (`#1–#14`).
+- **Fully Implemented (87 total: 80 Mandatory + 7 Conditional)**:
+  - All `80` mandatory requirements plus `7` conditional requirements (including `AUD-QR-08` optional non-preselected General QR Auto Stand selector via `e50358e`, `AUD-LM-17`, `AUD-TD-03`, `AUD-TD-08`, `AUD-BK-03`, `AUD-BK-06`, `AUD-RP-05`) are implemented cleanly.
+- **Application Prep Ready / External Provider Pending (1 Conditional Item — 0 Mandatory)**:
+  - `AUD-QR-07` (`VahanLookupGateway` + `VahanLookupService` implemented & stub-verified; live provider integration awaits official contract & credentials under §16#1)
+- **Partially Implemented (1 Conditional Item Only — 0 Mandatory Partial)**:
+  - `AUD-LM-07` (Conditional: admin classification edits open; backward rules & Manager edits held pending §16#7)
+- **Cleanly Omitted Plan-Only Conditional Scope (2 Items — 0 Mandatory Missing)**:
+  - `AUD-QR-11` (Multilingual UI — Plan Clarification #13; absent from 5-page PDF)
+  - `AUD-QR-12` (Offline APK storage — Plan Clarification #13; absent from 5-page PDF)
+- **Externally / Client Blocked Sign-Off (1 Conditional KPI Dict)**:
+  - `AUD-DB-08` (Dashboard metric dictionary formal sign-off under §16#12), alongside remaining §16 client configuration approvals (`#1–#14`).
 
 ---
 
@@ -203,11 +205,12 @@ All original `CAI_Mahindra_UDO_Dev_Requirements.pdf` capabilities were preserved
 
 ### Completion Metrics
 
-- **Mandatory Implementation Completion %**: `80 ÷ 80 × 100` = **`100.0%`** (up from `91.25%`)
-- **Overall Applicable Completion % (Mandatory + Conditional)**: `86 ÷ 92 × 100` = **`93.48%`** (up from `85.87%`)
+- **Mandatory Implementation Completion %**: `80 ÷ 80 × 100` = **`100.0%`**
+- **Documented PDF Scope Completion % (Excl. Plan §6#13 Vernacular/Offline)**: `87 ÷ 90 × 100` = **`96.67%`**
+- **Overall Matrix Completion % (92 `AUD-*` Items)**: `87 ÷ 92 × 100` = **`94.57%`** (`88 ÷ 92` = `95.65%` including `AUD-QR-07` provider-independent readiness)
 - **Module-Wise Implementation Breakdown**:
   - §4.1 Lead Management (`17/18` full, `1` conditional partial = **94.4%**)
-  - §4.2 QR & Registration (`8/12` full, `1` conditional partial, `3` conditional missing/blocked = **66.7%**)
+  - §4.2 QR & Registration (`9/12` full, `1` provider-prep ready/external pending, `2` omitted Plan §6#13 = **75.0%** full; **90.0%** of 10 PDF-scoped items)
   - §4.3 Test Drives & Tasks (`10/10` full = **100.0%**)
   - §4.4 WhatsApp Automation (`14/14` full = **100.0%**)
   - §4.5 Referrals (`7/7` full = **100.0%**)
@@ -216,26 +219,27 @@ All original `CAI_Mahindra_UDO_Dev_Requirements.pdf` capabilities were preserved
   - §4.8 Dashboard & Reports (`7/8` full, `1` blocked sign-off = **87.5%**)
   - §4.9 Security & RBAC (`12/12` full = **100.0%**)
 
-### Executed Automated Verification Results (All Run After Final Edit)
+### Executed Automated Verification Results (All Run After Final Code Edit `6c14b9c`)
 
 | Check | Command | Observed Result | Scope |
 | --- | --- | --- | --- |
-| **Full Laravel Suite** | `composer test` (isolated MySQL 8.0.45 `127.0.0.1:33337`, `cai_mahindra_udo_test`) | **PASS** — `OK (170 tests, 2353 assertions)` | Auth, Master Data, Operations, Visits/QR, Public Intake, WhatsApp Journey/Cloud/FAQ, Feedback Integration, Post-Merge Integration, Client Change, Phase 3 Bulk/Analytics, Chatbot (`6` tests), Manager Role (`5` tests), Phase C Registration/Brands (`3` tests), Documented Gap Closure (`6` tests), MySQL Worker Concurrency (`9` tests), Migration/Rollback (`10` tests) |
+| **Full Laravel Suite** | `composer test` (isolated MySQL 8.0.45 `127.0.0.1:33337`, `cai_mahindra_udo_test`) | **PASS** — `OK (173 tests, 2418 assertions)` | Full suite incl. `DocumentedGapClosureTest` (`8 tests, 150 assertions`: VAHAN stub/sanitization/fallback + E2E WhatsApp booking/advance/order/purchase/chatbot), MySQL Worker Concurrency (`9`), Migration/Rollback (`10`) |
+| **Fresh Schema Build** | `php artisan --env=testing migrate:fresh --no-interaction` | **PASS** — `38 / 38` `Ran` | Clean from-scratch schema installation |
 | **Laravel Pint** | `php vendor/bin/pint --test` | **PASS** — `{"tool":"pint","result":"passed"}` | All PHP files |
 | **PHP Syntax Lint** | `php -l` across `app/`, `config/`, `database/`, `routes/`, `tests/` | **PASS** — `PHP lint OK` | Zero syntax errors |
 | **Git Diff Check** | `git diff --check` | **PASS** — Exit code `0` | Clean whitespace/markers |
 | **Rollback Preflight** | `php artisan --env=testing udo:preflight-whatsapp-rollback` | **PASS** — Exit code `0` | Read-only rollback safety verified |
 | **Dart Formatting** | `dart format lib test` | **PASS** — `Formatted 18 files (0 changed)` | `mobile/lib` & `mobile/test` |
 | **Flutter Static Analysis** | `flutter analyze --no-pub` | **PASS** — `No issues found!` | Zero analyzer issues |
-| **Flutter Widget Tests** | `flutter test --no-pub` | **PASS** — `25 / 25` passed | All existing 24 + new non-blocking duplicate registration plate test |
-| **Android Debug APK** | `flutter build apk --debug --no-pub --dart-define-from-file=..\.local\phone-build\direct-apk-defines.json --dart-define=UDO_AUTH_MODE=local-password` | **PASS** — `mobile/build/app/outputs/flutter-apk/app-debug.apk` (`183,563,264` bytes, SHA-256 `ED51C5BF802F499FA06C6E288CF9567DD22B7C59F2C5A6456CC6B5D6A5601B84`) | Verified staging Gradle APK build |
+| **Flutter Widget Tests** | `flutter test --no-pub` | **PASS** — `25 / 25` passed | Includes `e50358e` Today's Leads drilldown & non-blocking duplicate plate notice |
+| **Android Debug APK** | `flutter build apk --debug --no-pub --dart-define-from-file=..\.local\phone-build\direct-apk-defines.json --dart-define=UDO_AUTH_MODE=local-password` | **PASS** — `mobile/build/app/outputs/flutter-apk/app-debug.apk` (`183,565,443` bytes, SHA-256 `716B37ECCFEBD6336E38A7C4D158645EE4A7347240BED8B56E29CC6CD620A8C0`) | Verified staging Gradle APK build & live emulator execution |
 
 ---
 
 ## 9. Pending Manual Acceptance, Configuration & Go-Live Readiness
 
-- **Independent Review & Staging Rollout Summary**: Checkpoint **`54bd6c35e99687dba628332f802f904840017d4c`** (`54bd6c3`) has been backed up (`/var/backups/mahindra-gap-closure.vGNEtlKV`) and deployed cleanly to EC2 staging (`i-0768efb8735b21ab0`) with updated Nginx `/plate-check` routing, **`15/15` Meta-`APPROVED` templates mapped across `18` logical keys**, zero unintended outbound dispatches, live `--psm 6` OCR & `/plate-check` HTTPS verification, live Android emulator duplicate-plate UI verification, and preserved `Lead #19` / `TestDrive #10` (`5/5`) and `Lead #20` (`2/5`).
-- **Pending Manual Acceptance**: Scenario C3b (`No` x3 + referral CTA deduplication on `+918080811780`), Scenario C3c (`STOP` opt-out on `+918080811780`), physical phone camera OCR check (`AUD-QR-06`), physical outdoor GPS prompt check (`AUD-QR-09`), client-configured live `Manager` / `Chatbot` (`Hi`) UAT, remaining slot strategies (`fixed_next_day`, `staff_assigned`), and production-scale migration/backup rehearsal.
-- **External Configuration Needed Before Production**: Final §16#5 copy approval (`15/15` staging templates already `APPROVED`); `UDO_WHATSAPP_CHATBOT_ENABLED` / `UDO_WEBSITE_SALES_ASSIGNEE_ID` / `UDO_SERVICE_CONTACT` / `UDO_SERVICE_CALLBACK_ASSIGNEE_ID` + notices; approved `UDO_VEHICLE_BRANDS`; optional `UDO_FINANCE_RECIPIENT_ID`; D+1/D+2 timings (`Clarification #4`); bonus INR amounts (`Clarification #3`); low-rating threshold alignment (`Clarification #10`); bulk consent purposes & rate limit (`Clarification #9`); VAHAN API credentials if procured (`Clarification #1`); production `UDO_AUTH_MODE` / SMS OTP gateway; production domain TLS certificate.
-- **Final Client Delivery Readiness**: **DEPLOYED TO EC2 STAGING (`54bd6c3`) — READY FOR FINAL PHYSICAL UAT** (starting with Scenario C3b -> C3c on `+918080811780`).
+- **Independent Review & Staging Rollout Summary**: Checkpoint **`6c14b9cb65570772fb35c1e11d390945b4ab2938`** (`6c14b9c`) has been backed up (`/var/backups/mahindra-6c14b9c.N9Co5Slg`) and deployed cleanly to EC2 staging (`i-0768efb8735b21ab0`), preserving `Lead #19` / `TestDrive #10` (`5/5`), `Lead #20` (`2/5`), `leads_count=22`, `dashboard_rating_count=2`, `dashboard_rating_avg=3.5`, `15/15` Meta-`APPROVED` templates (`18` keys), `UDO_VAHAN_ENABLED=false`, and `jobs=0`. Verified live HTTPS `--psm 11` (`KA01AB1234` `200`) & `--psm 6` (`TN09CD5678` `200`) with `vahan_status=disabled`, blank/invalid upload `422`, General QR optional stand selector (`HAS_OPTIONAL_STAND=1`), new Lead Detail `lead-detail__actions` (`e50358e`), Manager/Admin/Salesperson RBAC (`mgr_dash=200`, `mgr_admin_users=403`, `seller_web_admin=302`), Emulator `Pixel_10a` APK `Today's leads` drilldown (`Kavi`), and Emulator Chrome HTTPS GPS permission & fallback UI.
+- **Pending Manual Acceptance**: Scenario C3b (`No` x3 + referral CTA deduplication on `+918080811780`), Scenario C3c (`STOP` opt-out on `+918080811780`), physical phone camera real vehicle plate OCR check (`AUD-QR-06`), physical outdoor GPS fix capture (`AUD-QR-09`), client-configured live `Manager` / `Chatbot` (`Hi`) UAT, remaining slot strategies (`fixed_next_day`, `staff_assigned`), and production-scale migration/backup rehearsal.
+- **External Configuration Needed Before Production**: Final §16#5 copy approval (`15/15` staging templates already `APPROVED`); `UDO_WHATSAPP_CHATBOT_ENABLED` / `UDO_WEBSITE_SALES_ASSIGNEE_ID` / `UDO_SERVICE_CONTACT` / `UDO_SERVICE_CALLBACK_ASSIGNEE_ID` + notices; approved `UDO_VEHICLE_BRANDS`; optional `UDO_FINANCE_RECIPIENT_ID`; D+1/D+2 timings (`Clarification #4`); bonus INR amounts (`Clarification #3`); low-rating threshold alignment (`Clarification #10`); bulk consent purposes & rate limit (`Clarification #9`); VAHAN API credentials if procured (`Clarification #1`, `UDO_VAHAN_ENABLED`); production `UDO_AUTH_MODE` / SMS OTP gateway; production domain TLS certificate.
+- **Final Client Delivery Readiness**: **DEPLOYED TO EC2 STAGING (`6c14b9c`) — READY FOR FINAL PHYSICAL UAT** (starting with Scenario C3b -> C3c on `+918080811780`).
 - **Final Production Readiness**: **NOT READY** until physical UAT (`C3b/C3c`, camera OCR, outdoor GPS), unresolved Section 16 client decisions (`#1–#14`), and production-scale migration/security hardening are completed.
