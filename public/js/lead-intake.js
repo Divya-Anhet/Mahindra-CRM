@@ -69,9 +69,39 @@ document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
                 status.textContent = result.message || 'Enter the registration number manually.';
                 return;
             }
-            form.elements['driver_vehicle_details[registration_number]'].value = result.data.registration_number;
-            form.elements['driver_vehicle_details[registration_number]'].dispatchEvent(new Event('change', { bubbles: true }));
-            status.textContent = 'Plate read. Please check the registration number.';
+            const regInput = form.elements['driver_vehicle_details[registration_number]'];
+            regInput.value = result.data.registration_number;
+            regInput.dispatchEvent(new Event('change', { bubbles: true }));
+            const vehicle = result.data.vehicle || {};
+            const populatedKeys = Object.keys(vehicle);
+            populatedKeys.forEach((key) => {
+                if (key === 'brand') {
+                    const brandField = form.elements['driver_vehicle_details[brand]'];
+                    if (!brandField) return;
+                    if (brandField.tagName === 'SELECT') {
+                        const match = Array.from(brandField.options).some((opt) => opt.value === vehicle.brand);
+                        if (match) {
+                            brandField.value = vehicle.brand;
+                            brandField.dispatchEvent(new Event('change', { bubbles: true }));
+                        } else if (Array.from(brandField.options).some((opt) => opt.value === '__other__')) {
+                            brandField.value = '__other__';
+                            brandField.dispatchEvent(new Event('change', { bubbles: true }));
+                            const otherInput = form.elements['driver_vehicle_details[brand_other]'];
+                            if (otherInput && !otherInput.value) otherInput.value = vehicle.brand;
+                        }
+                    } else if (!brandField.value) {
+                        brandField.value = vehicle.brand;
+                    }
+                    return;
+                }
+                const target = form.elements[`driver_vehicle_details[${key}]`];
+                if (target && !target.value) {
+                    target.value = String(vehicle[key]);
+                }
+            });
+            status.textContent = populatedKeys.length > 0
+                ? 'Plate read and available vehicle details prefilled. Review and edit if needed.'
+                : 'Plate read. Please check the registration number.';
         } catch {
             status.textContent = 'Could not read the plate. Enter the registration number manually.';
         } finally {

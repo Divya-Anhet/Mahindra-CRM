@@ -2,11 +2,13 @@
 
 namespace App\Providers;
 
+use App\Contracts\VahanLookupGateway;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Listeners\QueueFirstContactWhatsApp;
 use App\Models\User;
+use App\Services\Vahan\NullVahanLookupGateway;
 use App\Services\WhatsApp\CloudWhatsAppGateway;
 use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
@@ -27,6 +29,13 @@ class AppServiceProvider extends ServiceProvider
                 'fake' => new FakeWhatsAppGateway,
                 'cloud' => new CloudWhatsAppGateway,
                 default => throw new InvalidArgumentException('Unsupported UDO_WHATSAPP_DRIVER configured.'),
+            };
+        });
+
+        $this->app->singleton(VahanLookupGateway::class, function (): VahanLookupGateway {
+            return match (config('udo.vahan.driver', 'disabled')) {
+                'disabled', 'null' => new NullVahanLookupGateway,
+                default => throw new InvalidArgumentException('Unsupported UDO_VAHAN_DRIVER configured.'),
             };
         });
     }

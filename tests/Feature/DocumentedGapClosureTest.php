@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Contracts\VahanLookupGateway;
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Jobs\SendWhatsAppMessageJob;
@@ -27,6 +29,7 @@ use App\Services\InboundMessageHandler;
 use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
+use App\Services\Vahan\VahanLookupResult;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -34,9 +37,11 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use RuntimeException;
 use Symfony\Component\Process\Exception\RuntimeException as ProcessRuntimeException;
 use Tests\TestCase;
 
@@ -699,6 +704,231 @@ class DocumentedGapClosureTest extends TestCase
 
         $leads = Lead::where('wa_number', '+919870001504')->get();
         $this->assertCount(1, $leads);
+    }
+
+    public function test_provider_independent_vahan_lookup_prepares_sanitized_fields_audits_and_falls_back_safely(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '+919870001601');
+        $stand = AutoStand::create(['name' => 'Vahan Stand', 'locality' => 'Central', 'auto_count' => 10, 'active' => true]);
+        ConsentText::create(['version' => 'vahan-v1', 'purpose' => 'Enquiry', 'controller_name' => 'CAI', 'body' => 'Terms.', 'active' => true]);
+
+        Sanctum::actingAs($seller);
+        $visitId = $this->postJson("/api/v1/stands/{$stand->id}/visits")->assertCreated()->json('data.id');
+        $qrUrl = $this->postJson("/api/v1/visits/{$visitId}/qr")->assertCreated()->json('data.qr_url');
+
+        config([
+            'udo.plate_ocr_executable' => 'test-tesseract',
+            'udo.vahan.enabled' => false,
+            'udo.vahan.driver' => 'disabled',
+        ]);
+        Process::fake(fn () => Process::result(output: "TN 09 CD 5678\n"));
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=');
+
+        // 1. Default unconfigured VAHAN returns disabled cleanly with manual fallback intact.
+        $this->post($qrUrl.'/plate', [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertExactJson([
+                'data' => [
+                    'registration_number' => 'TN09CD5678',
+                    'vahan_status' => 'disabled',
+                    'vehicle' => [],
+                ],
+            ]);
+        $this->assertSame(0, AuditLog::where('action', 'vahan.lookup')->count());
+
+        // 2. Enabled with an authorized gateway populates sanitized documented fields only and audits without raw plate/PII.
+        app()->instance(VahanLookupGateway::class, new class implements VahanLookupGateway
+        {
+            public function lookup(string $registrationNumber, int $timeoutSeconds): VahanLookupResult
+            {
+                return VahanLookupResult::found([
+                    'brand' => 'Bajaj',
+                    'fuel_type' => 'petrol_cng',
+                    'vehicle_age' => 4,
+                    'usage' => 'passenger',
+                    'owner_name' => 'SECRET PII SHOULD STRIP',
+                    'chassis_no' => 'SECRET CHASSIS',
+                ]);
+            }
+        });
+        config([
+            'udo.vahan.enabled' => true,
+            'udo.vahan.driver' => 'authorized_test_stub',
+            'udo.vahan.rate_per_minute' => 2,
+        ]);
+
+        $this->post($qrUrl.'/plate', [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertExactJson([
+                'data' => [
+                    'registration_number' => 'TN09CD5678',
+                    'vahan_status' => 'found',
+                    'vehicle' => [
+                        'brand' => 'Bajaj',
+                        'fuel_type' => 'petrol_cng',
+                        'vehicle_age' => 4,
+                        'usage' => 'passenger',
+                    ],
+                ],
+            ]);
+
+        $audit = AuditLog::where('action', 'vahan.lookup')->sole();
+        $this->assertSame('found', $audit->after_json['status']);
+        $this->assertSame(['brand', 'fuel_type', 'usage', 'vehicle_age'], collect($audit->after_json['populated_fields'])->sort()->values()->all());
+        $this->assertStringNotContainsString('TN09CD5678', json_encode($audit->after_json));
+
+        // 3. Gateway failure degrades safely without blocking QR registration.
+        app()->instance(VahanLookupGateway::class, new class implements VahanLookupGateway
+        {
+            public function lookup(string $registrationNumber, int $timeoutSeconds): VahanLookupResult
+            {
+                throw new RuntimeException('Provider timed out');
+            }
+        });
+
+        $this->post($qrUrl.'/plate', [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.vahan_status', 'unavailable')
+            ->assertJsonPath('data.vehicle', []);
+
+        // 4. Rate limit protects provider quota and keeps registration unblocked.
+        $this->post($qrUrl.'/plate', [
+            'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.vahan_status', 'rate_limited');
+
+        RateLimiter::clear('vahan-lookup:'.hash_hmac('sha256', '127.0.0.1', (string) config('app.key')));
+    }
+
+    public function test_end_to_end_whatsapp_booking_advance_order_purchase_and_chatbot_workflows(): void
+    {
+        Queue::fake();
+        config([
+            'udo.whatsapp_driver' => 'fake',
+            'udo.whatsapp_documented_journey' => true,
+            'udo.client_whatsapp_journey' => true,
+            'udo.order_status_source' => 'staff',
+            'udo.whatsapp_feedback_alert_below' => 3,
+            'udo.chatbot.enabled' => true,
+            'udo.website_sales_assignee_id' => null,
+            'udo.service_contact' => '+919870001799',
+        ]);
+
+        AppSetting::singleton()->update([
+            'template_map' => [
+                'first_contact' => ['name' => 'mahindra_udo_staging_first_contact', 'language' => 'en_US'],
+                'first_contact_referral' => ['name' => 'mahindra_udo_staging_referral_welcome', 'language' => 'en_US'],
+                'catalog_pdf' => ['name' => 'mahindra_udo_staging_catalog_pdf', 'language' => 'en_US'],
+                'purchase_interest' => ['name' => 'mahindra_udo_staging_purchase_interest', 'language' => 'en_US'],
+                'test_drive_question' => ['name' => 'mahindra_udo_staging_test_drive_question', 'language' => 'en_US'],
+                'finance_assistance' => ['name' => 'mahindra_udo_staging_finance_assistance', 'language' => 'en_US'],
+                'test_drive_confirmation' => ['name' => 'mahindra_udo_staging_booking_confirmation', 'language' => 'en_US'],
+                'test_drive_feedback' => ['name' => 'mahindra_udo_staging_test_drive_feedback', 'language' => 'en_US'],
+                'decline_thanks' => ['name' => 'mahindra_udo_staging_decline_thanks', 'language' => 'en_US'],
+                'purchase_update' => ['name' => 'mahindra_udo_staging_purchase_update', 'language' => 'en_US'],
+                'vehicle_purchased' => ['name' => 'mahindra_udo_staging_purchase_update', 'language' => 'en_US'],
+                'vehicle_booking_question' => ['name' => 'mahindra_udo_staging_booking_question', 'language' => 'en_US'],
+                'advance_payment_received' => ['name' => 'mahindra_udo_staging_advance_received', 'language' => 'en_US'],
+                'order_confirmed' => ['name' => 'mahindra_udo_staging_order_confirmed', 'language' => 'en_US'],
+            ],
+        ]);
+
+        $admin = $this->staff(StaffRole::Admin, '+919870001701');
+        $seller = $this->staff(StaffRole::Salesperson, '+919870001702');
+        config(['udo.website_sales_assignee_id' => $seller->id, 'udo.website_sales_notice' => 'Sales callback scheduled.']);
+        $consent = ConsentText::create(['version' => 'e2e-v1', 'purpose' => 'Enquiry', 'controller_name' => 'CAI', 'body' => 'Terms.', 'active' => true]);
+
+        $lead = Lead::create([
+            'name' => 'Workflow E2E Driver',
+            'wa_number' => '+919870001710',
+            'source' => 'qr',
+            'salesperson_id' => $seller->id,
+            'status' => LeadStatus::TestDriveCompleted,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+        Consent::create([
+            'lead_id' => $lead->id,
+            'consent_text_id' => $consent->id,
+            'purpose' => $consent->purpose,
+            'text_version' => $consent->version,
+            'channel' => 'qr_form',
+            'granted_at' => now('UTC')->subMinutes(30),
+        ]);
+        $showroom = Showroom::create(['name' => 'E2E Showroom', 'address' => '100 Main Rd', 'active' => true]);
+        $drive = TestDrive::create([
+            'lead_id' => $lead->id,
+            'showroom_id' => $showroom->id,
+            'date' => now('Asia/Kolkata')->toDateString(),
+            'time_slot' => '11:00',
+            'booked_at' => now('UTC')->subMinutes(20),
+            'attendance' => 'attended',
+            'attended_at' => now('UTC')->subMinutes(5),
+        ]);
+
+        // Booking question -> Advance -> Order Confirmed -> Verified Purchase (deduplicated purchase update).
+        $this->actingAs($admin, 'web')
+            ->patch(route('admin.leads.classification', $lead), ['classification' => LeadClassification::Booked->value])
+            ->assertRedirect();
+        $bookingPrompt = MessageLog::where('lead_id', $lead->id)
+            ->where('template_name', 'mahindra_udo_staging_booking_question')
+            ->firstOrFail();
+        $bookingPrompt->update(['provider_id' => 'wamid.booking.prompt.1', 'status' => 'sent', 'sent_at' => now('UTC')->subSeconds(10)]);
+
+        $inbound = app(InboundMessageHandler::class);
+        $inbound->handle(
+            'wamid.in.booking.yes',
+            '+919870001710',
+            'button',
+            [
+                'button_id' => 'booking_response:yes',
+                'reply_to' => 'wamid.booking.prompt.1',
+                'provider_event' => false,
+            ],
+            CarbonImmutable::now('UTC'),
+        );
+        $this->assertTrue((bool) $lead->fresh()->booking_response);
+
+        $this->post(route('admin.leads.order-status', $lead), ['event' => 'advance_payment_received'])->assertRedirect();
+        $this->post(route('admin.leads.order-status', $lead), ['event' => 'order_confirmed'])->assertRedirect();
+        $this->post(route('admin.leads.purchase', $lead), ['invoice_number' => 'INV-E2E-1'])->assertRedirect();
+
+        $this->assertDatabaseHas('message_logs', ['lead_id' => $lead->id, 'template_name' => 'mahindra_udo_staging_advance_received']);
+        $this->assertDatabaseHas('message_logs', ['lead_id' => $lead->id, 'template_name' => 'mahindra_udo_staging_order_confirmed']);
+        $this->assertSame(1, MessageLog::where('lead_id', $lead->id)->where('template_name', 'mahindra_udo_staging_purchase_update')->count());
+
+        // Feedback below threshold triggers admin alert & persists rating + text.
+        $feedbackPrompt = app(OutboundMessageService::class)->queueJourneyMessage($lead->fresh(), TemplateRegistry::TEST_DRIVE_FEEDBACK, $drive);
+        $this->assertNotNull($feedbackPrompt);
+        $feedbackPrompt->update(['provider_id' => 'wamid.fb.prompt.1', 'status' => 'sent', 'sent_at' => now('UTC')->subSeconds(5)]);
+
+        $inbound->handle(
+            'wamid.in.feedback.1',
+            '+919870001710',
+            'text',
+            [
+                'text' => 'FEEDBACK 2 Delayed handover',
+                'reply_to' => 'wamid.fb.prompt.1',
+                'provider_event' => false,
+            ],
+            CarbonImmutable::now('UTC'),
+        );
+        $this->assertSame(2, $drive->fresh()->feedback_rating);
+        $this->assertSame('Delayed handover', $drive->fresh()->feedback_text);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'lead_id' => $lead->id, 'type' => 'low_test_drive_rating']);
+
+        // WhatsApp chatbot Sales & Service welcome/isolation for unknown caller, followed by STOP suppression.
+        $this->assertSame('chat_welcome_sent', $inbound->handle('wamid.bot.hi', '+919870001788', 'text', ['text' => 'Hi'], CarbonImmutable::now('UTC')));
+        $this->assertSame('chat_service_sent', $inbound->handle('wamid.bot.srv', '+919870001788', 'button', ['button_id' => 'chat:service'], CarbonImmutable::now('UTC')));
+        $this->assertSame('opted_out', $inbound->handle('wamid.bot.stop', '+919870001788', 'text', ['text' => 'STOP'], CarbonImmutable::now('UTC')));
+        $this->assertDatabaseHas('suppressions', ['number_hash' => MobileNumber::hashForSuppression('+919870001788')]);
     }
 
     private function staff(StaffRole $role, string $mobile): User

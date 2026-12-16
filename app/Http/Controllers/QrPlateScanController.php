@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\QrPlateScanRequest;
 use App\Services\QrTokenService;
+use App\Services\Vahan\VahanLookupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Process;
@@ -11,9 +12,14 @@ use Symfony\Component\Process\Exception\ExceptionInterface;
 
 class QrPlateScanController extends Controller
 {
-    public function __invoke(QrPlateScanRequest $request, string $token, QrTokenService $tokens): JsonResponse
-    {
-        abort_if($tokens->resolve($token) === null, 410, 'This QR link is no longer valid.');
+    public function __invoke(
+        QrPlateScanRequest $request,
+        string $token,
+        QrTokenService $tokens,
+        VahanLookupService $vahanLookup,
+    ): JsonResponse {
+        $qrCode = $tokens->resolve($token);
+        abort_if($qrCode === null, 410, 'This QR link is no longer valid.');
         $executable = config('udo.plate_ocr_executable');
         abort_unless(is_string($executable) && $executable !== '', 503, 'Plate scanning is unavailable. Enter the number manually.');
 
@@ -40,7 +46,16 @@ class QrPlateScanController extends Controller
             return $this->unreadable();
         }
 
-        return response()->json(['data' => ['registration_number' => reset($plates)]]);
+        $plate = reset($plates);
+        $vahan = $vahanLookup->lookupForQr($plate, $qrCode, $request->ip());
+
+        return response()->json([
+            'data' => [
+                'registration_number' => $plate,
+                'vahan_status' => $vahan->status,
+                'vehicle' => $vahan->vehicleFields,
+            ],
+        ]);
     }
 
     /**
