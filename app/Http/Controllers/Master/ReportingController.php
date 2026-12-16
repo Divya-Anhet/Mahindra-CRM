@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Master;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AdminReferralRequest;
 use App\Http\Requests\OperationsReportRequest;
 use App\Models\AutoStand;
 use App\Models\Lead;
@@ -12,12 +13,16 @@ use App\Models\Referral;
 use App\Models\User;
 use App\Services\BonusService;
 use App\Services\OperationsReport;
+use App\Services\ReferralCaptureService;
 use App\Services\TestDriveFeedback;
 use App\Services\WhatsAppReferralService;
+use App\Support\MobileNumber;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ReportingController extends Controller
 {
@@ -89,10 +94,23 @@ class ReportingController extends Controller
                 return response()->json($edges);
             }
 
+            $eligibleReferrers = Lead::query()
+                ->where('status', '!=', LeadStatus::Lost)
+                ->whereNull('anonymized_at')
+                ->orderByDesc('last_activity_at')
+                ->orderByDesc('id')
+                ->limit(200)
+                ->get(['id', 'name', 'wa_number']);
+            if ($root !== null && $root->anonymized_at === null && $root->status !== LeadStatus::Lost
+                && ! $eligibleReferrers->contains('id', $root->id)) {
+                $eligibleReferrers->prepend($root);
+            }
+
             $referrals = [
                 'edges' => $edges,
                 'root' => $root,
                 'shareLink' => $root === null ? null : app(WhatsAppReferralService::class)->link($root),
+                'eligibleReferrers' => $eligibleReferrers,
             ];
         }
 
@@ -107,6 +125,38 @@ class ReportingController extends Controller
         }
 
         return view('master.reports.referrals', [...$referrals, ...$bonusData]);
+    }
+
+    public function storeReferral(AdminReferralRequest $request, ReferralCaptureService $referrals): RedirectResponse
+    {
+        $payload = $request->validated();
+        $number = MobileNumber::normalizeDriver($payload['wa_number']);
+        if ($number === null) {
+            throw ValidationException::withMessages(['wa_number' => 'Enter a valid 10-digit Indian mobile number.']);
+        }
+
+        $referrer = Lead::findOrFail((int) $payload['referrer_lead_id']);
+        $outcome = $referrals->captureFromPortal(
+            referrer: $referrer,
+            actor: $request->user(),
+            number: $number,
+            name: trim($payload['name']),
+            submissionKey: $payload['submission_key'],
+        );
+
+        if (in_array($outcome, ['created', 'replay'], true)) {
+            $message = $outcome === 'created'
+                ? 'Referral lead added for phone follow-up. No WhatsApp consent was auto-granted.'
+                : 'This referral submission was already recorded.';
+
+            return redirect()->route('admin.referrals.tree', ['lead_id' => $referrer->id])->with('success', $message);
+        }
+
+        $error = $outcome === 'unavailable'
+            ? 'The selected referrer is inactive, lost, suppressed, or anonymized.'
+            : 'This mobile number could not be added as a referral (already registered, self-referral, or suppressed).';
+
+        throw ValidationException::withMessages(['wa_number' => $error]);
     }
 
     private function funnelCounts(OperationsReport $reports, array $filters)

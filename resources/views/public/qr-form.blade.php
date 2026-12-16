@@ -64,6 +64,9 @@
                 @endif
                 <x-ui.field-error :name="$errorName" />
                 @if($field === 'registration_number')
+                    <div class="field" data-plate-check="{{ route('public.qr.plate-check', $token) }}">
+                        <p role="status" class="field-help" hidden></p>
+                    </div>
                     @if(config('udo.plate_ocr_executable'))
                         <div class="field" data-plate-scan="{{ route('public.qr.plate', $token) }}">
                             <label for="plate-photo">Scan vehicle registration plate</label>

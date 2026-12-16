@@ -29,12 +29,16 @@ class WhatsAppJourney
         $renewal = $this->activeRenewal($lead);
 
         if ($answer) {
+            $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
+                ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
+                : $lead->salesperson_id;
+
             WhatsAppFollowUpTask::firstOrCreate([
                 'lead_id' => $lead->id,
                 'purpose' => $purpose,
                 'journey_scope' => $renewal?->id ?? 0,
-            ], ['assigned_staff_id' => $lead->salesperson_id]);
-            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0);
+            ], ['assigned_staff_id' => $assigneeId]);
+            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
         } else {
             $this->offerReferral($lead);
         }

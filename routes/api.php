@@ -64,6 +64,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('visits/{visit}/qr', [VisitQrController::class, 'show'])->name('visits.qr.show');
             Route::post('visits/{visit}/qr/revoke', [VisitQrController::class, 'revoke'])->name('visits.qr.revoke');
             Route::get('leads', [LeadController::class, 'index'])->name('leads.index');
+            Route::post('leads/plate-check', [LeadController::class, 'checkPlate'])->name('leads.plate-check');
             Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
             Route::get('leads/{lead}', [LeadController::class, 'show'])->name('leads.show');
             Route::patch('leads/{lead}/location', [LeadController::class, 'updateLocation'])->name('leads.location.update');

@@ -3,9 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Lead;
 use App\Models\WhatsAppFollowUpTask;
 use App\Services\FollowUpTasks;
+use App\Services\OperationsNotifications;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -30,8 +30,20 @@ class WhatsAppFollowUpTaskController extends Controller
     private function assignedTasks(Request $request): Builder
     {
         $userId = $request->user()->id;
+        $isFinanceRecipient = app(OperationsNotifications::class)->financeRecipient()?->id === $userId;
 
         return WhatsAppFollowUpTask::where('assigned_staff_id', $userId)
-            ->whereIn('lead_id', Lead::where('salesperson_id', $userId)->whereNull('anonymized_at')->select('id'));
+            ->whereHas('lead', function (Builder $lead) use ($userId, $isFinanceRecipient): void {
+                $lead->whereNull('anonymized_at');
+                if (! $isFinanceRecipient) {
+                    $lead->where('salesperson_id', $userId);
+                }
+            })
+            ->when(
+                $isFinanceRecipient,
+                fn (Builder $query) => $query->where(fn (Builder $scoped) => $scoped
+                    ->where('purpose', 'finance_assistance')
+                    ->orWhereHas('lead', fn (Builder $lead) => $lead->where('salesperson_id', $userId))),
+            );
     }
 }

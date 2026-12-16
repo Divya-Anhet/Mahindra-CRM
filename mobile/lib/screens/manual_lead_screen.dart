@@ -38,6 +38,8 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   static const _otherBrandValue = '__other__';
   String _selectedBrandChoice = '';
   String? _otherBrandText;
+  String? _duplicatePlateWarning;
+  String _lastCheckedPlate = '';
   bool _saving = false;
   String? _error;
 
@@ -95,6 +97,33 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  Future<void> _checkRegistrationPlate(String rawValue) async {
+    final normalized = rawValue.trim().toUpperCase().replaceAll(
+      RegExp(r'[\s-]+'),
+      '',
+    );
+    if (normalized.isEmpty) {
+      _lastCheckedPlate = '';
+      if (_duplicatePlateWarning != null && mounted) {
+        setState(() => _duplicatePlateWarning = null);
+      }
+      return;
+    }
+    if (normalized == _lastCheckedPlate) return;
+    _lastCheckedPlate = normalized;
+    final duplicate = await widget.api.checkDuplicateRegistrationNumber(
+      widget.token,
+      rawValue,
+      ignoreLeadId: widget.lead?.id,
+    );
+    if (!mounted || normalized != _lastCheckedPlate) return;
+    setState(() {
+      _duplicatePlateWarning = duplicate
+          ? 'Note: This registration number already appears on an existing enquiry. You can still save if another driver uses this vehicle.'
+          : null;
+    });
   }
 
   Future<void> _save() async {
@@ -359,10 +388,34 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                       ),
                     ]),
                     _section('Existing vehicle', [
-                      _field(
-                        'registration_number',
-                        'Vehicle registration number',
+                      Focus(
+                        onFocusChange: (hasFocus) {
+                          if (!hasFocus) {
+                            _checkRegistrationPlate(
+                              (_details['registration_number'] as String?) ??
+                                  '',
+                            );
+                          }
+                        },
+                        child: TextFormField(
+                          initialValue: _details['registration_number']
+                              ?.toString(),
+                          decoration: const InputDecoration(
+                            labelText: 'Vehicle registration number',
+                          ),
+                          textInputAction: TextInputAction.next,
+                          onChanged: (value) =>
+                              _details['registration_number'] = value.trim(),
+                          onSaved: (value) {
+                            final text = value?.trim() ?? '';
+                            _details['registration_number'] = text.isEmpty
+                                ? null
+                                : text;
+                          },
+                        ),
                       ),
+                      if (_duplicatePlateWarning != null)
+                        UdoNotice(_duplicatePlateWarning!),
                       _brandField(),
                       _field(
                         'vehicle_age',

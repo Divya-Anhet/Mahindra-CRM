@@ -523,7 +523,8 @@ class OutboundMessageService
             ]);
         }
 
-        $template = $templateOverride ?? $this->templates->resolve($logicalName, $lead->language, $asset?->file_type);
+        $preferredLanguage = $lead->language ?: 'en';
+        $template = $templateOverride ?? $this->templates->resolve($logicalName, $preferredLanguage, $asset?->file_type);
         $sessionOnly = $template === null && $allowSession && $this->hasOpenCustomerWindow($lead);
         if ($template === null && ! $sessionOnly) {
             return MessageLog::create([
@@ -536,7 +537,7 @@ class OutboundMessageService
                 'error' => "Template '{$logicalName}' is not mapped in app_settings.",
                 'payload_redacted' => [
                     'logical_template' => $logicalName,
-                    'language' => $lead->language,
+                    'language' => $preferredLanguage,
                     'placeholders' => $placeholders,
                     ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
                     ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
@@ -545,7 +546,7 @@ class OutboundMessageService
             ]);
         }
 
-        $template ??= ['name' => $logicalName.'_session', 'language' => $lead->language];
+        $template ??= ['name' => $logicalName.'_session', 'language' => $preferredLanguage];
 
         $existing = MessageLog::where('lead_id', $lead->id)
             ->where('template_name', $template['name'])

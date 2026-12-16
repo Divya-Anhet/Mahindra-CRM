@@ -64,12 +64,15 @@ class FollowUpTasks
                 return;
             }
 
-            $assigneeId = match ($trigger) {
-                FollowUpTrigger::Finance => config('udo.finance_recipient_id'),
-                FollowUpTrigger::Exchange => config('udo.follow_up_automation.exchange_recipient_id'),
-                default => $locked->salesperson_id,
+            $assignee = match ($trigger) {
+                FollowUpTrigger::Finance => $this->notifications->financeRecipient(),
+                FollowUpTrigger::Exchange => User::where('active', true)
+                    ->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+                    ->find((int) config('udo.follow_up_automation.exchange_recipient_id')),
+                default => User::where('active', true)
+                    ->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+                    ->find((int) $locked->salesperson_id),
             };
-            $assignee = User::where('active', true)->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])->find((int) $assigneeId);
             if ($assignee === null || $this->handledByWhatsAppTask($locked, $trigger, $assignee->id)) {
                 return;
             }
@@ -191,14 +194,17 @@ class FollowUpTasks
             $entry = WhatsAppFollowUpTask::lockForUpdate()->findOrFail($taskId);
             $lead = Lead::lockForUpdate()->findOrFail($entry->lead_id);
             $isOwner = $entry->assigned_staff_id === $actor->id && $lead->salesperson_id === $actor->id;
+            $isFinanceAssignee = $entry->purpose === 'finance_assistance'
+                && $entry->assigned_staff_id === $actor->id
+                && $this->notifications->financeRecipient()?->id === $actor->id;
             $isAdmin = $allowAdmin && $actor->can('view-all-leads-reports');
             $isManager = $allowAdmin && $actor->role === StaffRole::Manager && $lead->salesperson?->manager_id === $actor->id;
 
             if ($allowAdmin) {
-                abort_unless($isAdmin || $isManager || $isOwner, 404);
+                abort_unless($isAdmin || $isManager || $isOwner || $isFinanceAssignee, 404);
                 abort_if($lead->anonymized_at !== null, 409);
             } else {
-                abort_unless($isOwner && $lead->anonymized_at === null, 404);
+                abort_unless(($isOwner || $isFinanceAssignee) && $lead->anonymized_at === null, 404);
             }
 
             if ($entry->status !== 'completed') {
@@ -225,10 +231,6 @@ class FollowUpTasks
         if ($purpose === null) {
             return false;
         }
-        if ($trigger === FollowUpTrigger::Finance && $assigneeId !== (int) $locked->salesperson_id) {
-            return false;
-        }
-
         $scope = $locked->consents()
             ->where('channel', 'staging_reenrollment')
             ->whereNull('withdrawn_at')
@@ -237,6 +239,7 @@ class FollowUpTasks
         return WhatsAppFollowUpTask::where('lead_id', $locked->id)
             ->where('purpose', $purpose)
             ->where('journey_scope', $scope)
+            ->when($trigger === FollowUpTrigger::Finance, fn ($query) => $query->where('assigned_staff_id', $assigneeId))
             ->exists();
     }
 

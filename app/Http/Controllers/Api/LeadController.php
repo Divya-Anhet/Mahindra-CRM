@@ -12,9 +12,11 @@ use App\Http\Resources\LeadResource;
 use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Services\LeadCaptureService;
+use App\Services\OperationsNotifications;
 use App\Services\TestDriveFeedback;
 use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
@@ -95,13 +97,33 @@ class LeadController extends Controller
         return new LeadResource($updated);
     }
 
-    public function show(Request $request, Lead $lead): LeadResource
+    public function show(Request $request, Lead $lead, OperationsNotifications $notifications): LeadResource
     {
         $user = $request->user();
-        abort_if($user->role !== StaffRole::Admin && $lead->salesperson_id !== $user->id, 404);
+        $isFinanceAssignee = $notifications->financeRecipient()?->id === $user->id
+            && ($lead->followUpTasks()->where('salesperson_id', $user->id)->exists()
+                || $lead->whatsappFollowUpTasks()->where('assigned_staff_id', $user->id)->where('purpose', 'finance_assistance')->exists());
+        abort_if($user->role !== StaffRole::Admin && $lead->salesperson_id !== $user->id && ! $isFinanceAssignee, 404);
 
         $lead->load(['stand:id,name,locality', 'referrer:id,name', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage']);
 
         return new LeadResource($lead);
+    }
+
+    public function checkPlate(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'registration_number' => ['nullable', 'string', 'max:20', 'regex:/\A[A-Za-z0-9 -]+\z/'],
+            'ignore_lead_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return response()->json([
+            'data' => [
+                'duplicate' => LeadIntakeFields::hasDuplicateRegistrationNumber(
+                    $validated['registration_number'] ?? null,
+                    isset($validated['ignore_lead_id']) ? (int) $validated['ignore_lead_id'] : null,
+                ),
+            ],
+        ]);
     }
 }

@@ -22,6 +22,11 @@
             <option value="whatsapp" @selected(request('source') === 'whatsapp')>WhatsApp chatbot</option>
             <option value="referral" @selected(request('source') === 'referral')>Referral</option>
         </x-ui.select>
+        <x-ui.select name="referral" label="Referral">
+            <option value="">All leads</option>
+            <option value="yes" @selected(request('referral') === 'yes')>Referral leads</option>
+            <option value="no" @selected(request('referral') === 'no')>Non-referral leads</option>
+        </x-ui.select>
         <x-ui.select name="status" label="Lead status">
             <option value="">All statuses</option>
             @foreach(\App\Enums\LeadStatus::cases() as $status)

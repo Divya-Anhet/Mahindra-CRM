@@ -357,6 +357,27 @@ class UdoApi {
     return LeadRecord.fromJson(payload!['data'] as Map<String, dynamic>);
   }
 
+  Future<bool> checkDuplicateRegistrationNumber(
+    String token,
+    String registrationNumber, {
+    int? ignoreLeadId,
+  }) async {
+    final trimmed = registrationNumber.trim();
+    if (trimmed.isEmpty) return false;
+    try {
+      final payload = await _request(
+        'POST',
+        'leads/plate-check',
+        token: token,
+        body: {'registration_number': trimmed, 'ignore_lead_id': ?ignoreLeadId},
+      );
+      final data = payload?['data'];
+      return data is Map<String, dynamic> && data['duplicate'] == true;
+    } on UdoApiException {
+      return false;
+    }
+  }
+
   Future<QrTokenIssue> issueVisitQr(String token, int visitId) async {
     final payload = await _request(
       'POST',

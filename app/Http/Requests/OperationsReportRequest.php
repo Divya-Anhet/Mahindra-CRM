@@ -21,6 +21,7 @@ class OperationsReportRequest extends FormRequest
             'purchase_interest' => ['nullable', Rule::in(['yes', 'no'])],
             'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'source' => ['nullable', Rule::in(['qr', 'general_qr', 'manual', 'website', 'whatsapp', 'referral'])],
+            'referral' => ['nullable', Rule::in(['yes', 'no'])],
             'query' => ['nullable', 'string', 'max:100'],
         ];
     }

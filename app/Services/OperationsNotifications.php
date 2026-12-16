@@ -42,9 +42,22 @@ class OperationsNotifications
         );
     }
 
-    public function whatsappFollowUp(Lead $lead, string $purpose, int $journeyScope = 0): void
+    public function financeRecipient(): ?User
     {
-        if ($lead->salesperson_id === null) {
+        $id = filter_var(config('udo.finance_recipient_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false) {
+            return null;
+        }
+
+        return User::where('active', true)
+            ->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+            ->find($id);
+    }
+
+    public function whatsappFollowUp(Lead $lead, string $purpose, int $journeyScope = 0, ?int $recipientId = null): void
+    {
+        $recipient = $recipientId ?? $lead->salesperson_id;
+        if ($recipient === null || ! User::whereKey($recipient)->where('active', true)->exists()) {
             return;
         }
 
@@ -54,7 +67,7 @@ class OperationsNotifications
             'finance_assistance' => 'Finance follow-up requested',
         };
         $key = "whatsapp_follow_up:{$purpose}:{$lead->id}";
-        $this->write($lead->salesperson_id, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
+        $this->write($recipient, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
     }
 
     public function lowTestDriveRating(Lead $lead, TestDrive $drive): void

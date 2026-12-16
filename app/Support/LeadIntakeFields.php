@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\AppSetting;
+use App\Models\Lead;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
@@ -103,6 +104,30 @@ class LeadIntakeFields
         return $input;
     }
 
+    public static function normalizeRegistrationNumber(?string $raw): ?string
+    {
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        $normalized = strtoupper(str_replace([' ', '-'], '', trim($raw)));
+
+        return $normalized === '' ? null : $normalized;
+    }
+
+    public static function hasDuplicateRegistrationNumber(?string $raw, ?int $ignoreLeadId = null): bool
+    {
+        $normalized = self::normalizeRegistrationNumber($raw);
+        if ($normalized === null) {
+            return false;
+        }
+
+        return Lead::whereNull('anonymized_at')
+            ->when($ignoreLeadId !== null, fn ($query) => $query->where('id', '!=', $ignoreLeadId))
+            ->where('driver_vehicle_details->registration_number', $normalized)
+            ->exists();
+    }
+
     public static function attributes(array $input): array
     {
         $details = array_filter($input['driver_vehicle_details'] ?? [], fn ($value) => $value !== null);
@@ -115,7 +140,7 @@ class LeadIntakeFields
             }
         }
         if (isset($details['registration_number'])) {
-            $details['registration_number'] = strtoupper(str_replace([' ', '-'], '', $details['registration_number']));
+            $details['registration_number'] = self::normalizeRegistrationNumber($details['registration_number']);
         }
 
         return [

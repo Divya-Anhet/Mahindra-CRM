@@ -87,8 +87,8 @@ class WhatsAppCustomerJourney
                 $this->outbound->queueDeclineThanks($lead, 'interest_declined:'.$key);
             } elseif ($field === 'finance_assistance' && $answer) {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Finance);
-                $recipient = (int) config('udo.finance_recipient_id');
-                $this->notifications->customerResponse($lead, $recipient ?: null, 'finance_assistance', 'Customer requested finance assistance', $key);
+                $recipient = $this->notifications->financeRecipient()?->id ?? $lead->salesperson_id;
+                $this->notifications->customerResponse($lead, $recipient, 'finance_assistance', 'Customer requested finance assistance', "consent:{$consent->id}");
             } elseif ($field === 'finance_assistance') {
                 $this->outbound->queueDeclineThanks($lead, 'finance_declined:'.$key);
             }

@@ -19,6 +19,13 @@ class OperationsReport
                 $leads->where($field, $filters[$field]);
             }
         }
+        if (isset($filters['referral'])) {
+            if ($filters['referral'] === 'yes') {
+                $leads->where(fn (Builder $query) => $query->whereNotNull('referrer_lead_id')->orWhere('source', 'referral'));
+            } else {
+                $leads->whereNull('referrer_lead_id')->where('source', '!=', 'referral');
+            }
+        }
         if (isset($filters['purchase_interest'])) {
             $leads->where('purchase_interest', $filters['purchase_interest'] === 'yes');
         }

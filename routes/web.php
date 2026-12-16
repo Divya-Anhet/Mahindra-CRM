@@ -38,6 +38,8 @@ Route::post('p/assistance/chat', [PublicAssistanceController::class, 'chat'])
     ->middleware('throttle:20,1')->name('public.assistance.chat');
 Route::post('p/q/{token}/plate', QrPlateScanController::class)
     ->middleware('throttle:qr-lead-capture')->name('public.qr.plate');
+Route::post('p/q/{token}/plate-check', [PublicQrLeadController::class, 'checkPlate'])
+    ->middleware('throttle:qr-lead-capture')->name('public.qr.plate-check');
 
 Route::get('p/q/{token}', [PublicQrLeadController::class, 'show'])->name('public.qr.show');
 Route::post('p/q/{token}/leads', [PublicQrLeadController::class, 'store'])
@@ -101,6 +103,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::post('leads/{lead}/order-status', [LeadOrderStatusController::class, 'store'])->name('leads.order-status');
         Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
         Route::get('referrals/tree', [ReportingController::class, 'referrals'])->name('referrals.tree');
+        Route::post('referrals/tree', [ReportingController::class, 'storeReferral'])->name('referrals.store');
     });
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-data-rights')->group(function () {
