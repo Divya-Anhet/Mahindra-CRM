@@ -64,10 +64,10 @@ class OperationsNotifications
         }
     }
 
-    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key): void
+    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key, ?int $driveId = null): void
     {
         if ($recipient !== null && User::whereKey($recipient)->where('active', true)->exists()) {
-            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id);
+            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id, $driveId);
         }
     }
 
@@ -84,6 +84,18 @@ class OperationsNotifications
 
     private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void
     {
+        if ($driveId !== null && in_array($type, ['low_test_drive_rating', 'test_drive_feedback_alert'], true)) {
+            $alreadyAlerted = StaffNotification::where('user_id', $userId)
+                ->where(fn ($query) => $query
+                    ->where(fn ($byDrive) => $byDrive->where('test_drive_id', $driveId)
+                        ->whereIn('type', ['low_test_drive_rating', 'test_drive_feedback_alert']))
+                    ->orWhereIn('event_key', ["low_test_drive_rating:{$driveId}", "test_drive_feedback_alert:drive:{$driveId}"]))
+                ->exists();
+            if ($alreadyAlerted) {
+                return;
+            }
+        }
+
         $notification = StaffNotification::firstOrCreate(['user_id' => $userId, 'event_key' => $key], [
             'type' => $type, 'subject' => $subject, 'lead_id' => $leadId, 'test_drive_id' => $driveId,
         ]);

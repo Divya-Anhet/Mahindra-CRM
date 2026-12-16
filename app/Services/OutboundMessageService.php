@@ -8,6 +8,7 @@ use App\Models\CatalogAsset;
 use App\Models\Consent;
 use App\Models\Lead;
 use App\Models\MessageLog;
+use App\Models\Purchase;
 use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\VehicleModel;
@@ -374,6 +375,62 @@ class OutboundMessageService
     public function queueTestDriveSlots(Lead $lead, int $driveId, string $transitionKey): void
     {
         $this->queueSend($lead, TemplateRegistry::TEST_DRIVE_SLOT_CHOICE, $transitionKey, [], allowSession: true, slotDriveId: $driveId);
+    }
+
+    public function queuePurchaseNotification(Lead $lead, ?Purchase $purchase = null): ?MessageLog
+    {
+        return DB::transaction(function () use ($lead, $purchase): ?MessageLog {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($this->canSendToLead($locked) !== null) {
+                return null;
+            }
+
+            $docEnabled = (bool) config('udo.whatsapp_documented_journey');
+            $clientEnabled = (bool) config('udo.client_whatsapp_journey');
+            if (! $docEnabled && ! $clientEnabled) {
+                return null;
+            }
+
+            $renewal = $locked->consents()
+                ->where('channel', 'staging_reenrollment')
+                ->whereNull('withdrawn_at')
+                ->max('id');
+            $alreadyActive = $locked->messageLogs()
+                ->where('direction', 'out')
+                ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
+                    ->where('transition_key', 'like', "renewed:{$renewal}:%")
+                    ->orWhere('payload_redacted->staging_consent_id', $renewal)))
+                ->whereIn('payload_redacted->logical_template', [TemplateRegistry::PURCHASE_UPDATE, 'vehicle_purchased'])
+                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->exists();
+            if ($alreadyActive) {
+                return null;
+            }
+
+            $docTemplate = $docEnabled ? $this->templates->resolve(TemplateRegistry::PURCHASE_UPDATE, $locked->language) : null;
+            $clientTemplate = $clientEnabled ? $this->templates->resolve('vehicle_purchased', $locked->language) : null;
+
+            if ($docEnabled) {
+                if ($docTemplate !== null) {
+                    return $this->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+                }
+                if ($clientEnabled && $clientTemplate !== null) {
+                    $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
+
+                    return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+                }
+
+                return $this->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+            }
+
+            if ($clientTemplate === null) {
+                return null;
+            }
+
+            $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
+
+            return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+        }, 3);
     }
 
     public function queueCustomerTemplate(Lead $lead, string $logical, string $eventKey): ?MessageLog

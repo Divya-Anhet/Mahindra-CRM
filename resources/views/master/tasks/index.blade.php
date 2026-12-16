@@ -160,4 +160,56 @@
     </section>
 
     {{ $tasks->links() }}
+
+    <section class="card table-responsive" style="margin-block-start: var(--s5);" aria-labelledby="whatsapp-followups-heading">
+        <h2 id="whatsapp-followups-heading">WhatsApp journey follow-ups</h2>
+        <table class="resource-table" aria-label="WhatsApp journey follow-ups">
+            <thead>
+                <tr>
+                    <th scope="col">Purpose &amp; lead</th>
+                    <th scope="col">Salesperson</th>
+                    <th scope="col">Scope</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Updated (IST)</th>
+                    <th scope="col">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($whatsappTasks as $waTask)
+                    <tr>
+                        <td data-label="Purpose &amp; lead">
+                            <div>{{ $waTask->purposeLabel() }}</div>
+                            <small class="muted">
+                                Lead: <a href="{{ route('admin.leads.show', $waTask->lead) }}">{{ $waTask->lead->name }}</a>
+                            </small>
+                        </td>
+                        <td data-label="Salesperson">{{ $waTask->assignedStaff?->name ?? 'Unassigned' }}</td>
+                        <td data-label="Scope">{{ $waTask->journey_scope > 0 ? 'Re-enrollment #'.$waTask->journey_scope : 'Initial consent' }}</td>
+                        <td data-label="Status">
+                            <x-ui.badge :tone="$waTask->status === 'completed' ? 'positive' : 'warm'">{{ ucfirst($waTask->status) }}</x-ui.badge>
+                        </td>
+                        <td data-label="Updated (IST)">{{ \App\Support\DisplayTime::format($waTask->updated_at ?? $waTask->created_at) }}</td>
+                        <td data-label="Action">
+                            @if($waTask->status === 'pending')
+                                <form method="POST" action="{{ route('admin.whatsapp-follow-ups.complete', $waTask->id) }}" data-busy-label="Completing…">
+                                    @csrf
+                                    <button class="btn btn-outline" type="submit">Mark complete</button>
+                                </form>
+                            @else
+                                <span class="muted">Completed</span>
+                            @endif
+                        </td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="empty-cell">
+                            <x-ui.empty-state>No WhatsApp follow-ups match these filters.</x-ui.empty-state>
+                        </td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+    </section>
+
+    {{ $whatsappTasks->links() }}
 @endsection

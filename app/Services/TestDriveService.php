@@ -11,6 +11,7 @@ use App\Models\Showroom;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
 use App\Models\User;
+use App\Models\WhatsAppFollowUpTask;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -59,7 +60,9 @@ class TestDriveService
                     ],
                     action: 'test_drive.requested',
                 );
-                app(FollowUpTasks::class)->assignForEvent($lockedLead, FollowUpTrigger::TestDriveRequested, $drive);
+                if (! $this->hasDocumentedJourneyTestDriveTask($lockedLead)) {
+                    app(FollowUpTasks::class)->assignForEvent($lockedLead, FollowUpTrigger::TestDriveRequested, $drive);
+                }
 
                 return $drive;
             } catch (UniqueConstraintViolationException) {
@@ -280,6 +283,23 @@ class TestDriveService
 
             return $lockedDrive->refresh();
         }, 3);
+    }
+
+    private function hasDocumentedJourneyTestDriveTask(Lead $lockedLead): bool
+    {
+        if (! config('udo.whatsapp_documented_journey')) {
+            return false;
+        }
+
+        $scope = $lockedLead->consents()
+            ->where('channel', 'staging_reenrollment')
+            ->whereNull('withdrawn_at')
+            ->max('id') ?? 0;
+
+        return WhatsAppFollowUpTask::where('lead_id', $lockedLead->id)
+            ->where('purpose', 'test_drive_response')
+            ->where('journey_scope', $scope)
+            ->exists();
     }
 
     private function createRescheduledDrive(

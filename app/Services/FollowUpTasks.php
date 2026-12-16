@@ -10,6 +10,7 @@ use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Models\WhatsAppFollowUpTask;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -62,7 +63,7 @@ class FollowUpTasks
                 default => $locked->salesperson_id,
             };
             $assignee = User::where('active', true)->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])->find((int) $assigneeId);
-            if ($assignee === null) {
+            if ($assignee === null || $this->handledByWhatsAppTask($locked, $trigger, $assignee->id)) {
                 return;
             }
 
@@ -146,6 +147,60 @@ class FollowUpTasks
         AuditLog::record($actor, $task, null, $this->state($task), action: 'follow_up.escalated');
 
         return true;
+    }
+
+    public function completeWhatsAppTask(int $taskId, User $actor, bool $allowAdmin = false): WhatsAppFollowUpTask
+    {
+        return DB::transaction(function () use ($taskId, $actor, $allowAdmin): WhatsAppFollowUpTask {
+            $entry = WhatsAppFollowUpTask::lockForUpdate()->findOrFail($taskId);
+            $lead = Lead::lockForUpdate()->findOrFail($entry->lead_id);
+            $isOwner = $entry->assigned_staff_id === $actor->id && $lead->salesperson_id === $actor->id;
+            $isAdmin = $allowAdmin && $actor->can('view-all-leads-reports');
+
+            if ($allowAdmin) {
+                abort_unless($isAdmin || $isOwner, 404);
+                abort_if($lead->anonymized_at !== null, 409);
+            } else {
+                abort_unless($isOwner && $lead->anonymized_at === null, 404);
+            }
+
+            if ($entry->status !== 'completed') {
+                $entry->update(['status' => 'completed']);
+                AuditLog::record($actor, $entry, ['status' => 'pending'], ['status' => 'completed'], action: 'follow_up.completed');
+            }
+
+            return $entry;
+        }, 3);
+    }
+
+    private function handledByWhatsAppTask(Lead $locked, FollowUpTrigger $trigger, int $assigneeId): bool
+    {
+        if (! config('udo.whatsapp_documented_journey')) {
+            return false;
+        }
+
+        $purpose = match ($trigger) {
+            FollowUpTrigger::PurchaseInterest => 'purchase_interest',
+            FollowUpTrigger::TestDriveRequested => 'test_drive_response',
+            FollowUpTrigger::Finance => 'finance_assistance',
+            default => null,
+        };
+        if ($purpose === null) {
+            return false;
+        }
+        if ($trigger === FollowUpTrigger::Finance && $assigneeId !== (int) $locked->salesperson_id) {
+            return false;
+        }
+
+        $scope = $locked->consents()
+            ->where('channel', 'staging_reenrollment')
+            ->whereNull('withdrawn_at')
+            ->max('id') ?? 0;
+
+        return WhatsAppFollowUpTask::where('lead_id', $locked->id)
+            ->where('purpose', $purpose)
+            ->where('journey_scope', $scope)
+            ->exists();
     }
 
     private function state(FollowUpTask $task): array

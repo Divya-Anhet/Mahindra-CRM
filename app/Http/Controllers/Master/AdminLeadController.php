@@ -35,6 +35,11 @@ class AdminLeadController extends Controller
             'testDrives.assignedStaff:id,name',
             'testDrives.recordedBy:id,name',
             'messageLogs' => fn ($query) => $query->orderByDesc('id'),
+            'followUpTasks' => fn ($query) => $query->orderBy('due_at')->orderBy('id'),
+            'followUpTasks.salesperson:id,name',
+            'followUpTasks.manager:id,name',
+            'whatsappFollowUpTasks' => fn ($query) => $query->orderByDesc('id'),
+            'whatsappFollowUpTasks.assignedStaff:id,name',
             'purchase.verifiedBy:id,name',
             'statusHistory.actor:id,name',
         ]);

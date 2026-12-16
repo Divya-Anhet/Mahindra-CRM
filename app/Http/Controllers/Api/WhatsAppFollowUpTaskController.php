@@ -3,13 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Models\WhatsAppFollowUpTask;
+use App\Services\FollowUpTasks;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Support\Facades\DB;
 
 class WhatsAppFollowUpTaskController extends Controller
 {
@@ -21,17 +20,9 @@ class WhatsAppFollowUpTaskController extends Controller
         return JsonResource::collection($tasks);
     }
 
-    public function complete(Request $request, int $task)
+    public function complete(Request $request, int $task, FollowUpTasks $tasks)
     {
-        DB::transaction(function () use ($request, $task): void {
-            $entry = $this->assignedTasks($request)->lockForUpdate()->findOrFail($task);
-            if ($entry->status === 'completed') {
-                return;
-            }
-
-            $entry->update(['status' => 'completed']);
-            AuditLog::record($request->user(), $entry, ['status' => 'pending'], ['status' => 'completed'], action: 'follow_up.completed');
-        }, 3);
+        $tasks->completeWhatsAppTask($task, $request->user(), allowAdmin: false);
 
         return response()->noContent();
     }

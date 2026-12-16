@@ -86,6 +86,8 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('leads/{lead}/classification', [LeadClassificationController::class, 'update'])->name('leads.classification');
         Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
         Route::patch('tasks/{task}', [FollowUpTaskController::class, 'update'])->name('tasks.update');
+        Route::post('whatsapp-follow-ups/{task}/complete', [FollowUpTaskController::class, 'completeWhatsApp'])
+            ->whereNumber('task')->name('whatsapp-follow-ups.complete');
         Route::get('analytics', [ReportingController::class, 'analytics'])->name('analytics');
         Route::get('funnel', [ReportingController::class, 'funnel'])->name('funnel');
         Route::get('performance', [ReportingController::class, 'performance'])->name('performance');

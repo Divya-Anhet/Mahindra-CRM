@@ -11,6 +11,7 @@ use App\Models\AutoStand;
 use App\Models\CatalogAsset;
 use App\Models\ConsentText;
 use App\Models\Lead;
+use App\Models\Purchase;
 use App\Models\Showroom;
 use App\Models\TestDriveSlot;
 use App\Models\User;
@@ -19,6 +20,7 @@ use App\Models\Visit;
 use App\Services\ConsentWithdrawalService;
 use App\Services\InboundMessageHandler;
 use App\Services\OutboundMessageService;
+use App\Services\PurchaseService;
 use App\Services\QrTokenService;
 use App\Services\StaffOtp;
 use App\Services\TemplateRegistry;
@@ -460,6 +462,54 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
             $this->assertNull($drive->fresh()->customer_rating);
             $this->assertDatabaseCount('staff_notifications', 1);
             $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        } finally {
+            $worker->stop();
+        }
+    }
+
+    public function test_concurrent_verified_purchases_create_one_purchase_and_one_notification(): void
+    {
+        config(['udo.whatsapp_documented_journey' => true, 'udo.client_whatsapp_journey' => true]);
+        $admin = User::create(['name' => 'Purchase Admin', 'mobile' => '+919876543080', 'role' => StaffRole::Admin, 'active' => true]);
+        $seller = User::create(['name' => 'Purchase Seller', 'mobile' => '+919876543081', 'role' => StaffRole::Salesperson, 'active' => true]);
+        AppSetting::singleton()->update(['template_map' => [
+            TemplateRegistry::PURCHASE_UPDATE => ['name' => 'doc_purchase_tpl', 'language' => 'en'],
+            'vehicle_purchased' => ['name' => 'client_purchase_tpl', 'language' => 'en'],
+        ]]);
+        $lead = Lead::create([
+            'name' => 'Concurrent Buyer', 'wa_number' => '+919876543082',
+            'language' => 'en', 'source' => 'qr', 'salesperson_id' => $seller->id,
+            'status' => LeadStatus::TestDriveCompleted,
+            'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC'),
+        ]);
+        $this->grantConsent($lead);
+
+        $worker = $this->worker(<<<PHP
+        config(['udo.whatsapp_documented_journey' => true, 'udo.client_whatsapp_journey' => true]);
+        try {
+            app(App\Services\PurchaseService::class)->recordVerifiedPurchase(
+                App\Models\Lead::findOrFail({$lead->id}),
+                App\Models\User::findOrFail({$admin->id}),
+                'Worker purchase',
+            );
+            echo 'created';
+        } catch (Symfony\Component\HttpKernel\Exception\ConflictHttpException) {
+            echo 'conflict';
+        }
+        PHP);
+
+        try {
+            DB::transaction(function () use ($lead, $admin, $worker): void {
+                Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
+                $this->startWorker($worker);
+                $purchase = app(PurchaseService::class)->recordVerifiedPurchase($lead->fresh(), $admin, 'Primary purchase');
+                $this->assertInstanceOf(Purchase::class, $purchase);
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $this->assertStringContainsString('conflict', $worker->getOutput());
+            $this->assertSame(1, Purchase::where('lead_id', $lead->id)->count());
+            $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::PURCHASE_UPDATE)->count());
+            $this->assertSame(0, $lead->messageLogs()->where('payload_redacted->logical_template', 'vehicle_purchased')->count());
         } finally {
             $worker->stop();
         }

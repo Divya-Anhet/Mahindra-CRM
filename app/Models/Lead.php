@@ -128,6 +128,11 @@ class Lead extends Model
         return $this->hasMany(FollowUpTask::class);
     }
 
+    public function whatsappFollowUpTasks(): HasMany
+    {
+        return $this->hasMany(WhatsAppFollowUpTask::class, 'lead_id');
+    }
+
     public function testDrives(): HasMany
     {
         return $this->hasMany(TestDrive::class, 'lead_id');

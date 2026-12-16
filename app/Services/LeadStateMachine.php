@@ -79,6 +79,9 @@ class LeadStateMachine
             $locked->last_activity_at = $now;
             $locked->save();
 
+            $deferPurchaseNotification = (bool) ($context['defer_purchase_notification'] ?? false);
+            unset($context['defer_purchase_notification']);
+
             AuditLog::record(
                 actor: $actor,
                 record: $locked,
@@ -93,8 +96,8 @@ class LeadStateMachine
                 default => null,
             };
 
-            if ($target === LeadStatus::Purchased && config('udo.whatsapp_documented_journey')) {
-                app(OutboundMessageService::class)->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
+            if ($target === LeadStatus::Purchased && ! $deferPurchaseNotification) {
+                app(OutboundMessageService::class)->queuePurchaseNotification($locked);
             }
 
             return $locked->refresh();

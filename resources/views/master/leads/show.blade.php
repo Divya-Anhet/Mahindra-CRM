@@ -137,6 +137,30 @@
                         <button class="btn btn-outline" type="submit">Assign task</button>
                     </form>
                 @endif
+
+                @if($lead->followUpTasks->isNotEmpty() || $lead->whatsappFollowUpTasks->isNotEmpty())
+                    <h2 style="margin-block-start: var(--s5);">Follow-up tasks</h2>
+                    <ul>
+                        @foreach($lead->followUpTasks as $task)
+                            <li>
+                                {{ $task->subject }} — {{ ucfirst($task->status) }}
+                                (Due {{ \App\Support\DisplayTime::format($task->due_at) }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
+                            </li>
+                        @endforeach
+                        @foreach($lead->whatsappFollowUpTasks as $waTask)
+                            <li>
+                                WhatsApp: {{ $waTask->purposeLabel() }} — {{ ucfirst($waTask->status) }}
+                                ({{ $waTask->assignedStaff?->name ?? 'Unassigned' }})
+                                @if($waTask->status === 'pending' && $lead->anonymized_at === null)
+                                    <form method="POST" action="{{ route('admin.whatsapp-follow-ups.complete', $waTask->id) }}" style="display:inline-block; margin-inline-start: 8px;" data-busy-label="Completing…">
+                                        @csrf
+                                        <button class="btn btn-outline" type="submit">Mark complete</button>
+                                    </form>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
             @endcan
 
             @can('manage-master-data')

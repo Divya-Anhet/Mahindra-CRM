@@ -39,6 +39,7 @@ class PurchaseService
 
             $this->stateMachine->transition($lockedLead, LeadStatus::Purchased, $actor, [
                 'verified_by' => $actor->id,
+                'defer_purchase_notification' => true,
             ]);
 
             $purchase = Purchase::create([
@@ -60,7 +61,7 @@ class PurchaseService
                 action: 'lead.purchased',
             );
 
-            app(OutboundMessageService::class)->queueCustomerTemplate($lockedLead->refresh(), 'vehicle_purchased', 'purchase:'.$purchase->id);
+            app(OutboundMessageService::class)->queuePurchaseNotification($lockedLead->refresh(), $purchase);
 
             return $purchase;
         }, 3);

@@ -25,9 +25,14 @@ class WhatsAppCustomerJourney
         string $providerId,
         ?CarbonImmutable $receivedAt = null,
         ?string $replyTo = null,
+        bool $providerEvent = false,
     ): ?string {
         if (! config('udo.client_whatsapp_journey')) {
             return null;
+        }
+        $strictProvider = $providerEvent || config('udo.whatsapp_driver') === 'cloud';
+        if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
+            return 'ignored';
         }
         $key = hash('sha256', $providerId);
 
@@ -44,8 +49,20 @@ class WhatsAppCustomerJourney
                 'finance_assistance' => 'finance_question',
                 'booking_response' => 'vehicle_booking_question',
             };
-            if (! $this->wasSent($lead, $question)) {
-                return null;
+            $consent = $this->activeConsent($lead);
+            $effectiveAt = ($receivedAt ?? CarbonImmutable::now('UTC'))->utc();
+            if ($consent === null || $effectiveAt->gt(CarbonImmutable::now('UTC'))
+                || ($consent->granted_at !== null && $effectiveAt->lt(CarbonImmutable::instance($consent->granted_at)->utc()))) {
+                return 'ignored';
+            }
+            $prompt = $this->activePrompt($lead, $question, replyTo: $replyTo, requireProviderId: $strictProvider);
+            if ($prompt === null) {
+                return $replyTo !== null ? 'ignored' : null;
+            }
+            $earliestPromptTs = data_get($prompt->payload_redacted, 'dispatch_started_at');
+            $earliestPromptTs = is_int($earliestPromptTs) ? $earliestPromptTs : $prompt->sent_at?->timestamp;
+            if ($earliestPromptTs === null || $effectiveAt->timestamp < $earliestPromptTs) {
+                return 'ignored';
             }
             $answer = $value === 'yes';
             $journey = app(WhatsAppJourney::class);
@@ -69,6 +86,8 @@ class WhatsAppCustomerJourney
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Finance);
                 $recipient = (int) config('udo.finance_recipient_id');
                 $this->notifications->customerResponse($lead, $recipient ?: null, 'finance_assistance', 'Customer requested finance assistance', $key);
+            } elseif ($field === 'finance_assistance') {
+                $this->outbound->queueDeclineThanks($lead, 'finance_declined:'.$key);
             }
 
             return $field.'_recorded';
@@ -178,7 +197,7 @@ class WhatsAppCustomerJourney
         $manager = FollowUpTask::where('test_drive_id', $drive->id)->whereNotNull('manager_id')->latest('id')->value('manager_id')
             ?? ((int) config('udo.feedback_manager_id') ?: null);
         if ($negative || ($rating !== null && $threshold >= 1 && $threshold <= 5 && $rating <= $threshold)) {
-            $this->notifications->customerResponse($lead, $manager, 'test_drive_feedback_alert', 'Test-drive feedback needs review', 'drive:'.$drive->id);
+            $this->notifications->customerResponse($lead, $manager, 'test_drive_feedback_alert', 'Test-drive feedback needs review', 'drive:'.$drive->id, $drive->id);
         }
 
         return 'test_drive_feedback_recorded';
@@ -228,7 +247,7 @@ class WhatsAppCustomerJourney
         return $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
     }
 
-    private function activePrompt(Lead $lead, string $logical, ?string $key = null, ?string $replyTo = null): ?MessageLog
+    private function activePrompt(Lead $lead, string $logical, ?string $key = null, ?string $replyTo = null, bool $requireProviderId = false): ?MessageLog
     {
         $consent = $this->activeConsent($lead);
         if ($consent === null) {
@@ -243,6 +262,7 @@ class WhatsAppCustomerJourney
             ->whereNotNull('sent_at')
             ->whereIn('status', ['sent', 'delivered', 'read'])
             ->where('payload_redacted->logical_template', $logical)
+            ->when($requireProviderId, fn ($query) => $query->whereNotNull('provider_id'))
             ->when($replyTo !== null, fn ($query) => $query->where('provider_id', $replyTo))
             ->where(function ($query) use ($consent, $isRenewal, $grantedAt): void {
                 $query->where('payload_redacted->consent_id', $consent->id);

@@ -127,7 +127,14 @@ class InboundMessageHandler
                     }
                 }
 
-                $response = app(WhatsAppCustomerJourney::class)->reply($lockedLead, $this->valueFrom($payload), $providerMessageId, $messageAt, $replyTo);
+                $response = app(WhatsAppCustomerJourney::class)->reply(
+                    $lockedLead,
+                    $this->valueFrom($payload),
+                    $providerMessageId,
+                    $messageAt,
+                    $replyTo,
+                    (bool) ($payload['provider_event'] ?? false),
+                );
                 if ($response !== null) {
                     return $response;
                 }
