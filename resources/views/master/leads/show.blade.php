@@ -16,7 +16,7 @@
         </div>
     </div>
 
-    <div class="dashboard-grid">
+    <div class="lead-detail">
         <section class="card" aria-labelledby="lead-details-heading">
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
             <dl class="profile">
@@ -58,7 +58,7 @@
 
             @can('view-all-leads-reports')
                 @if($lead->anonymized_at === null)
-                    <form method="POST" action="{{ route('admin.leads.classification', $lead) }}">
+                    <form class="lead-detail__classification" method="POST" action="{{ route('admin.leads.classification', $lead) }}">
                         @csrf
                         @method('PATCH')
                         <x-ui.select name="classification" label="Lead classification" required>
@@ -196,30 +196,101 @@
             @endcan
         </section>
 
+        @canany(['view-all-leads-reports', 'manage-master-data'])
+            <div class="lead-detail__actions">
+                @can('view-all-leads-reports')
+                    @if($lead->salesperson && $lead->anonymized_at === null)
+                        <section class="card" aria-labelledby="lead-task-heading">
+                            <h2 id="lead-task-heading">Assign follow-up task</h2>
+                            <p class="lead-detail__assignee">Assigned salesperson: {{ $lead->salesperson->name }}</p>
+                            <form class="form-grid lead-detail__task-form" method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">
+                                @csrf
+                                <x-ui.input name="subject" label="Task" maxlength="120" required />
+                                <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
+                                <x-ui.select name="test_drive_id" label="Test drive">
+                                    <option value="">General follow-up</option>
+                                    @foreach($lead->testDrives as $drive)
+                                        <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
+                                    @endforeach
+                                </x-ui.select>
+                                <x-ui.select name="manager_id" label="Escalation recipient">
+                                    <option value="">Unassigned</option>
+                                    @foreach($taskManagers as $manager)
+                                        <option value="{{ $manager->id }}">{{ $manager->name }}</option>
+                                    @endforeach
+                                </x-ui.select>
+                                <div class="span-all lead-detail__submit">
+                                    <button class="btn" type="submit">Assign task</button>
+                                </div>
+                            </form>
+                        </section>
+                    @endif
+                @endcan
+
+                @can('manage-master-data')
+                    <section class="card lead-detail__data" aria-labelledby="lead-data-heading">
+                        <h2 id="lead-data-heading">Referral and personal data</h2>
+                        @if($lead->referrer)
+                            <p>Referred by <a href="{{ route('admin.leads.show', $lead->referrer) }}">{{ $lead->referrer->name }}</a></p>
+                        @endif
+                        <ul class="workspace-links">
+                            <li><a href="{{ route('admin.referrals.tree', ['lead_id' => $lead->id]) }}"><span>View referrals from this lead</span> <x-ui.icon name="right" /></a></li>
+                            <li><a href="{{ route('admin.leads.export', $lead) }}"><span>Download lead data</span> <x-ui.icon name="right" /></a></li>
+                        </ul>
+                        @if($lead->anonymized_at === null)
+                            <form method="POST" action="{{ route('admin.leads.correct', $lead) }}">
+                                @csrf
+                                @method('PATCH')
+                                <x-ui.input name="name" label="Correct driver name" :value="$lead->name" maxlength="150" required />
+                                <button class="btn btn-outline" type="submit">Save corrected name</button>
+                            </form>
+                            <form method="POST" action="{{ route('admin.leads.anonymize', $lead) }}" style="margin-block-start: var(--s4);">
+                                @csrf
+                                <label class="checkbox-row">
+                                    <input type="checkbox" name="confirmed" value="1" required>
+                                    I verified the erasure request and understand the driver’s contact details will be removed.
+                                </label>
+                                <button class="btn btn-outline" type="submit">Anonymize lead</button>
+                            </form>
+                        @endif
+                        @if($lead->consents->whereNull('withdrawn_at')->isNotEmpty())
+                            <form method="POST" action="{{ route('admin.leads.withdraw-consent', $lead) }}" style="margin-top: var(--s5);" data-busy-label="Withdrawing…">
+                                @csrf
+                                <x-ui.input name="reason" label="Consent withdrawal reason" placeholder="admin_opt_out" maxlength="150" required />
+                                <button class="btn btn-outline" type="submit">Withdraw consent &amp; suppress</button>
+                            </form>
+                        @endif
+                    </section>
+                @endcan
+            </div>
+        @endcanany
+
         <section class="card" aria-labelledby="history-heading">
             <h2 id="history-heading">Status transition history</h2>
-            <div class="table-responsive" style="margin-top: var(--s3);">
-                <table class="resource-table" role="table" aria-label="Status transition history">
-                    <thead role="rowgroup">
-                        <tr role="row">
-                            <th scope="col">Time (IST)</th>
-                            <th scope="col">Transition</th>
-                            <th scope="col">Actor</th>
-                        </tr>
-                    </thead>
-                    <tbody role="rowgroup">
-                        @forelse($lead->statusHistory as $entry)
+            @if($lead->statusHistory->isNotEmpty())
+                <div class="table-responsive" style="margin-top: var(--s3);">
+                    <table class="resource-table" role="table" aria-label="Status transition history">
+                        <thead role="rowgroup">
                             <tr role="row">
-                                <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($entry->created_at) }}</td>
-                                <td data-label="Transition">{{ $entry->before_json['classification'] ?? $entry->before_json['status'] ?? '—' }} → {{ $entry->after_json['classification'] ?? $entry->after_json['status'] ?? '—' }}</td>
-                                <td data-label="Actor">{{ $entry->actor?->name ?? 'System' }}</td>
+                                <th scope="col">Time (IST)</th>
+                                <th scope="col">Transition</th>
+                                <th scope="col">Actor</th>
                             </tr>
-                        @empty
-                            <tr role="row"><td colspan="3" class="empty-cell"><x-ui.empty-state>No status transitions recorded yet.</x-ui.empty-state></td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
+                        </thead>
+                        <tbody role="rowgroup">
+                            @foreach($lead->statusHistory as $entry)
+                                <tr role="row">
+                                    <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($entry->created_at) }}</td>
+                                    <td data-label="Transition">{{ $entry->before_json['classification'] ?? $entry->before_json['status'] ?? '—' }} → {{ $entry->after_json['classification'] ?? $entry->after_json['status'] ?? '—' }}</td>
+                                    <td data-label="Actor">{{ $entry->actor?->name ?? 'System' }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @else
+                <p class="lead-detail__empty">No status transitions recorded yet.</p>
+            @endif
 
             <h2 id="test-drive-history" style="margin-block: var(--s5) var(--s3);">Test-drive history</h2>
             <div class="table-responsive">
@@ -261,30 +332,32 @@
             </div>
 
             <h2 style="margin-block: var(--s5) var(--s3);">Message log</h2>
-            <div class="table-responsive">
-                <table class="resource-table" role="table" aria-label="WhatsApp message logs">
-                    <thead role="rowgroup">
-                        <tr role="row">
-                            <th scope="col">Direction</th>
-                            <th scope="col">Template / type</th>
-                            <th scope="col">Status</th>
-                            <th scope="col">Time (IST)</th>
-                        </tr>
-                    </thead>
-                    <tbody role="rowgroup">
-                        @forelse($lead->messageLogs as $msg)
+            @if($lead->messageLogs->isNotEmpty())
+                <div class="table-responsive">
+                    <table class="resource-table" role="table" aria-label="WhatsApp message logs">
+                        <thead role="rowgroup">
                             <tr role="row">
-                                <td data-label="Direction">{{ strtoupper($msg->direction) }}</td>
-                                <td data-label="Template / type">{{ $msg->template_name ?? $msg->message_type }}</td>
-                                <td data-label="Status">{{ $msg->status }}@if($msg->error_code) ({{ $msg->error_code }})@endif</td>
-                                <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($msg->sent_at ?? $msg->created_at) }}</td>
+                                <th scope="col">Direction</th>
+                                <th scope="col">Template / type</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Time (IST)</th>
                             </tr>
-                        @empty
-                            <tr role="row"><td colspan="4" class="empty-cell"><x-ui.empty-state>No messages logged yet.</x-ui.empty-state></td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
+                        </thead>
+                        <tbody role="rowgroup">
+                            @foreach($lead->messageLogs as $msg)
+                                <tr role="row">
+                                    <td data-label="Direction">{{ strtoupper($msg->direction) }}</td>
+                                    <td data-label="Template / type">{{ $msg->template_name ?? $msg->message_type }}</td>
+                                    <td data-label="Status">{{ $msg->status }}@if($msg->error_code) ({{ $msg->error_code }})@endif</td>
+                                    <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($msg->sent_at ?? $msg->created_at) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            @else
+                <p class="lead-detail__empty">No messages logged yet.</p>
+            @endif
         </section>
     </div>
 @endsection

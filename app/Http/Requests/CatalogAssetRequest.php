@@ -3,10 +3,20 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\Rule;
 
 class CatalogAssetRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $file = $this->file('file');
+
+        if ($this->routeIs('admin.models.assets.store') && $this->missing('file_type') && $file instanceof UploadedFile && $file->isValid()) {
+            $this->merge(['file_type' => $file->getMimeType() === 'application/pdf' ? 'pdf' : 'image']);
+        }
+    }
+
     public function rules(): array
     {
         $fileType = $this->input('file_type');

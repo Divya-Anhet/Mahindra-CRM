@@ -19,6 +19,7 @@ class PublicQrLeadRequest extends FormRequest
         return [
             ...LeadIntakeFields::rules(),
             'name' => ['required', 'string', 'max:150'],
+            'stand_id' => ['nullable', 'integer', 'min:1'],
             'wa_number' => [
                 'required',
                 'string',

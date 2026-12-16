@@ -60,6 +60,7 @@ class _HomeShellState extends State<HomeShell> {
   // Leads state
   int? _leadStandId;
   String? _leadClassification;
+  String? _leadDashboardFilter;
   List<LeadRecord> _leads = const [];
   int _leadsPage = 1;
   int _leadsLastPage = 1;
@@ -292,6 +293,7 @@ class _HomeShellState extends State<HomeShell> {
         page: page ?? _leadsPage,
         standId: _leadStandId,
         classification: _leadClassification,
+        dashboardFilter: _leadDashboardFilter,
       );
       if (!mounted || request != _leadsRequest) return;
       setState(() {
@@ -311,10 +313,11 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void _showLeads({int? standId}) {
+  void _showLeads({int? standId, String? dashboardFilter}) {
     setState(() {
       _tabIndex = _leadsTab;
       _leadStandId = standId;
+      _leadDashboardFilter = dashboardFilter;
     });
     _loadLeads(page: 1);
   }
@@ -569,22 +572,33 @@ class _HomeShellState extends State<HomeShell> {
             Row(
               children: [
                 Expanded(
-                  child: _DashKpiCard(
-                    label: 'Total Leads',
-                    value: '${dash.totalLeads}',
-                    icon: Icons.groups_outlined,
-                    bg: const Color(0xffeef5ff),
-                    fg: const Color(0xff1d72f3),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(UdoTheme.radius),
+                    onTap: () => _showLeads(standId: selectedStandId),
+                    child: _DashKpiCard(
+                      label: 'Total Leads',
+                      value: '${dash.totalLeads}',
+                      icon: Icons.groups_outlined,
+                      bg: const Color(0xffeef5ff),
+                      fg: const Color(0xff1d72f3),
+                    ),
                   ),
                 ),
                 const SizedBox(width: UdoTheme.space3),
                 Expanded(
-                  child: _DashKpiCard(
-                    label: "Today's Leads",
-                    value: '${dash.todayLeads}',
-                    icon: Icons.event_available_outlined,
-                    bg: const Color(0xffecfbf1),
-                    fg: const Color(0xff16a34a),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(UdoTheme.radius),
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'today',
+                    ),
+                    child: _DashKpiCard(
+                      label: "Today's Leads",
+                      value: '${dash.todayLeads}',
+                      icon: Icons.event_available_outlined,
+                      bg: const Color(0xffecfbf1),
+                      fg: const Color(0xff16a34a),
+                    ),
                   ),
                 ),
               ],
@@ -593,22 +607,36 @@ class _HomeShellState extends State<HomeShell> {
             Row(
               children: [
                 Expanded(
-                  child: _DashKpiCard(
-                    label: 'Booked Test Drive (Today)',
-                    value: '${dash.todayTestDrives}',
-                    icon: Icons.directions_car_outlined,
-                    bg: const Color(0xfff5efff),
-                    fg: const Color(0xff7c3aed),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(UdoTheme.radius),
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'today_drives',
+                    ),
+                    child: _DashKpiCard(
+                      label: 'Booked Test Drive (Today)',
+                      value: '${dash.todayTestDrives}',
+                      icon: Icons.directions_car_outlined,
+                      bg: const Color(0xfff5efff),
+                      fg: const Color(0xff7c3aed),
+                    ),
                   ),
                 ),
                 const SizedBox(width: UdoTheme.space3),
                 Expanded(
-                  child: _DashKpiCard(
-                    label: 'Next Booked',
-                    value: '${dash.upcomingTestDrives}',
-                    icon: Icons.schedule_outlined,
-                    bg: const Color(0xfffff5e8),
-                    fg: const Color(0xffd97706),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(UdoTheme.radius),
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'upcoming_drives',
+                    ),
+                    child: _DashKpiCard(
+                      label: 'Next Booked',
+                      value: '${dash.upcomingTestDrives}',
+                      icon: Icons.schedule_outlined,
+                      bg: const Color(0xfffff5e8),
+                      fg: const Color(0xffd97706),
+                    ),
                   ),
                 ),
               ],
@@ -616,7 +644,10 @@ class _HomeShellState extends State<HomeShell> {
             const SizedBox(height: UdoTheme.space3),
             InkWell(
               borderRadius: BorderRadius.circular(UdoTheme.radius),
-              onTap: _showLeads,
+              onTap: () => _showLeads(
+                standId: selectedStandId,
+                dashboardFilter: 'referrals',
+              ),
               child: _DashKpiCard(
                 label: 'Total Referrals',
                 value: '${dash.totalReferrals}',
@@ -724,6 +755,10 @@ class _HomeShellState extends State<HomeShell> {
               child: Column(
                 children: [
                   ListTile(
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'today',
+                    ),
                     leading: const Icon(
                       Icons.check_circle_outline,
                       color: Color(0xff16a34a),
@@ -739,6 +774,10 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   const Divider(height: 1, color: UdoTheme.line),
                   ListTile(
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'today_drives',
+                    ),
                     leading: const Icon(
                       Icons.directions_car_outlined,
                       color: Color(0xff1d72f3),
@@ -754,6 +793,10 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   const Divider(height: 1, color: UdoTheme.line),
                   ListTile(
+                    onTap: () => _showLeads(
+                      standId: selectedStandId,
+                      dashboardFilter: 'upcoming_drives',
+                    ),
                     leading: const Icon(
                       Icons.event_note_outlined,
                       color: Color(0xff7c3aed),
@@ -775,6 +818,14 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
+
+  String _dashboardFilterLabel(String filter) => switch (filter) {
+    'today' => "Today's leads",
+    'today_drives' => 'Booked test drive (today)',
+    'upcoming_drives' => 'Next booked',
+    'referrals' => 'Referrals',
+    _ => filter,
+  };
 
   Widget _buildVisitsTab() {
     return RefreshIndicator(
@@ -905,6 +956,19 @@ class _HomeShellState extends State<HomeShell> {
               _loadLeads(page: 1);
             },
           ),
+          if (_leadDashboardFilter != null) ...[
+            const SizedBox(height: UdoTheme.space3),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: InputChip(
+                label: Text(_dashboardFilterLabel(_leadDashboardFilter!)),
+                onDeleted: () {
+                  setState(() => _leadDashboardFilter = null);
+                  _loadLeads(page: 1);
+                },
+              ),
+            ),
+          ],
           const SizedBox(height: UdoTheme.space4),
           if (_leadsLoading)
             const Padding(
