@@ -1,6 +1,6 @@
 # Mahindra UDO requirements traceability
 
-Reviewed runtime `68d572c`, 17 December 2026. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
+Reviewed runtime `1863025`, 17 December 2026. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
 
 ## Counting method
 
@@ -14,7 +14,7 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-LM-04 | Plan §4.1 | Duplicate registration number review / handling | Mandatory | Implemented | `LeadIntakeFields.php`, `PublicQrLeadController.php`, `Api/LeadController.php`, `mobile/lib/screens/manual_lead_screen.dart` |
 | AUD-LM-05 | PDF §1, Plan §4.1 | Lead classification (`E / T / B / R`) using `LeadClassification` enum | Mandatory | Implemented | `app/Enums/LeadClassification.php`, `app/Models/Lead.php` |
 | AUD-LM-06 | PDF §7, §17 | Separate `purchase_interest`, `test_drive_response`, `finance_assistance`, `booking_response` fields | Mandatory | Implemented | `app/Models/Lead.php`, `WhatsAppJourney.php`, `WhatsAppCustomerJourney.php` |
-| AUD-LM-07 | PDF §1, §16#7 | Configurable classification transition rules (`E→T`, `→R`) | Conditional | Partial — current promotion and Admin edits work. Client must specify permitted reversals and roles | `app/Services/LeadStateMachine.php`, `LeadClassificationController.php` |
+| AUD-LM-07 | PDF §1, §16#7 | Configurable classification transition rules (`E→T`, `→R`) | Conditional | Implemented — `UDO_CLASSIFICATION_BACKWARD_TRANSITIONS` accepts comma-separated exact `SOURCE:TARGET` stage pairs. The default permits no reversals. Admin authorization still applies. Client approval is required for live pairs and any delegation. | `app/Services/LeadStateMachine.php`, `LeadClassificationController.php` |
 | AUD-LM-08 | PDF §1, §16#7 | Role-based classification editing permissions | Mandatory | Implemented | `app/Http/Requests/LeadClassificationRequest.php`, `routes/web.php` |
 | AUD-LM-09 | PDF §1, §17 | Classification & status history recorded and displayed | Mandatory | Implemented | `app/Models/Lead.php`, `LeadStateMachine.php`, `resources/views/master/leads/show.blade.php` |
 | AUD-LM-10 | PDF §3 | Driver details (`driver_age`, `owner_or_driver`, name, mobile) across web, API & APK | Mandatory | Implemented | `app/Support/LeadIntakeFields.php`, `resources/views/public/qr-form.blade.php`, `mobile/lib/screens/manual_lead_screen.dart` |
@@ -101,6 +101,14 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-SC-11 | Plan §4.9 | Webhook HMAC verification, rate limits & Form Request validation | Mandatory | Implemented | `WhatsAppWebhookController.php`, `AppServiceProvider.php` |
 | AUD-SC-12 | AGENTS.md | Resumable MySQL DDL migrations, FK index safety & rollback protection | Mandatory | Implemented | `WhatsAppJourneySchema.php`, `database/migrations/2026_12_14..16_*` |
 | AUD-GEO-01 | PDF §13 | Analyze intake source by rounded GPS, manual location or unknown location, including unassigned General QR leads | Mandatory | Implemented | `OperationsReport::geography`, `master/reports/analytics.blade.php` |
+
+## AUD-QR-07 provider evidence
+
+The repository, local environment and authorized project resources contain no provider contract or credentials. EC2 reports the VAHAN driver as disabled. The focused regression passed for the disabled path, allowlisted response fields, provider failure, rate limiting and manual fallback. The prefilled controls remain editable. The test gateway verifies application behavior only.
+
+To close this requirement, obtain provider authorization for registration lookups from the QR intake workflow and an official sandbox contract. It must cover the endpoint and request format, authentication and required scopes, permitted response fields and their formats, timeout and error semantics, quota and retry rules, allowed test registrations, and privacy and retention terms. Provision sandbox credentials through secure configuration and confirm any network allowlisting. Verify authenticated lookup, field mapping and manual fallback against that sandbox before enabling the adapter in staging.
+
+Physical and live WhatsApp acceptance are deferred until implementation closure.
 
 ## Historical cross-reference
 

@@ -463,7 +463,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         }
 
         return match ($action) {
-            'chat_welcome' => $gateway->sendReplyButtons($lead->wa_number, $chatbot->welcomeMessage()."\nReply STOP to opt out.", [
+            'chat_welcome' => $gateway->sendReplyButtons($lead->wa_number, $chatbot->welcomeMessage(), [
                 ['id' => 'chat:sales', 'title' => 'Sales'],
                 ['id' => 'chat:service', 'title' => 'Service'],
             ]),
@@ -471,10 +471,9 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 $chatbot->salesInfo(),
                 $chatbot->salesContact() !== null ? 'Sales contact: '.$chatbot->salesContact() : null,
                 'Our sales team will follow up on your enquiry.',
-                'Reply STOP to opt out.',
             ]))),
             'chat_service' => $this->sendCustomerServiceSession($gateway, $lead, $chatbot),
-            'chat_service_callback' => $gateway->sendText($lead->wa_number, "Mahindra Service has received your callback request.\nReply STOP to opt out."),
+            'chat_service_callback' => $gateway->sendText($lead->wa_number, 'Mahindra Service has received your callback request.'),
             default => WhatsAppSendResult::permanentFailure('unknown_session_action', 'Unknown customer session action.'),
         };
     }
@@ -490,7 +489,6 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $lines = array_filter([
             $contact !== null ? 'Contact Mahindra Service at '.$contact.'.' : null,
             $assignee !== null ? 'You can also request a callback from the service team.' : null,
-            'Reply STOP to opt out.',
         ]);
 
         if ($assignee !== null) {

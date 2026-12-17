@@ -9,6 +9,14 @@ enum LeadClassification: string
     case Booked = 'B';
     case Retail = 'R';
 
+    public function canManuallyTransitionTo(self $target): bool
+    {
+        $stages = self::cases();
+
+        return array_search($target, $stages, true) >= array_search($this, $stages, true)
+            || in_array("{$this->value}:{$target->value}", config('udo.classification_backward_transitions', []), true);
+    }
+
     public function label(): string
     {
         return match ($this) {

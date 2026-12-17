@@ -1,6 +1,6 @@
 # Mahindra UDO independent review verdict
 
-Approve `68d572c` for staging. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The reviewed release required no redeployment during reconciliation.
+Approve `1863025` for staging. The classification endpoint now rejects backward changes unless the exact pair is configured. The check uses the locked lead's current state. The same rule controls the Admin dropdown. The focused review checked role authorization, invalid and unlisted changes, transaction boundaries, audited changes and idempotent resubmission. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The classification correction was subsequently deployed to staging after backup.
 
 | Reviewed issue | Evidence |
 | --- | --- |
@@ -12,7 +12,9 @@ Approve `68d572c` for staging. The reviewed corrections cover unified task lifec
 
 **Scope verdict.** The reviewed release delta maps to client §§5–8 and §§13–14 plus supporting migration, audit and access controls. No unauthorized business feature was identified in that delta. Existing gated OTP, FCM, showroom roles and separately approved FAQ support retain their documented scope. Operational scripts and development tooling are outside the business feature count. This evidence does not establish a numerical repository-wide reverse-scope percentage.
 
-**Completion.** 84/84 mandatory implementation controls (100%) and 88/90 applicable implementation controls (97.8%). VAHAN and classification policy are the two conditional gaps. Physical and live end-to-end acceptance remains open. See the [section report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md) and [control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md).
+**Completion.** 84/84 mandatory implementation controls (100%) and 89/90 applicable implementation controls (98.9%). Live VAHAN is the remaining external integration. Approved reversal rules and any delegated editing remain operational decisions. Physical and live end-to-end acceptance remains open. See the [section report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md) and [control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md).
+
+**Section 15 clarification.** The client asked to remove the visible STOP prompt from the chatbot. The local change removes it from the WhatsApp welcome and Sales, Service and callback replies for both first-time callers and existing leads. The welcome still has Sales and Service buttons. Inbound STOP handling and outbound suppression remain in place. Six chatbot regression tests passed, including typed STOP for a first-time caller and verification of the new welcome in both paths. Staging rollout and confirmation of the revised customer-facing behavior with the WhatsApp solution provider remain open. The separate defect reproduced in the newer audit concerns a fresh STOP from an unknown sender whose earlier suppression had been released.
 
 ## Historical evidence
 
