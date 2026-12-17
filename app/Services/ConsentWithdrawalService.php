@@ -19,11 +19,14 @@ class ConsentWithdrawalService
 
     public function withdrawUnknownNumber(string $number, string $providerMessageId): string
     {
+        if (MessageLog::where('direction', 'in')->where('provider_id', $providerMessageId)->exists()) {
+            return 'duplicate_provider_id';
+        }
+
         return DB::transaction(function () use ($number, $providerMessageId): string {
             $hash = MobileNumber::hashForSuppression($number);
             $eventHash = hash('sha256', $providerMessageId);
             $reason = 'whatsapp_stop_unknown';
-
             // The unique number row serializes STOP against another STOP or a consent release.
             Suppression::upsert([
                 'number_hash' => $hash,
@@ -31,8 +34,7 @@ class ConsentWithdrawalService
                 'created_at' => now('UTC'),
             ], ['number_hash'], ['number_hash']);
             $suppression = Suppression::where('number_hash', $hash)->lockForUpdate()->firstOrFail();
-            if ($this->hasUnknownStop($number, $providerMessageId)
-                || MessageLog::where('direction', 'in')->where('provider_id', $providerMessageId)->exists()) {
+            if ($this->hasUnknownStop($number, $providerMessageId)) {
                 return 'duplicate_provider_id';
             }
 
