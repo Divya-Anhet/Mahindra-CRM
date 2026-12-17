@@ -1,5 +1,9 @@
 # Mahindra CRM — EC2 Staging Manual Acceptance Report
 
+## Independent review follow-up
+
+EC2 runs `68d572c` with 39 migrations. Backup `/var/backups/mahindra-68d572c7b746023888808228b107c1243346245d.lrK1lnpU`. The first attempt stopped during a SQL check, before copying release files. Services recovered and the corrected retry passed. Staging MySQL matched Overview for 23 leads, 12 test-drive requests, 4 confirmations, 12 scheduled, 0 bookings, 0 purchases, 2 accepted referrals, 0 referral conversions, 4 open tasks, 0 D+1 and D+2, and two ratings averaging 3.5. Salesperson and stand lead counts matched. All nine task links matched original lead, assignee and completion state. All five services were active. HTTPS login and three authenticated mobile API reads returned HTTP 200. The APK installed and cold-launched in the emulator. Physical OCR/editing, outdoor GPS/MySQL, live C3b and then C3c remain pending.
+
 ## 17 December 2026 release verification
 
 EC2 staging runs runtime checkpoint `64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91` with 39 migrations. The pre-migration backup is `/var/backups/mahindra-64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91.4ezpiLQP`. The initial HTTPS check assumed a loopback listener and triggered application-file rollback. The additive migration was retained. The successful retry backed up to `/var/backups/mahindra-64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91.W4Lv0uFL` and used the bound HTTPS interface. Lead and history counts and the checked test-drive ratings were preserved. Nine WhatsApp task links were verified.

@@ -1,5 +1,9 @@
 # Mahindra UDO CRM — Final Independent End-to-End Compliance, Scope & Acceptance Audit
 
+## Independent review follow-up
+
+Review of `054d87e..64314df` found stale task access after reassignment, purchase follow-ups skipped in the alternate journey when timing was unset, inconsistent salesperson filters, and missing date filters on test-drive drilldowns. `68d572c` corrects those defects. The reviewed changes implement existing §§5–7 and 14 requirements. No additional business feature was introduced. Full isolated MySQL regression passed 186 tests and 2,599 assertions. Flutter analysis and 25 widget tests passed, and the rebuilt APK launched in the emulator. PHP lint, Pint, JavaScript syntax and diff checks passed. No separate physical or human acceptance was recorded.
+
 ## 17 December 2026 code and verification update
 
 The current verdict is in the [section-level compliance report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md). Earlier aggregate percentages are historical. Five implementation checkpoints (`ab77d9d`, `eef6b98`, `f03bfe8`, `68ffd8e`, `64314df`) passed focused regression and code review in the implementation session. No separate human review was recorded.

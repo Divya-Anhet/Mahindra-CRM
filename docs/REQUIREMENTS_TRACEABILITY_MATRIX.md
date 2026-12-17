@@ -1,5 +1,9 @@
 # CAI Mahindra UDO requirements traceability matrix
 
+## Independent review follow-up
+
+`AUD-TD-04/05/08/09/10` use shared linked-task visibility across web and API. The reassignment regression checks former-team denial, current-manager completion and stale reminder suppression. `AUD-WA-04/05` cover purchase acknowledgement and task creation in both journeys without timing configuration. `AUD-DB` filters now reconcile by task assignee and test-drive event date. The new regression checks the IST midnight boundary and Manager scope. `AUD-QR-07` is still provider-blocked. The current live acceptance dependencies are in the staging report.
+
 ## 17 December 2026 verification update
 
 | Requirement | Current evidence |

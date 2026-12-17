@@ -1,5 +1,9 @@
 # Mahindra UDO CRM — Final Project Requirements Compliance & Scope Audit Report
 
+## Independent review follow-up
+
+The independent follow-up reviewed `054d87e..64314df`. The corrected runtime checkpoint is `68d572c`. In §§5–6, linked task reads and writes now enforce the same current-team and finance access rules. In §7, both purchase-interest journeys create a task with an optional due date, notify the assignee, and retain the consent-scoped acknowledgement. In §14, Overview and Tasks filter by the task assignee, and test-drive drilldowns use event dates. §§8 and 13 retain the existing feedback and geography implementation. The section-by-section assessment below still applies with these amendments. Physical acceptance, authorized VAHAN access and approved production settings remain open. The earlier 80/80 figure is historical.
+
 ## 17 December 2026 implementation and acceptance update
 
 This assessment supersedes the earlier completion percentages and staging revision below.
