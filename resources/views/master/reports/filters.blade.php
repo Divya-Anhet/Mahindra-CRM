@@ -9,7 +9,7 @@
         </x-ui.select>
         <x-ui.select name="test_drive_stage" label="Test-drive stage">
             <option value="">All test-drive stages</option>
-            @foreach(['confirmed' => 'Customer said yes', 'scheduled' => 'Scheduled', 'pending' => 'Attendance pending', 'attended' => 'Attended'] as $stage => $label)
+            @foreach(['requested' => 'Requested', 'confirmed' => 'Customer said yes', 'scheduled' => 'Scheduled', 'pending' => 'Attendance pending', 'attended' => 'Attended'] as $stage => $label)
                 <option value="{{ $stage }}" @selected(request('test_drive_stage') === $stage)>{{ $label }}</option>
             @endforeach
         </x-ui.select>

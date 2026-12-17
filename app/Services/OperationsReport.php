@@ -31,7 +31,8 @@ class OperationsReport
         }
         if (isset($filters['test_drive_stage'])) {
             match ($filters['test_drive_stage']) {
-                'confirmed' => $leads->where('test_drive_response', true)->whereHas('testDrives'),
+                'confirmed' => $leads->withConfirmedTestDriveInterest()->whereHas('testDrives'),
+                'requested' => $leads->whereHas('testDrives'),
                 'scheduled' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance')),
                 'pending' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNull('attendance')),
                 'attended' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->where('attendance', 'attended')),

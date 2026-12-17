@@ -119,7 +119,7 @@ class DashboardController extends Controller
             ->orWhereHas('statusHistory', fn ($audit) => $audit->where('action', 'lead.classification')
                 ->where('after_json->classification', LeadClassification::Booked->value)
                 ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))))->count();
-        $confirmedDriveCount = (clone $driveBase)->whereHas('lead', fn ($query) => $query->where('test_drive_response', true))
+        $confirmedDriveCount = (clone $driveBase)->whereHas('lead', fn ($query) => $query->withConfirmedTestDriveInterest())
             ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
         $scheduledDriveCount = (clone $driveBase)->whereNotNull('date')->whereNotNull('showroom_id')
             ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
@@ -241,6 +241,12 @@ class DashboardController extends Controller
                 'salesperson_id' => $salespersonId,
                 'classification' => $classification,
             ],
+            'leadDrilldownFilters' => array_filter([
+                'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
+                'stand_id' => $standId,
+                'salesperson_id' => $salespersonId,
+                'classification' => $classification,
+            ], fn ($value) => $value !== null),
             'filterOptions' => [
                 'stands' => AutoStand::where('active', true)->orderBy('name')->get(['id', 'name']),
                 'salespeople' => User::when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),

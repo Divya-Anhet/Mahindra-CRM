@@ -8,6 +8,7 @@
 | AUD-WA-04, AUD-WA-05 | §7 | Both journeys acknowledge purchase interest once per active consent. The open window uses the documented text. An expired window uses the existing mapped and Meta-approved purchase acknowledgement template. Four focused cases cover both journeys and both window states, including replay and STOP. |
 | AUD-WA-09, AUD-WA-10 | §8 | Both feedback paths share the configured negative-text rule. The documented journey alerts the assigned Manager and existing Administrator recipients on either a low rating or negative text. Tests cover high positive and negative ratings, low ratings with and without a comment, replay, and cross-team isolation. |
 | AUD-QR-09, AUD-QR-10, AUD-DB-06 | §13 | Analytics groups leads by intake source and approximate captured coordinates or manually entered location. Leads without an assigned stand or location remain visible in the totals. Existing report filters and Manager team restrictions apply. The Auto Stand report remains available. |
+| AUD-DB-01–06 | §14 | The Overview counts assigned WhatsApp and CRM work through the same task table. Task drilldowns preserve the selected period, salesperson, stand and classification. Confirmed-drive reporting uses the current consent's Yes response when a lead re-enrolls. Managers can open read-only lead drilldowns under their existing team access. Draft event-date definitions remain in the metric dictionary. |
 
 ## WhatsApp automation from the implementation plan
 

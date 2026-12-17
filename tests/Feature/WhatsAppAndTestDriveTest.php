@@ -165,6 +165,10 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertTrue($answers['finance_assistance']);
         $this->assertTrue($lead->fresh()->test_drive_response);
         $this->assertFalse($lead->fresh()->finance_assistance);
+        $this->assertFalse(Lead::withConfirmedTestDriveInterest()->whereKey($lead->id)->exists());
+        $renewal->forceFill(['whatsapp_journey_answers' => [...$answers, 'test_drive_response' => true]])->save();
+        $this->assertTrue(Lead::withConfirmedTestDriveInterest()->whereKey($lead->id)->exists());
+        $renewal->forceFill(['whatsapp_journey_answers' => $answers])->save();
         $this->assertSame('attended', $priorDrive->fresh()->attendance);
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $this->assertSame($confirmation->id, $activeDrive->fresh()->confirmation_message_id);
