@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'classification_backward_transitions' => array_map('trim', explode(',', (string) env('UDO_CLASSIFICATION_BACKWARD_TRANSITIONS', ''))),
     'plate_ocr_executable' => env('UDO_PLATE_OCR_EXECUTABLE'),
     'vahan' => [
         'enabled' => (bool) env('UDO_VAHAN_ENABLED', false),

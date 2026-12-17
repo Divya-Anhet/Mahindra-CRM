@@ -10,6 +10,7 @@ use App\Models\AuditLog;
 use App\Models\Lead;
 use App\Services\OutboundMessageService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class LeadClassificationController extends Controller
 {
@@ -19,7 +20,11 @@ class LeadClassificationController extends Controller
             $locked = Lead::lockForUpdate()->findOrFail($lead->id);
             abort_if($locked->anonymized_at !== null, 409);
             $previous = $locked->classification;
-            $locked->classification = LeadClassification::from($request->validated('classification'));
+            $target = LeadClassification::from($request->validated('classification'));
+            if (! $previous->canManuallyTransitionTo($target)) {
+                throw ValidationException::withMessages(['classification' => 'This classification change is not permitted.']);
+            }
+            $locked->classification = $target;
             if ($locked->isDirty('classification')) {
                 $locked->last_activity_at = now('UTC');
                 $locked->save();

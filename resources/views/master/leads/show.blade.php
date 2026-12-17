@@ -63,7 +63,9 @@
                         @method('PATCH')
                         <x-ui.select name="classification" label="Lead classification" required>
                             @foreach(\App\Enums\LeadClassification::cases() as $classification)
-                                <option value="{{ $classification->value }}" @selected($lead->classification === $classification)>{{ $classification->label() }}</option>
+                                @if($lead->classification->canManuallyTransitionTo($classification))
+                                    <option value="{{ $classification->value }}" @selected($lead->classification === $classification)>{{ $classification->label() }}</option>
+                                @endif
                             @endforeach
                         </x-ui.select>
                         <button class="btn btn-outline" type="submit">Save classification</button>

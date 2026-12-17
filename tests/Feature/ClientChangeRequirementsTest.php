@@ -147,6 +147,37 @@ class ClientChangeRequirementsTest extends TestCase
         $this->get(route('dashboard', ['classification' => 'B']))->assertOk()->assertSee('Total Bookings');
     }
 
+    public function test_classification_edits_require_admin_and_explicit_backward_permission(): void
+    {
+        Queue::fake();
+        $seller = $this->staff(StaffRole::Salesperson, '9876543191');
+        $admin = $this->staff(StaffRole::Admin, '9876543192');
+        $lead = $this->lead($seller, '9876543193');
+        $url = "/api/v1/admin/leads/{$lead->id}/classification";
+
+        Sanctum::actingAs($admin);
+        foreach (['T', 'B', 'R'] as $stage) {
+            $this->patchJson($url, ['classification' => $stage])->assertOk()->assertJsonPath('data.classification', $stage);
+        }
+        $this->patchJson($url, ['classification' => 'X'])->assertUnprocessable();
+        $this->patchJson($url, ['classification' => 'B'])->assertUnprocessable()->assertJsonValidationErrors('classification');
+        $this->assertSame('R', $lead->fresh()->classification->value);
+        $this->assertSame(3, $lead->statusHistory()->where('action', 'lead.classification')->count());
+
+        config(['udo.classification_backward_transitions' => ['R:B']]);
+        Sanctum::actingAs($seller);
+        $this->patchJson($url, ['classification' => 'B'])->assertForbidden();
+        Sanctum::actingAs($admin);
+        $this->patchJson($url, ['classification' => 'T'])->assertUnprocessable();
+        $this->patchJson($url, ['classification' => 'B'])->assertOk()->assertJsonPath('data.classification', 'B');
+        $this->patchJson($url, ['classification' => 'B'])->assertOk();
+        $history = $lead->statusHistory()->where('action', 'lead.classification')->get();
+        $this->assertCount(4, $history);
+        $this->assertSame('R', $history->last()->before_json['classification']);
+        $this->assertSame('B', $history->last()->after_json['classification']);
+        $this->assertSame($admin->id, $history->last()->actor_id);
+    }
+
     public function test_tasks_require_remarks_scope_and_send_each_configured_escalation_once(): void
     {
         $seller = $this->staff(StaffRole::Salesperson, '9876543120');
