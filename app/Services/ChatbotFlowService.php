@@ -239,7 +239,7 @@ class ChatbotFlowService
             Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
             $gateway->sendReplyButtons(
                 $normalizedNumber,
-                $this->welcomeMessage()."\nReply STOP to opt out.",
+                $this->welcomeMessage(),
                 [
                     ['id' => 'chat:sales', 'title' => 'Sales'],
                     ['id' => 'chat:service', 'title' => 'Service'],
@@ -260,7 +260,6 @@ class ChatbotFlowService
             } else {
                 Cache::forget($stateKey);
             }
-            $lines[] = 'Reply STOP to opt out.';
             $gateway->sendText($normalizedNumber, implode("\n", $lines));
 
             return 'chat_sales_sent';
@@ -282,7 +281,6 @@ class ChatbotFlowService
             if ($serviceAssignee !== null) {
                 Cache::put($stateKey, ['step' => 'service_menu'], now('UTC')->addMinutes(30));
                 $lines[] = 'You can also request a callback from the service team.';
-                $lines[] = 'Reply STOP to opt out.';
                 $gateway->sendReplyButtons(
                     $normalizedNumber,
                     implode("\n", $lines),
@@ -292,7 +290,6 @@ class ChatbotFlowService
                 return 'chat_service_sent';
             }
 
-            $lines[] = 'Reply STOP to opt out.';
             Cache::forget($stateKey);
             $gateway->sendText($normalizedNumber, implode("\n", $lines));
 
@@ -309,7 +306,7 @@ class ChatbotFlowService
             Cache::put($stateKey, ['step' => 'awaiting_service_name'], now('UTC')->addMinutes(30));
             $gateway->sendText(
                 $normalizedNumber,
-                "Reply with your full name so the Mahindra Service team can call you back.\nReply STOP to opt out.",
+                'Reply with your full name so the Mahindra Service team can call you back.',
             );
 
             return 'chat_service_prompted';
@@ -343,7 +340,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Our sales team has received your enquiry.\nReply STOP to opt out.",
+                    "Thank you, {$name}. Our sales team has received your enquiry.",
                 );
 
                 return 'chat_sales_captured';
@@ -359,7 +356,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Mahindra Service has received your callback request.\nReply STOP to opt out.",
+                    "Thank you, {$name}. Mahindra Service has received your callback request.",
                 );
 
                 return 'chat_service_callback_requested';

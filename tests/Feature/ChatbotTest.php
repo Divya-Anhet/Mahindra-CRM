@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AutoStand;
 use App\Models\ConsentText;
 use App\Models\Lead;
+use App\Models\MessageLog;
 use App\Models\StaffNotification;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
@@ -43,7 +45,7 @@ class ChatbotTest extends TestCase
             ->once()
             ->withArgs(function (string $to, string $body, array $buttons): bool {
                 return $to === '+919876560001'
-                    && str_contains($body, 'Welcome to Mahindra! How can we assist you today?')
+                    && $body === 'Welcome to Mahindra! How can we assist you today?'
                     && $buttons === [
                         ['id' => 'chat:sales', 'title' => 'Sales'],
                         ['id' => 'chat:service', 'title' => 'Service'],
@@ -71,7 +73,9 @@ class ChatbotTest extends TestCase
         ]);
 
         $gateway = Mockery::mock(WhatsAppGateway::class);
-        $gateway->shouldReceive('sendText')->twice()->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales'));
+        $gateway->shouldReceive('sendText')->twice()
+            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560011' && ! str_contains($body, 'Reply STOP'))
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $inbound = app(InboundMessageHandler::class);
@@ -110,9 +114,12 @@ class ChatbotTest extends TestCase
             ->once()
             ->withArgs(fn (string $to, string $body, array $buttons): bool => $to === '+919876560022'
                 && str_contains($body, '+919800000020')
+                && ! str_contains($body, 'Reply STOP')
                 && $buttons === [['id' => 'chat:service_callback', 'title' => 'Request callback']])
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.1'));
-        $gateway->shouldReceive('sendText')->twice()->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.2'));
+        $gateway->shouldReceive('sendText')->twice()
+            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560022' && ! str_contains($body, 'Reply STOP'))
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.2'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $this->assertSame('chat_service_sent', $inbound->handle('wamid.svc.menu', '9876560022', 'interactive', ['button_id' => 'chat:service']));
@@ -169,12 +176,19 @@ class ChatbotTest extends TestCase
         $this->assertSame('ignored', $inbound->handle('wamid.future.bot', '9876560049', 'text', ['text' => 'Hi', 'provider_event' => true], CarbonImmutable::now('UTC')->addMinutes(5)));
 
         // Valid Hi greeting on active lead queues chat_welcome without disturbing LeadStatus::CatalogSent or purchase_interest.
-        $this->app->instance(WhatsAppGateway::class, new FakeWhatsAppGateway);
+        $gateway = new FakeWhatsAppGateway;
+        $this->app->instance(WhatsAppGateway::class, $gateway);
         $this->assertSame('chat_welcome_queued', $inbound->handle('wamid.existing.hi', $lead->wa_number, 'text', ['text' => 'Hi', 'provider_event' => true], CarbonImmutable::now('UTC')));
         $lead->refresh();
         $this->assertSame(LeadStatus::CatalogSent, $lead->status);
         $this->assertTrue($lead->purchase_interest);
         $this->assertDatabaseHas('message_logs', ['lead_id' => $lead->id, 'template_name' => 'chat_welcome', 'message_type' => 'customer_session']);
+        $log = MessageLog::where('lead_id', $lead->id)->where('template_name', 'chat_welcome')->sole();
+
+        app()->call([new SendWhatsAppMessageJob($log->id), 'handle']);
+
+        $this->assertSame('Welcome to Mahindra! How can we assist you today?', $gateway->sent()[0]['payload']['body']);
+        $this->assertSame(['Sales', 'Service'], array_column($gateway->sent()[0]['payload']['buttons'], 'title'));
     }
 
     public function test_website_interactive_chatbot_shares_backend_flow_and_records_sales_and_service_requests(): void
