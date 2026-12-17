@@ -12,6 +12,10 @@ use Symfony\Component\Process\Exception\ExceptionInterface;
 
 class QrPlateScanController extends Controller
 {
+    private const MAX_WORKING_DIMENSION = 2200;
+
+    private const MIN_ENHANCE_DIMENSION = 120;
+
     public function __invoke(
         QrPlateScanRequest $request,
         string $token,
@@ -23,39 +27,196 @@ class QrPlateScanController extends Controller
         $executable = config('udo.plate_ocr_executable');
         abort_unless(is_string($executable) && $executable !== '', 503, 'Plate scanning is unavailable. Enter the number manually.');
 
-        $photoPath = $request->file('photo')->getRealPath();
-        $plates = $this->runOcr($executable, $photoPath, '11');
+        $uploadedPath = $request->file('photo')->getRealPath();
+        $tempFiles = [];
+
+        try {
+            [$scanPath, $orientedTemp] = $this->prepareWorkingImage($uploadedPath);
+            if ($orientedTemp !== null) {
+                $tempFiles[] = $orientedTemp;
+            }
+
+            $plates = $this->runOcrPasses($executable, $scanPath);
+
+            if ($plates === []) {
+                $enhancedTemp = $this->createContrastImage($scanPath);
+                if ($enhancedTemp !== null) {
+                    $tempFiles[] = $enhancedTemp;
+                    $plates = $this->runOcrPasses($executable, $enhancedTemp);
+                }
+            }
+
+            if ($plates === null || count($plates) !== 1) {
+                return $this->unreadable();
+            }
+
+            $plate = reset($plates);
+            $vahan = $vahanLookup->lookupForQr($plate, $qrCode, $request->ip());
+
+            return response()->json([
+                'data' => [
+                    'registration_number' => $plate,
+                    'vahan_status' => $vahan->status,
+                    'vehicle' => $vahan->vehicleFields,
+                ],
+            ]);
+        } finally {
+            foreach ($tempFiles as $tempFile) {
+                @unlink($tempFile);
+            }
+        }
+    }
+
+    /**
+     * Run sparse text (--psm 11) followed by uniform block (--psm 6) fallback while preserving ambiguity rejection.
+     *
+     * @return list<string>|null
+     */
+    private function runOcrPasses(string $executable, string $imagePath): ?array
+    {
+        $plates = $this->runOcr($executable, $imagePath, '11');
 
         if ($plates === null) {
-            return $this->unreadable();
+            return null;
         }
 
         // Preserve ambiguity rejection when primary sparse scan already saw multiple plate candidates.
         if (count($plates) > 1) {
-            return $this->unreadable();
+            return $plates;
         }
 
         if ($plates === []) {
-            $plates = $this->runOcr($executable, $photoPath, '6');
-            if ($plates === null) {
-                return $this->unreadable();
+            $plates = $this->runOcr($executable, $imagePath, '6');
+        }
+
+        return $plates;
+    }
+
+    /**
+     * Correct EXIF camera orientation and downscale oversized camera images when GD is available.
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    private function prepareWorkingImage(string $photoPath): array
+    {
+        if (! extension_loaded('gd')) {
+            return [$photoPath, null];
+        }
+
+        $info = @getimagesize($photoPath);
+        if ($info === false) {
+            return [$photoPath, null];
+        }
+
+        [$width, $height] = $info;
+        $orientation = $this->readExifOrientation($photoPath, (int) $info[2]);
+        $needsRotation = in_array($orientation, [3, 6, 8], true);
+        $needsResize = $width > self::MAX_WORKING_DIMENSION || $height > self::MAX_WORKING_DIMENSION;
+
+        if (! $needsRotation && ! $needsResize) {
+            return [$photoPath, null];
+        }
+
+        $bytes = @file_get_contents($photoPath);
+        $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+        if ($image === false) {
+            return [$photoPath, null];
+        }
+
+        try {
+            if ($needsRotation) {
+                $angle = match ($orientation) {
+                    3 => 180,
+                    6 => 270,
+                    8 => 90,
+                };
+                $rotated = @imagerotate($image, $angle, 0);
+                if ($rotated !== false) {
+                    imagedestroy($image);
+                    $image = $rotated;
+                    $width = imagesx($image);
+                    $height = imagesy($image);
+                }
             }
+
+            if ($width > self::MAX_WORKING_DIMENSION || $height > self::MAX_WORKING_DIMENSION) {
+                $scale = min(self::MAX_WORKING_DIMENSION / $width, self::MAX_WORKING_DIMENSION / $height);
+                $targetW = max(1, (int) round($width * $scale));
+                $targetH = max(1, (int) round($height * $scale));
+                $resized = imagecreatetruecolor($targetW, $targetH);
+                $white = imagecolorallocate($resized, 255, 255, 255);
+                imagefill($resized, 0, 0, $white);
+                imagecopyresampled($resized, $image, 0, 0, 0, 0, $targetW, $targetH, $width, $height);
+                imagedestroy($image);
+                $image = $resized;
+            }
+
+            $tempPath = $this->writeTempPng($image);
+
+            return $tempPath !== null ? [$tempPath, $tempPath] : [$photoPath, null];
+        } finally {
+            imagedestroy($image);
+        }
+    }
+
+    /**
+     * Build a grayscale contrast-enhanced PNG fallback for natural lighting/yellow plates when raw OCR finds nothing.
+     */
+    private function createContrastImage(string $photoPath): ?string
+    {
+        if (! extension_loaded('gd')) {
+            return null;
         }
 
-        if (count($plates) !== 1) {
-            return $this->unreadable();
+        $info = @getimagesize($photoPath);
+        if ($info === false || $info[0] < self::MIN_ENHANCE_DIMENSION || $info[1] < self::MIN_ENHANCE_DIMENSION) {
+            return null;
         }
 
-        $plate = reset($plates);
-        $vahan = $vahanLookup->lookupForQr($plate, $qrCode, $request->ip());
+        $bytes = @file_get_contents($photoPath);
+        $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+        if ($image === false) {
+            return null;
+        }
 
-        return response()->json([
-            'data' => [
-                'registration_number' => $plate,
-                'vahan_status' => $vahan->status,
-                'vehicle' => $vahan->vehicleFields,
-            ],
-        ]);
+        try {
+            imagefilter($image, IMG_FILTER_GRAYSCALE);
+            imagefilter($image, IMG_FILTER_CONTRAST, -25);
+
+            return $this->writeTempPng($image);
+        } finally {
+            imagedestroy($image);
+        }
+    }
+
+    private function readExifOrientation(string $photoPath, int $imageType): int
+    {
+        if ($imageType !== IMAGETYPE_JPEG || ! function_exists('exif_read_data')) {
+            return 1;
+        }
+
+        $exif = @exif_read_data($photoPath);
+
+        return is_array($exif) ? (int) ($exif['Orientation'] ?? 1) : 1;
+    }
+
+    private function writeTempPng(\GdImage $image): ?string
+    {
+        $base = tempnam(sys_get_temp_dir(), 'udo_ocr_');
+        if ($base === false) {
+            return null;
+        }
+
+        $pngPath = $base.'.png';
+        @unlink($base);
+
+        if (! @imagepng($image, $pngPath, 6)) {
+            @unlink($pngPath);
+
+            return null;
+        }
+
+        return $pngPath;
     }
 
     /**
@@ -88,12 +249,24 @@ class QrPlateScanController extends Controller
             }
         }
 
-        $candidates = $cleaned;
+        $candidates = [];
+        $pushCandidate = static function (string $value) use (&$candidates): void {
+            $candidates[] = $value;
+            if (str_starts_with($value, 'IND') && strlen($value) > 9) {
+                $candidates[] = substr($value, 3);
+            }
+        };
+
         $lineCount = count($cleaned);
-        for ($i = 0; $i < $lineCount - 1; $i++) {
-            $candidates[] = $cleaned[$i].$cleaned[$i + 1];
+        foreach ($cleaned as $i => $line) {
+            $pushCandidate($line);
+            if ($i < $lineCount - 1) {
+                $pushCandidate($line.$cleaned[$i + 1]);
+            }
         }
-        $candidates[] = implode('', $cleaned);
+        if ($lineCount > 2) {
+            $pushCandidate(implode('', $cleaned));
+        }
 
         return array_values(array_unique(array_filter(
             $candidates,

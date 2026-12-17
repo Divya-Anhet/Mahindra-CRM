@@ -232,6 +232,54 @@ class DocumentedGapClosureTest extends TestCase
             ->assertServiceUnavailable();
     }
 
+    public function test_hsrp_ind_prefix_preprocessing_and_gps_coordinate_persistence(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=');
+        config(['udo.plate_ocr_executable' => 'test-tesseract']);
+        $admin = $this->staff(StaffRole::Admin, '+919870001102');
+        $seller = $this->staff(StaffRole::Salesperson, '+919870001103');
+        ConsentText::create(['version' => 'gps-v1', 'purpose' => 'Enquiry', 'controller_name' => 'CAI', 'body' => 'Terms.', 'active' => true]);
+        $issued = app(QrTokenService::class)->issueGeneral($seller);
+
+        // Single-line HSRP IND prefix normalization ("INDKA01AB1234" -> "KA01AB1234").
+        Process::fake(fn () => Process::result(output: "INDKA01AB1234\n"));
+        $this->post(route('public.qr.plate', $issued['token']), [
+            'photo' => UploadedFile::fake()->createWithContent('hsrp.png', $png),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.registration_number', 'KA01AB1234');
+
+        // GPS coordinates persist on Public QR submission and appear on Admin Lead Details; invalid latitude rejects.
+        $this->postJson($issued['qr_url'].'/leads', [
+            'name' => 'GPS Outbound Test',
+            'wa_number' => '9870001104',
+            'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+            'latitude' => '95.000000',
+            'longitude' => '76.955832',
+        ])->assertUnprocessable()->assertJsonValidationErrors('latitude');
+
+        $this->postJson($issued['qr_url'].'/leads', [
+            'name' => 'GPS Valid Lead',
+            'wa_number' => '9870001105',
+            'consent' => true,
+            'submission_key' => (string) Str::uuid(),
+            'latitude' => '11.016845',
+            'longitude' => '76.955832',
+            'location_description' => 'Coimbatore Auto Stand',
+        ])->assertCreated();
+
+        $gpsLead = Lead::where('name', 'GPS Valid Lead')->sole();
+        $this->assertEqualsWithDelta(11.016845, $gpsLead->latitude, 0.00001);
+        $this->assertEqualsWithDelta(76.955832, $gpsLead->longitude, 0.00001);
+
+        $this->actingAs($admin, 'web')
+            ->get(route('admin.leads.show', $gpsLead))
+            ->assertOk()
+            ->assertSee('11.016845, 76.955832')
+            ->assertSee('Coimbatore Auto Stand');
+    }
+
     public function test_non_blocking_duplicate_plate_warning_and_all_plan_lead_filters(): void
     {
         $admin = $this->staff(StaffRole::Admin, '+919870001201');

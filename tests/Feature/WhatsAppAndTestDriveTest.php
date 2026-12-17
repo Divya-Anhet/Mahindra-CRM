@@ -1162,6 +1162,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame(LeadStatus::CatalogSent, $lead->fresh()->status);
         $sendWebhook(['messages' => [[...$inbound,
             'id' => 'wamid.test.yes',
+            'timestamp' => (string) now('UTC')->timestamp,
             'context' => ['id' => $this->driveQuestionId($lead)],
             'type' => 'interactive',
             'interactive' => ['button_reply' => ['id' => 'test_drive_yes', 'title' => 'Yes']],
