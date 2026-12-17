@@ -19,7 +19,7 @@ Scope comes from the five-page UDO Mahindra Final Change Requirements and Develo
 
 | Decision | Deployment controls |
 | --- | --- |
-| Plate reading and VAHAN | Install and validate local Tesseract before setting `UDO_PLATE_OCR_EXECUTABLE`. The browser uses the device capture picker and offers manual entry. VAHAN requires the authorized API contract, fields, and limits. |
+| Plate reading and VAHAN | Install and validate local Tesseract plus PHP `gd` and `exif` extensions before setting `UDO_PLATE_OCR_EXECUTABLE`. Configure Nginx `client_max_body_size 16m;` and PHP `upload_max_filesize = 16M`, `post_max_size = 16M`, and `memory_limit = 256M` so mobile camera uploads are resized cleanly. The browser uses the device capture picker and offers manual entry. VAHAN requires the authorized API contract, fields, and limits. |
 | General QR stand assignment | The driver can select an active stand or submit without one. Location description and optional coordinates are available for review. |
 | Referral rewards | Existing direct-referrer rules and payout records apply. Amounts and settlement changes require confirmed policy. |
 | D+1 and D+2 | In-app alerts activate when `UDO_FOLLOW_UP_D1_MINUTES` and `UDO_FOLLOW_UP_D2_MINUTES` contain two explicit increasing offsets. They use elapsed time from the task due time. Confirm business calendar, recipients, and channels. |

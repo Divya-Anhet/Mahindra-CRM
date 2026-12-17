@@ -70,7 +70,7 @@ class OperationsNotifications
         $this->write($recipient, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
     }
 
-    public function lowTestDriveRating(Lead $lead, TestDrive $drive): void
+    public function lowTestDriveRating(Lead $lead, TestDrive $drive, bool $lowRating = true): void
     {
         $recipients = $this->activeAdminIds();
         $managerId = $lead->salesperson?->manager_id;
@@ -79,7 +79,8 @@ class OperationsNotifications
         }
 
         foreach ($recipients->filter()->unique() as $id) {
-            $this->write($id, 'low_test_drive_rating', 'Low test drive rating', "low_test_drive_rating:{$drive->id}", $lead->id, $drive->id);
+            $subject = $lowRating ? 'Low test drive rating' : 'Negative test-drive feedback';
+            $this->write($id, 'low_test_drive_rating', $subject, "low_test_drive_rating:{$drive->id}", $lead->id, $drive->id);
         }
     }
 

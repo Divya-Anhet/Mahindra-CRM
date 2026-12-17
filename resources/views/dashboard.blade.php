@@ -60,7 +60,7 @@
                 : route('admin.leads.index', ['referral' => 'yes']);
         @endphp
         <div class="kpi-grid" aria-label="Key metrics">
-            <a class="kpi-card kpi-card--blue" href="{{ route('admin.leads.index') }}">
+            <a class="kpi-card kpi-card--blue" href="{{ route('admin.leads.index', $leadDrilldownFilters) }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Total Enquiries</span>
@@ -80,7 +80,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--purple" href="{{ $testDriveLink }}">
+            <a class="kpi-card kpi-card--purple" href="{{ route('admin.leads.index', ['test_drive_stage' => 'requested', 'drive_period' => 1, ...$leadDrilldownFilters]) }}">
                 <span class="kpi-icon"><x-ui.icon name="stand" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Test Drive Requests</span>
@@ -89,7 +89,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--amber" href="{{ route('admin.leads.index', ['status' => 'purchased']) }}">
+            <a class="kpi-card kpi-card--amber" href="{{ route('admin.leads.index', ['status' => 'purchased', ...$leadDrilldownFilters]) }}">
                 <span class="kpi-icon"><x-ui.icon name="building" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Retail Conversions</span>
@@ -98,7 +98,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--rose" href="{{ $referralLink }}">
+            <a class="kpi-card kpi-card--rose" href="{{ route('admin.leads.index', ['referral' => 'yes', ...\Illuminate\Support\Arr::except($leadDrilldownFilters, ['from'])]) }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Referral Leads</span>
@@ -107,16 +107,12 @@
                 </div>
             </a>
             @foreach([
-                ['test_drives_confirmed', 'Test Drives Confirmed', $canManageDrives
-                    ? route('admin.test-drives.index', ['filter' => 'confirmed'])
-                    : route('admin.leads.index', ['test_drive_stage' => 'confirmed'])],
-                ['test_drives_scheduled', 'Test Drives Scheduled', $canManageDrives
-                    ? route('admin.test-drives.index', ['filter' => 'scheduled'])
-                    : route('admin.leads.index', ['test_drive_stage' => 'scheduled'])],
+                ['test_drives_confirmed', 'Test Drives Confirmed', route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, ...$leadDrilldownFilters])],
+                ['test_drives_scheduled', 'Test Drives Scheduled', route('admin.leads.index', ['test_drive_stage' => 'scheduled', 'drive_period' => 1, ...$leadDrilldownFilters])],
                 ['vehicle_bookings', 'Total Bookings', route('admin.leads.index', ['classification' => 'B'])],
-                ['pending_tasks', 'Pending Follow-up Tasks', route('admin.tasks.index', ['status' => 'open'])],
-                ['d1_tasks', 'D+1 Follow-ups', route('admin.tasks.index', ['status' => 'd1'])],
-                ['d2_tasks', 'D+2 Escalations', route('admin.tasks.index', ['status' => 'd2'])],
+                ['pending_tasks', 'Pending Follow-up Tasks', route('admin.tasks.index', ['status' => 'open', ...$leadDrilldownFilters])],
+                ['d1_tasks', 'D+1 Follow-ups', route('admin.tasks.index', ['status' => 'd1', ...$leadDrilldownFilters])],
+                ['d2_tasks', 'D+2 Escalations', route('admin.tasks.index', ['status' => 'd2', ...$leadDrilldownFilters])],
                 ['referral_conversions', 'Successful Referral Conversions', route('admin.leads.index', ['source' => 'referral', 'status' => 'purchased'])],
             ] as [$stat, $label, $link])
                 <a class="kpi-card kpi-card--blue" href="{{ $link }}">

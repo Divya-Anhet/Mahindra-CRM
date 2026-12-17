@@ -217,6 +217,9 @@ class InboundMessageHandler
 
                     if ($decision === 'yes') {
                         $drive = $this->testDrives->requestFromInbound($lockedLead);
+                        if ($journey !== null) {
+                            app(FollowUpTasks::class)->attachWhatsAppTestDrive($lockedLead, $drive);
+                        }
                         if ($journey === null && config('udo.client_whatsapp_journey')) {
                             app(OperationsNotifications::class)->customerResponse($lockedLead, $lockedLead->salesperson_id,
                                 'test_drive_requested', 'Customer confirmed test-drive interest', 'drive:'.$drive->id);

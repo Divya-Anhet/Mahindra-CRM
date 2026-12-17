@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\LeadClassification;
 use App\Enums\StaffRole;
 use App\Http\Requests\FollowUpTaskRequest;
 use App\Models\FollowUpTask;
@@ -24,14 +25,19 @@ class FollowUpTaskController extends Controller
         $filters = $request->validate([
             'status' => ['nullable', Rule::in([...FollowUpTask::STATUSES, 'open', 'overdue', 'today', 'd1', 'd2', 'escalated'])],
             'salesperson_id' => ['nullable', 'integer', 'min:1'],
+            'stand_id' => ['nullable', 'integer', 'min:1'],
+            'classification' => ['nullable', Rule::enum(LeadClassification::class)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $today = CarbonImmutable::today('Asia/Kolkata');
+        $from = isset($filters['from']) ? CarbonImmutable::parse($filters['from'], 'Asia/Kolkata')->startOfDay()->utc() : null;
+        $leadScope = fn ($query) => $query->whereNull('anonymized_at')
+            ->when(isset($filters['stand_id']), fn ($leads) => $leads->where('stand_id', $filters['stand_id']))
+            ->when(isset($filters['classification']), fn ($leads) => $leads->where('classification', $filters['classification']));
         $tasks = FollowUpTask::with(['lead:id,name,anonymized_at', 'salesperson:id,name', 'manager:id,name'])
-            ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
-            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('salesperson_id', $user->id))
-            ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
-                ->where('manager_id', $user->id)
-                ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
+            ->whereHas('lead', $leadScope)
+            ->fromTaskDate($from)
+            ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
 
         match ($filters['status'] ?? null) {
@@ -54,7 +60,9 @@ class FollowUpTaskController extends Controller
         }
 
         $whatsappQuery = WhatsAppFollowUpTask::with(['lead:id,name,anonymized_at', 'assignedStaff:id,name'])
-            ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
+            ->whereDoesntHave('followUpTask')
+            ->whereHas('lead', $leadScope)
+            ->when($from, fn ($query) => $query->where('created_at', '>=', $from))
             ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));

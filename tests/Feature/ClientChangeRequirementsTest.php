@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Contracts\WhatsAppGateway;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
@@ -20,7 +21,9 @@ use App\Models\VehicleModel;
 use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
 use App\Services\QrTokenService;
+use App\Services\TemplateRegistry;
 use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
@@ -29,6 +32,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class ClientChangeRequirementsTest extends TestCase
@@ -234,6 +238,58 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertNotNull($lead->fresh()->order_confirmed_at);
         $this->assertSame(LeadStatus::New, $lead->fresh()->status);
         $this->assertDatabaseHas('audit_logs', ['record_id' => $lead->id, 'actor_id' => $admin->id, 'action' => 'lead.order_confirmed']);
+    }
+
+    #[TestWith([true, false])]
+    #[TestWith([false, false])]
+    #[TestWith([true, true])]
+    #[TestWith([false, true])]
+    public function test_purchase_interest_acknowledges_once_in_both_journeys(bool $documented, bool $late): void
+    {
+        config(['udo.whatsapp_documented_journey' => $documented, 'udo.client_whatsapp_journey' => ! $documented]);
+        Queue::fake();
+        AppSetting::singleton()->update(['template_map' => [
+            'purchase_interest_thanks' => ['name' => 'approved_interest_ack', 'language' => 'en'],
+        ]]);
+        $seller = $this->staff(StaffRole::Salesperson, '9876543130');
+        $lead = $this->lead($seller, '9876543131');
+        $lead->update(['status' => LeadStatus::CatalogSent]);
+        $this->grantConsent($lead);
+        $this->recordSent($lead, $documented ? TemplateRegistry::PURCHASE_INTEREST : 'purchase_interest_question',
+            'purchase-audit-prompt', 'wamid.purchase-audit-prompt');
+        $received = CarbonImmutable::now('UTC');
+        if ($late) {
+            $this->travel(25)->hours();
+        }
+        $handler = app(InboundMessageHandler::class);
+        $reply = ['button_id' => 'purchase_interest:yes', 'reply_to' => 'wamid.purchase-audit-prompt'];
+        $this->assertSame('purchase_interest_recorded', $handler->handle('interest-ack-1', $lead->wa_number, 'button', $reply, $received));
+        $this->assertSame('duplicate_provider_id', $handler->handle('interest-ack-1', $lead->wa_number, 'button', $reply, $received));
+        $handler->handle('interest-ack-2', $lead->wa_number, 'button', $reply, $received);
+        $ack = $lead->messageLogs()->where('payload_redacted->logical_template', 'purchase_interest_thanks')->sole();
+        app()->call([(new SendWhatsAppMessageJob($ack->id))->withFakeQueueInteractions(), 'handle']);
+        $sent = app(WhatsAppGateway::class)->sent();
+        $this->assertCount(1, $sent);
+        $this->assertSame($late ? 'template' : 'text', $sent[0]['method']);
+        if ($late) {
+            $this->assertSame('approved_interest_ack', $sent[0]['payload']['template_name']);
+        } else {
+            $this->assertStringStartsWith('Thank you for your interest in Mahindra. Our team will contact you shortly.', $sent[0]['payload']['body']);
+        }
+        $this->assertTrue($lead->fresh()->purchase_interest);
+        $this->assertNull($lead->fresh()->test_drive_response);
+        $this->assertNull($lead->fresh()->finance_assistance);
+        $task = $lead->followUpTasks()->sole();
+        $this->assertSame($seller->id, $task->salesperson_id);
+        $this->assertNotNull($task->whatsapp_follow_up_task_id);
+        $this->assertDatabaseHas('staff_notifications', [
+            'user_id' => $seller->id,
+            'lead_id' => $lead->id,
+            'type' => $documented ? 'whatsapp_follow_up' : 'purchase_interest',
+        ]);
+        $this->assertSame('opted_out', $handler->handle('interest-ack-stop', $lead->wa_number, 'text', ['text' => 'STOP']));
+        $this->assertSame('ignored', $handler->handle('interest-ack-3', $lead->wa_number, 'button', $reply, $received));
+        $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', 'purchase_interest_thanks')->count());
     }
 
     public function test_bulk_messaging_skips_leads_without_an_approved_purpose_or_active_window(): void

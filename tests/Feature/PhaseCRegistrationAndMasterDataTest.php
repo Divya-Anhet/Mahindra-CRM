@@ -116,9 +116,9 @@ class PhaseCRegistrationAndMasterDataTest extends TestCase
         // General QR must not preselect a stand on the public registration page.
         $this->get($generalUrl)
             ->assertOk()
-            ->assertSee('Peelamedu Stand')
-            ->assertDontSee('value="'.$stand->id.'" selected', false)
             ->assertSee('Select an Auto Stand (optional)')
+            ->assertSee('Peelamedu Stand')
+            ->assertDontSee(' selected', false)
             ->assertSee('Auto stand or locality (optional)');
 
         // Plate OCR works when configured, and public registration completes cleanly when VAHAN is unavailable (GPS denied fallback).

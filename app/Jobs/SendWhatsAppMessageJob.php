@@ -542,6 +542,11 @@ class SendWhatsAppMessageJob implements ShouldQueue
             ];
         }
 
+        if ($useSession && $logicalName === 'purchase_interest_thanks') {
+            return ['session_text', $gateway->sendText($lead->wa_number,
+                "Thank you for your interest in Mahindra. Our team will contact you shortly.\nReply STOP to opt out.")];
+        }
+
         if ($useSession && $logicalName === TemplateRegistry::TEST_DRIVE_QUESTION) {
             return [
                 'session_reply_buttons',

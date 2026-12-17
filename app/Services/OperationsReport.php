@@ -29,9 +29,19 @@ class OperationsReport
         if (isset($filters['purchase_interest'])) {
             $leads->where('purchase_interest', $filters['purchase_interest'] === 'yes');
         }
-        if (isset($filters['test_drive_stage'])) {
+        $stage = $filters['test_drive_stage'] ?? null;
+        $drivePeriod = ! empty($filters['drive_period']) && in_array($stage, ['requested', 'confirmed', 'scheduled'], true);
+        if ($drivePeriod) {
+            if ($stage === 'confirmed') {
+                $leads->withConfirmedTestDriveInterest();
+            }
+            $leads->whereHas('testDrives', fn (Builder $drive) => $this->within($drive
+                ->when($stage === 'scheduled', fn (Builder $scheduled) => $scheduled->whereNotNull('date')->whereNotNull('showroom_id')),
+                $stage === 'requested' ? 'created_at' : 'booked_at', $filters));
+        } elseif ($stage !== null) {
             match ($filters['test_drive_stage']) {
-                'confirmed' => $leads->where('test_drive_response', true)->whereHas('testDrives'),
+                'confirmed' => $leads->withConfirmedTestDriveInterest()->whereHas('testDrives'),
+                'requested' => $leads->whereHas('testDrives'),
                 'scheduled' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance')),
                 'pending' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNull('attendance')),
                 'attended' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->where('attendance', 'attended')),
@@ -46,7 +56,7 @@ class OperationsReport
             $leads->whereIn('salesperson_id', $filters['team_salesperson_ids'] ?: [-1]);
         }
 
-        return $this->within($leads, 'created_at', $filters);
+        return $drivePeriod ? $leads : $this->within($leads, 'created_at', $filters);
     }
 
     public function performance(array $filters): Builder
@@ -82,6 +92,23 @@ class OperationsReport
                 'leads as purchased_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('purchase',
                     fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
             ]);
+    }
+
+    public function geography(array $filters): Builder
+    {
+        return $this->leads($filters)->whereNull('anonymized_at')->select('source')
+            ->selectRaw("CASE
+                WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 'gps'
+                WHEN NULLIF(TRIM(location_description), '') IS NOT NULL THEN 'manual'
+                ELSE 'missing'
+            END AS location_kind")
+            ->selectRaw("CASE
+                WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN CONCAT(ROUND(latitude, 2), ', ', ROUND(longitude, 2))
+                ELSE NULLIF(TRIM(location_description), '')
+            END AS area")
+            ->selectRaw('COUNT(*) AS lead_count, SUM(stand_id IS NULL) AS unassigned_count')
+            ->groupBy('source', 'location_kind', 'area')
+            ->orderByDesc('lead_count')->orderBy('source')->orderBy('location_kind')->orderBy('area');
     }
 
     private function forStand(Builder $query, array $filters): Builder

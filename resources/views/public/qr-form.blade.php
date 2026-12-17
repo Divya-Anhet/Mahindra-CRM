@@ -85,7 +85,7 @@
                     @if(config('udo.plate_ocr_executable'))
                         <div class="field" data-plate-scan="{{ route('public.qr.plate', $token) }}">
                             <label for="plate-photo">Scan vehicle registration plate</label>
-                            <input id="plate-photo" type="file" accept="image/jpeg,image/png" capture="environment">
+                            <input id="plate-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
                             <button type="button" class="btn btn-outline">Read plate</button>
                             <p role="status"></p>
                         </div>
@@ -132,5 +132,5 @@
             </div>
         </form>
     </section>
-    <script src="{{ asset('js/lead-intake.js') }}" defer></script>
+    <script src="{{ asset('js/lead-intake.js') }}?v={{ filemtime(public_path('js/lead-intake.js')) }}" defer></script>
 @endsection

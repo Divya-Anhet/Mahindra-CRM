@@ -165,6 +165,10 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertTrue($answers['finance_assistance']);
         $this->assertTrue($lead->fresh()->test_drive_response);
         $this->assertFalse($lead->fresh()->finance_assistance);
+        $this->assertFalse(Lead::withConfirmedTestDriveInterest()->whereKey($lead->id)->exists());
+        $renewal->forceFill(['whatsapp_journey_answers' => [...$answers, 'test_drive_response' => true]])->save();
+        $this->assertTrue(Lead::withConfirmedTestDriveInterest()->whereKey($lead->id)->exists());
+        $renewal->forceFill(['whatsapp_journey_answers' => $answers])->save();
         $this->assertSame('attended', $priorDrive->fresh()->attendance);
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $this->assertSame($confirmation->id, $activeDrive->fresh()->confirmation_message_id);
@@ -1162,6 +1166,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame(LeadStatus::CatalogSent, $lead->fresh()->status);
         $sendWebhook(['messages' => [[...$inbound,
             'id' => 'wamid.test.yes',
+            'timestamp' => (string) now('UTC')->timestamp,
             'context' => ['id' => $this->driveQuestionId($lead)],
             'type' => 'interactive',
             'interactive' => ['button_reply' => ['id' => 'test_drive_yes', 'title' => 'Yes']],
