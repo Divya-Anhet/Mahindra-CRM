@@ -61,7 +61,7 @@ class WhatsAppWebhookController extends Controller
 
                 foreach ((array) ($value['messages'] ?? []) as $message) {
                     try {
-                        $this->dispatchInboundMessage((array) $message, $inbound);
+                        $retry = $this->dispatchInboundMessage((array) $message, $inbound) || $retry;
                     } catch (PromptStillSending) {
                         $retry = true;
                     }
@@ -77,14 +77,14 @@ class WhatsAppWebhookController extends Controller
     /**
      * @param  array<string, mixed>  $message
      */
-    private function dispatchInboundMessage(array $message, InboundMessageHandler $inbound): void
+    private function dispatchInboundMessage(array $message, InboundMessageHandler $inbound): bool
     {
         $providerId = isset($message['id']) ? (string) $message['id'] : '';
         $from = isset($message['from']) ? (string) $message['from'] : '';
         $type = isset($message['type']) ? (string) $message['type'] : 'text';
 
         if ($providerId === '' || $from === '') {
-            return;
+            return false;
         }
 
         $contextId = $message['context']['id'] ?? null;
@@ -115,6 +115,6 @@ class WhatsAppWebhookController extends Controller
             ? CarbonImmutable::createFromTimestampUTC((int) $timestamp)
             : null;
 
-        $inbound->handle($providerId, $from, $type, $payload, $receivedAt);
+        return $inbound->handle($providerId, $from, $type, $payload, $receivedAt) === 'retry_welcome';
     }
 }

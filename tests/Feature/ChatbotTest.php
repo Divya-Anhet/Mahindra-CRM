@@ -97,6 +97,57 @@ class ChatbotTest extends TestCase
         $this->assertDatabaseCount('leads', 1);
     }
 
+    public function test_first_time_welcome_retries_only_an_explicit_temporary_failure(): void
+    {
+        config(['udo.whatsapp_app_secret' => 'test-webhook-secret']);
+        $gateway = new FakeWhatsAppGateway;
+        $gateway->failNextTransient();
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $message = [
+            'id' => 'wamid.welcome.retry',
+            'from' => '919876560051',
+            'type' => 'text',
+            'timestamp' => now('UTC')->timestamp,
+            'text' => ['body' => 'Hi'],
+        ];
+        $payload = json_encode(['entry' => [['changes' => [['value' => ['messages' => [$message]]]]]]], JSON_THROW_ON_ERROR);
+        $deliver = fn () => $this->call('POST', '/api/v1/webhooks/whatsapp', server: [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $payload, 'test-webhook-secret'),
+        ], content: $payload);
+
+        $deliver()->assertStatus(503);
+        $this->assertSame([], $gateway->sent());
+        $deliver()->assertOk();
+        $deliver()->assertOk();
+        $this->assertCount(1, $gateway->sent());
+        $this->assertSame(['Sales', 'Service'], array_column($gateway->sent()[0]['payload']['buttons'], 'title'));
+    }
+
+    public function test_welcome_stops_retrying_after_permanent_rejection_opt_out_or_four_attempts(): void
+    {
+        $gateway = new FakeWhatsAppGateway;
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $inbound = app(InboundMessageHandler::class);
+        $greet = fn (string $id, string $number) => $inbound->handle($id, $number, 'text', ['text' => 'Hi']);
+
+        $gateway->failNextPermanent();
+        $this->assertSame('chat_welcome_failed', $greet('wamid.permanent', '9876560052'));
+        $this->assertSame('duplicate_provider_id', $greet('wamid.permanent', '9876560052'));
+
+        $gateway->failNextTransient();
+        $this->assertSame('retry_welcome', $greet('wamid.after.stop', '9876560053'));
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.between.retries', '9876560053', 'text', ['text' => 'STOP']));
+        $this->assertSame('suppressed', $greet('wamid.after.stop', '9876560053'));
+
+        foreach (['retry_welcome', 'retry_welcome', 'retry_welcome', 'chat_welcome_failed'] as $expected) {
+            $gateway->failNextTransient();
+            $this->assertSame($expected, $greet('wamid.exhausted', '9876560054'));
+        }
+        $this->assertSame('duplicate_provider_id', $greet('wamid.exhausted', '9876560054'));
+        $this->assertSame([], $gateway->sent());
+    }
+
     public function test_whatsapp_service_does_not_fabricate_contacts_and_supports_configured_callback(): void
     {
         config(['udo.service_contact' => null, 'udo.chatbot.service_assignee_id' => null, 'udo.chatbot.service_notice' => null]);

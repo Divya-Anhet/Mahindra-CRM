@@ -196,7 +196,7 @@ class ChatbotFlowService
     /**
      * @param  array<string, mixed>  $payload
      */
-    public function handleUnknownWhatsApp(string $normalizedNumber, string $type, array $payload, string $providerMessageId): string
+    public function handleUnknownWhatsApp(string $normalizedNumber, string $type, array $payload, string $providerMessageId, ?CarbonImmutable $receivedAt = null): string
     {
         if (! $this->whatsappEnabled()) {
             return 'unknown_lead';
@@ -220,25 +220,16 @@ class ChatbotFlowService
             return 'unknown_lead';
         }
 
-        if (! Cache::add('wa_bot_msg:'.hash('sha256', $providerMessageId), true, CarbonImmutable::now('UTC')->addDay())) {
+        $eventKey = 'wa_bot_msg:'.hash('sha256', $providerMessageId);
+        if ($isGreeting) {
+            return $this->sendWelcome($normalizedNumber, $hash, $eventKey, $stateKey, $receivedAt);
+        }
+
+        if (! Cache::add($eventKey, true, CarbonImmutable::now('UTC')->addDay())) {
             return 'duplicate_provider_id';
         }
 
         $gateway = app(WhatsAppGateway::class);
-
-        if ($isGreeting) {
-            Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
-            $gateway->sendReplyButtons(
-                $normalizedNumber,
-                $this->welcomeMessage(),
-                [
-                    ['id' => 'chat:sales', 'title' => 'Sales'],
-                    ['id' => 'chat:service', 'title' => 'Service'],
-                ],
-            );
-
-            return 'chat_welcome_sent';
-        }
 
         if ($input === 'chat:sales') {
             $lines = [$this->salesInfo()];
@@ -355,6 +346,56 @@ class ChatbotFlowService
         }
 
         return 'unknown_lead';
+    }
+
+    private function sendWelcome(string $number, string $hash, string $eventKey, string $stateKey, ?CarbonImmutable $receivedAt): string
+    {
+        if ($receivedAt !== null && $receivedAt->lte(now('UTC')->subDay())) {
+            return 'ignored';
+        }
+
+        $lock = Cache::lock($eventKey.':welcome_lock', 60);
+        if (! $lock->get()) {
+            return 'retry_welcome';
+        }
+
+        try {
+            if (Cache::has($eventKey)) {
+                return 'duplicate_provider_id';
+            }
+            if (Suppression::active()->where('number_hash', $hash)->exists()) {
+                return 'suppressed';
+            }
+
+            $expiresAt = now('UTC')->addDay();
+            $attemptKey = $eventKey.':attempts';
+            $attempt = (int) Cache::get($attemptKey, 0) + 1;
+            Cache::put($attemptKey, $attempt, $expiresAt);
+            // Reserve the event before sending. A crash or ambiguous provider response must not cause a second send.
+            Cache::put($eventKey, 'dispatching', $expiresAt);
+            $result = app(WhatsAppGateway::class)->sendReplyButtons($number, $this->welcomeMessage(), [
+                ['id' => 'chat:sales', 'title' => 'Sales'],
+                ['id' => 'chat:service', 'title' => 'Service'],
+            ]);
+
+            if ($result->accepted) {
+                Cache::put($eventKey, 'accepted', $expiresAt);
+                Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
+
+                return 'chat_welcome_sent';
+            }
+            if ($result->isTransientFailure() && ! $result->outcomeUncertain && $attempt < 4) {
+                Cache::forget($eventKey);
+
+                return 'retry_welcome';
+            }
+
+            Cache::put($eventKey, $result->outcomeUncertain ? 'outcome_unknown' : 'failed', $expiresAt);
+
+            return $result->outcomeUncertain ? 'chat_welcome_outcome_unknown' : 'chat_welcome_failed';
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

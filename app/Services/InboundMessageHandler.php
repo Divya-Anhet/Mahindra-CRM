@@ -61,7 +61,7 @@ class InboundMessageHandler
                     return $this->withdrawals->withdrawUnknownNumber($normalized, $providerMessageId);
                 }
 
-                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId);
+                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId, $receivedAt);
                 if ($outcome !== 'unknown_lead') {
                     return $outcome;
                 }
