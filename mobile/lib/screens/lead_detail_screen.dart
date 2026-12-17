@@ -35,8 +35,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
   String? _error;
 
   Future<void> _openContact(Uri uri) async {
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened && mounted) {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Android can throw when no installed app handles the link.
+    }
+    if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No app could open this contact.')),
       );
@@ -336,7 +340,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                                 if (!phoneOnly ||
                                     lead.consentGrantedAtIst != null)
                                   OutlinedButton.icon(
-                                    onPressed: contactBlocked
+                                    onPressed:
+                                        contactBlocked ||
+                                            lead.consentGrantedAtIst == null
                                         ? null
                                         : () => _openContact(
                                             Uri.https(

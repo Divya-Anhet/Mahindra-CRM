@@ -2,12 +2,14 @@
 
 namespace App\Services;
 
+use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AutoStand;
 use App\Models\Lead;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class OperationsReport
 {
@@ -18,6 +20,13 @@ class OperationsReport
             if (isset($filters[$field])) {
                 $leads->where($field, $filters[$field]);
             }
+        }
+        if (isset($filters['reached_status'])) {
+            $status = $filters['reached_status'];
+            $leads->where(fn (Builder $query) => $query->where('status', $status)
+                ->orWhereHas('statusHistory', fn (Builder $history) => $history->where('action', 'lead.status')
+                    ->where(fn (Builder $event) => $event->where('before_json->status', $status)
+                        ->orWhere('after_json->status', $status))));
         }
         if (isset($filters['referral'])) {
             if ($filters['referral'] === 'yes') {
@@ -57,6 +66,28 @@ class OperationsReport
         }
 
         return $drivePeriod ? $leads : $this->within($leads, 'created_at', $filters);
+    }
+
+    public function funnelStages(Builder $leads): array
+    {
+        $current = (clone $leads)->select('leads.id as lead_id', 'leads.status as stage')->toBase();
+        $history = DB::table('audit_logs')
+            ->where('record_type', 'leads')
+            ->where('action', 'lead.status')
+            ->whereIn('record_id', (clone $leads)->select('leads.id'));
+
+        // UNION keeps each lead and stage pair once, even when a lead returns to a stage.
+        $stages = $current
+            ->union((clone $history)->selectRaw("record_id, JSON_UNQUOTE(JSON_EXTRACT(before_json, '$.status')) AS stage"))
+            ->union((clone $history)->selectRaw("record_id, JSON_UNQUOTE(JSON_EXTRACT(after_json, '$.status')) AS stage"));
+        $counts = DB::query()->fromSub($stages, 'lead_stages')
+            ->selectRaw('stage, COUNT(*) AS total')
+            ->groupBy('stage')
+            ->pluck('total', 'stage');
+
+        return collect(LeadStatus::cases())
+            ->mapWithKeys(fn (LeadStatus $status) => [$status->value => (int) ($counts[$status->value] ?? 0)])
+            ->all();
     }
 
     public function performance(array $filters): Builder

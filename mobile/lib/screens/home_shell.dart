@@ -74,10 +74,6 @@ class _HomeShellState extends State<HomeShell> {
   int _unreadNotifications = 0;
   bool _loadingUnread = false;
 
-  // Sign out state
-  bool _signingOut = false;
-  String? _profileError;
-
   @override
   void initState() {
     super.initState();
@@ -322,24 +318,14 @@ class _HomeShellState extends State<HomeShell> {
     _loadLeads(page: 1);
   }
 
-  Future<void> _signOut() async {
-    if (_signingOut) return;
-    setState(() {
-      _signingOut = true;
-      _profileError = null;
-    });
-
-    try {
-      await widget.api.signOut(widget.session.token);
-      if (!mounted) return;
-      widget.onSignedOut(null);
-    } on UdoApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _profileError = error.message;
-        _signingOut = false;
-      });
-    }
+  Future<void> _openProfile() async {
+    final signedOut = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            _ProfileScreen(api: widget.api, session: widget.session),
+      ),
+    );
+    if (mounted && signedOut == true) widget.onSignedOut(null);
   }
 
   @override
@@ -359,11 +345,6 @@ class _HomeShellState extends State<HomeShell> {
         icon: Icon(Icons.people_outline),
         selectedIcon: Icon(Icons.people),
         label: 'My leads',
-      ),
-      NavigationDestination(
-        icon: Icon(Icons.person_outline),
-        selectedIcon: Icon(Icons.person),
-        label: 'Profile',
       ),
     ];
 
@@ -401,7 +382,7 @@ class _HomeShellState extends State<HomeShell> {
             },
           ),
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: UdoTheme.space5),
+            padding: EdgeInsets.symmetric(horizontal: UdoTheme.space2),
             child: Center(
               child: Text(
                 'UDO',
@@ -412,6 +393,11 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
             ),
+          ),
+          IconButton(
+            tooltip: 'Profile',
+            icon: const Icon(Icons.account_circle_outlined),
+            onPressed: _openProfile,
           ),
         ],
       ),
@@ -425,7 +411,6 @@ class _HomeShellState extends State<HomeShell> {
                 _buildDashboardTab(),
                 _buildVisitsTab(),
                 _buildLeadsTab(),
-                _buildProfileTab(),
               ],
             ),
           ),
@@ -1073,57 +1058,118 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
   }
+}
 
-  Widget _buildProfileTab() {
+class _ProfileScreen extends StatefulWidget {
+  const _ProfileScreen({required this.api, required this.session});
+
+  final UdoApi api;
+  final StaffSession session;
+
+  @override
+  State<_ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<_ProfileScreen> {
+  bool _signingOut = false;
+  String? _profileError;
+
+  Future<void> _signOut() async {
+    if (_signingOut) return;
+    setState(() {
+      _signingOut = true;
+      _profileError = null;
+    });
+
+    try {
+      await widget.api.signOut(widget.session.token);
+      if (mounted) Navigator.of(context).pop(true);
+    } on UdoApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _profileError = error.message;
+        _signingOut = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final session = widget.session;
 
-    return ListView(
-      padding: const EdgeInsets.all(UdoTheme.space4),
-      children: [
-        _DashboardHeader(title: session.name, icon: Icons.person_outline),
-        const SizedBox(height: UdoTheme.space3),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(UdoTheme.space4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const _DashboardTileIcon(icon: Icons.badge_outlined),
-                  title: const Text('Role'),
-                  subtitle: Text(
-                    session.role == 'admin' ? 'Admin / manager' : 'Salesperson',
+    return PopScope(
+      canPop: !_signingOut,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Profile')),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: ListView(
+                padding: const EdgeInsets.all(UdoTheme.space4),
+                children: [
+                  _DashboardHeader(
+                    title: session.name,
+                    icon: Icons.person_outline,
                   ),
-                ),
-                const Divider(height: 1, color: UdoTheme.line),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const _DashboardTileIcon(icon: Icons.phone_outlined),
-                  title: const Text('Mobile number'),
-                  subtitle: Text(session.mobile),
-                ),
-                const SizedBox(height: UdoTheme.space5),
-                if (_profileError != null) ...[
-                  UdoNotice(_profileError!, isError: true),
-                  const SizedBox(height: UdoTheme.space4),
+                  const SizedBox(height: UdoTheme.space3),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(UdoTheme.space4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const _DashboardTileIcon(
+                              icon: Icons.badge_outlined,
+                            ),
+                            title: const Text('Role'),
+                            subtitle: Text(
+                              session.role == 'admin'
+                                  ? 'Admin / manager'
+                                  : 'Salesperson',
+                            ),
+                          ),
+                          const Divider(height: 1, color: UdoTheme.line),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const _DashboardTileIcon(
+                              icon: Icons.phone_outlined,
+                            ),
+                            title: const Text('Mobile number'),
+                            subtitle: Text(session.mobile),
+                          ),
+                          const SizedBox(height: UdoTheme.space5),
+                          if (_profileError != null) ...[
+                            UdoNotice(_profileError!, isError: true),
+                            const SizedBox(height: UdoTheme.space4),
+                          ],
+                          OutlinedButton.icon(
+                            onPressed: _signingOut ? null : _signOut,
+                            icon: _signingOut
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.logout),
+                            label: Text(
+                              _signingOut ? 'Signing out…' : 'Sign out',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
-                OutlinedButton.icon(
-                  onPressed: _signingOut ? null : _signOut,
-                  icon: _signingOut
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.logout),
-                  label: Text(_signingOut ? 'Signing out…' : 'Sign out'),
-                ),
-              ],
+              ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

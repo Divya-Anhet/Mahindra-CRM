@@ -17,6 +17,7 @@ class OperationsReportRequest extends FormRequest
             'salesperson_id' => ['nullable', 'integer', 'exists:users,id'],
             'stand_id' => ['nullable', 'integer', 'exists:auto_stands,id'],
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
+            'reached_status' => ['nullable', Rule::enum(LeadStatus::class)],
             'test_drive_stage' => ['nullable', Rule::in(['requested', 'confirmed', 'scheduled', 'pending', 'attended'])],
             'drive_period' => ['nullable', 'boolean'],
             'purchase_interest' => ['nullable', Rule::in(['yes', 'no'])],
