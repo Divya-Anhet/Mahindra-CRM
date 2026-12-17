@@ -1,5 +1,16 @@
 # Mahindra UDO CRM — Final Independent End-to-End Compliance, Scope & Acceptance Audit
 
+## 17 December 2026 code and verification update
+
+The current verdict is in the [section-level compliance report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md). Earlier aggregate percentages are historical. Five implementation checkpoints (`ab77d9d`, `eef6b98`, `f03bfe8`, `68ffd8e`, `64314df`) passed focused regression and code review in the implementation session. No separate human review was recorded.
+
+- Mandatory gaps closed for unified tasks, purchase acknowledgement, negative-feedback alerts, geographic analysis and Dashboard metrics.
+- Isolated tests cover commercial events, referral rewards, finance routing, chatbots, bulk controls and classification. The existing out-of-window purchase acknowledgement template was verified approved in Meta. VAHAN remains externally blocked. Staging chatbot HTTP 404 follows its disabled flag.
+- FAQ/OpenAI retains its separately approved gate. OTP, FCM and showroom roles retain existing baseline gates. Reset and re-enrollment and Laravel Boost remain tooling. Both WhatsApp modes enforce consent and STOP.
+- Isolated MySQL passed 184 tests and 2,560 assertions without failures, errors or skips. Flutter analysis and all 25 widget tests passed. The staging APK launched in the emulator. The migration, backup and restore rehearsal preserved seeded historical task completion and remarks.
+- Staging deployment and authenticated API checks passed. Physical camera, editing, outdoor GPS and live C3b then C3c are still pending. Production-scale recovery still requires rehearsal. See the [acceptance report](STAGING_MANUAL_ACCEPTANCE_REPORT.md).
+
+
 ## 1. Executive Audit Verdict
 
 - **Audit Date**: 2026-12-17

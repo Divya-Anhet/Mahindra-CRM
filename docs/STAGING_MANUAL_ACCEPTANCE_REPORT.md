@@ -1,5 +1,15 @@
 # Mahindra CRM — EC2 Staging Manual Acceptance Report
 
+## 17 December 2026 release verification
+
+EC2 staging runs runtime checkpoint `64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91` with 39 migrations. The pre-migration backup is `/var/backups/mahindra-64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91.4ezpiLQP`. The initial HTTPS check assumed a loopback listener and triggered application-file rollback. The additive migration was retained. The successful retry backed up to `/var/backups/mahindra-64314dfc231d00e00fcc8c2ed0ad78d8c65f2d91.W4Lv0uFL` and used the bound HTTPS interface. Lead and history counts and the checked test-drive ratings were preserved. Nine WhatsApp task links were verified.
+
+- HTTPS login and existing QR form GETs returned HTTP 200. Authenticated `/api/v1/me`, `/api/v1/tasks` and `/api/v1/whatsapp-follow-ups` returned HTTP 200 through the deployed application. The short-lived smoke-test token was revoked.
+- PHP-FPM, Nginx, MySQL, the worker and scheduler timer reported active. No new live test submission or message was initiated.
+- Staging debug APK built and launched in the emulator. SHA-256 `9E8EA76C317F8A3DC1F1F6E8D109E1CF04AC68D53095A389E5C02399E7398570`.
+- The tester could not use a physical phone in this session. Remaining acceptance in order is physical camera OCR and editing, outdoor GPS and MySQL persistence, repeated No with one referral CTA in C3b, then live STOP suppression in C3c.
+
+
 Target environment: `https://13.204.201.20` (EC2 instance `i-0768efb8735b21ab0` in `ap-south-1`, database `cai_mahindra_udo_dev`)
 Deployed Git checkpoint: `54bd6c35e99687dba628332f802f904840017d4c` (`54bd6c3` on `Anees-Crm`; Phase 2 + Phase 3 + Phases A–E + 7-Phase Documented Gap Closure)
 Staging configuration: `UDO_WHATSAPP_DRIVER=cloud`, `UDO_WHATSAPP_DOCUMENTED_JOURNEY=true`, `UDO_CLIENT_WHATSAPP_JOURNEY=false`, `UDO_WHATSAPP_FEEDBACK_ALERT_BELOW=3`, `UDO_WHATSAPP_BULK_ENABLED=false`, `UDO_SLOT_STRATEGY=driver_picked`, `UDO_AUTH_MODE=local-password`, `UDO_LEAD_NUMBER_VISIBILITY=masked`.

@@ -1,5 +1,20 @@
 # CAI Mahindra UDO requirements traceability matrix
 
+## 17 December 2026 verification update
+
+| Requirement | Current evidence |
+| --- | --- |
+| §§5–6 unified tasks | `ab77d9d` links one CRM task per assigned WhatsApp task without losing historical records. Shared task editing, visibility, status, due dates, remarks and configured escalation are covered. |
+| §7 purchase Yes | `eef6b98` covers both journeys, open window, approved fallback, replay and STOP. |
+| §8 feedback | `f03bfe8` covers low ratings, high-rated negative text, positive feedback, staff scoping and replay. |
+| §13 geography | `68ffd8e` groups lead source by rounded GPS or manual location with existing report access and filters. |
+| §14 metrics | `64314df` counts canonical tasks and scopes drilldowns. Confirmed test-drive queries honor current consent. |
+| §2 VAHAN | Application safeguards and manual fallback tested. Authorized live provider still unavailable. |
+| §§9–12 conditional workflows | Controlled tests cover commercial events, referral rewards, finance routing, chatbots and bulk controls. Live use depends on approved configuration. |
+
+Runtime checkpoint `64314df` passed 184 Laravel tests, 2,560 assertions and 25 Flutter widget tests. Staging has 39 migrations and nine linked WhatsApp tasks. See the [updated compliance report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md).
+
+
 ## Final change requirements follow-up
 
 | ID | PDF | Implementation |

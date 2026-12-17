@@ -1,5 +1,32 @@
 # Mahindra UDO CRM — Final Project Requirements Compliance & Scope Audit Report
 
+## 17 December 2026 implementation and acceptance update
+
+This assessment supersedes the earlier completion percentages and staging revision below.
+
+| PDF section | Current assessment |
+| --- | --- |
+| 1 | E/T/B/R classification, Admin controls and history implemented. Broader transitions and Manager editing need approved policy. |
+| 2 | Stand and General QR, consent, OCR and editable fields implemented. Actual VAHAN lookup requires an authorized provider. |
+| 3 | Shared intake validation and driver, vehicle and purchase preferences implemented. |
+| 4 | APK manual capture and phone follow-up implemented and tested. |
+| 5 | Test-drive states and slot strategies implemented. D+1 and D+2 require configured timing and recipients. |
+| 6 | WhatsApp and regular tasks now share due dates, pending and delayed remarks, completion, filtering and escalation on web and Android. |
+| 7 | Both journeys record separate purchase, test-drive and finance answers. Purchase Yes sends the documented acknowledgement once per active consent. |
+| 8 | Low ratings or negative feedback alert the assigned Manager and existing Admin recipients. Feedback history is preserved. |
+| 9 | Booking, advance, order and purchase paths pass isolated tests. Live use requires approved event sources, wording and configuration. |
+| 10 | Referral capture and deduplication implemented. Live C3b remains open. |
+| 11 | Reward tracking implemented. Settlement requires approved amounts and eligibility. |
+| 12 | WhatsApp and website Sales and Service paths pass controlled tests. Staging chatbot returns 404 with its flag off and contacts unset. |
+| 13 | GPS capture, manual location, scoped geographic analytics and Auto Stand reports implemented. Physical GPS and persistence acceptance remain open. |
+| 14 | Overview counts eligible WhatsApp tasks and shares filters with task drilldowns. Metric definitions still require sign-off. |
+| 15 | Consent and STOP pass regression tests. Live C3c follows C3b. |
+| 16 | Open client policies remain configurable. See the detailed dependency rows below. |
+| 17 | The runtime release passed fresh and upgrade paths at 39 migrations. Existing task and feedback records were preserved. |
+
+Five confirmed application gaps were closed. The external VAHAN adapter still requires the authorized contract, endpoint, authentication, permitted fields, privacy terms and usage limits. Production also depends on commercial event ownership, finance and escalation recipients, chatbot contacts and copy, consent and templates, bulk policy, classification, referral rewards and metric definitions. These dependencies and live acceptance remain outside the completed implementation count.
+
+
 ## 1. Executive Summary
 
 - **Project Name**: CAI Mahindra UDO CRM (Laravel Web Portal, REST API v1, Public QR / Referral / Assistance Web & Chatbot Endpoints, WhatsApp Cloud API Automation, Flutter Android Salesperson APK)
