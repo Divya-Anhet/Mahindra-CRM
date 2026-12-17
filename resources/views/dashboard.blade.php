@@ -71,7 +71,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--purple" href="{{ route('admin.leads.index', ['test_drive_stage' => 'requested', ...\Illuminate\Support\Arr::except($leadDrilldownFilters, ['from'])]) }}">
+            <a class="kpi-card kpi-card--purple" href="{{ route('admin.leads.index', ['test_drive_stage' => 'requested', 'drive_period' => 1, ...$leadDrilldownFilters]) }}">
                 <span class="kpi-icon"><x-ui.icon name="stand" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Test Drive Requests</span>
@@ -98,8 +98,8 @@
                 </div>
             </a>
             @foreach([
-                ['test_drives_confirmed', 'Test Drives Confirmed', route('admin.leads.index', ['test_drive_stage' => 'confirmed', ...\Illuminate\Support\Arr::except($leadDrilldownFilters, ['from'])])],
-                ['test_drives_scheduled', 'Test Drives Scheduled', route('admin.leads.index', ['test_drive_stage' => 'scheduled', ...\Illuminate\Support\Arr::except($leadDrilldownFilters, ['from'])])],
+                ['test_drives_confirmed', 'Test Drives Confirmed', route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, ...$leadDrilldownFilters])],
+                ['test_drives_scheduled', 'Test Drives Scheduled', route('admin.leads.index', ['test_drive_stage' => 'scheduled', 'drive_period' => 1, ...$leadDrilldownFilters])],
                 ['vehicle_bookings', 'Total Bookings', route('admin.leads.index', ['classification' => 'B'])],
                 ['pending_tasks', 'Pending Follow-up Tasks', route('admin.tasks.index', ['status' => 'open', ...$leadDrilldownFilters])],
                 ['d1_tasks', 'D+1 Follow-ups', route('admin.tasks.index', ['status' => 'd1', ...$leadDrilldownFilters])],

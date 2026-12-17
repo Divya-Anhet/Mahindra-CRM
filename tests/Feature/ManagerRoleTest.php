@@ -224,6 +224,73 @@ class ManagerRoleTest extends TestCase
         $this->assertSame(1, substr_count($adminShow->getContent(), 'Referral and personal data'));
     }
 
+    public function test_linked_task_access_follows_current_lead_team_and_dashboard_filters_the_assignee(): void
+    {
+        $oldManager = $this->staff(StaffRole::Manager, '9876570041', 'Former manager');
+        $newManager = $this->staff(StaffRole::Manager, '9876570042', 'Current manager');
+        $oldSeller = $this->staff(StaffRole::Salesperson, '9876570043', 'Former seller', $oldManager->id);
+        $newSeller = $this->staff(StaffRole::Salesperson, '9876570044', 'Current seller', $newManager->id);
+        $admin = $this->staff(StaffRole::Admin, '9876570045', 'Admin');
+        $lead = $this->lead($oldSeller, '9876570046', 'Reassigned customer');
+        $entry = $lead->whatsappFollowUpTasks()->create([
+            'assigned_staff_id' => $oldSeller->id,
+            'purpose' => 'purchase_interest',
+        ]);
+        $task = app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+        $task->update(['due_at' => now()->subDays(3)]);
+        $lead->update(['salesperson_id' => $newSeller->id]);
+
+        $this->actingAs($oldSeller, 'sanctum')->getJson('/api/v1/tasks')
+            ->assertOk()->assertJsonPath('meta.total', 0);
+        $this->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed'])->assertNotFound();
+        $this->actingAs($oldManager, 'web')->get(route('admin.tasks.index'))->assertOk()
+            ->assertDontSee('Reassigned customer');
+        $this->patch(route('admin.tasks.update', $task), ['status' => 'completed'])->assertNotFound();
+        $this->actingAs($newManager, 'web')->get(route('admin.tasks.index'))->assertOk()
+            ->assertSee('Reassigned customer');
+
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+        $this->assertNull($task->fresh()->reminded_at);
+        $this->assertNull($task->fresh()->escalated_at);
+
+        $this->actingAs($admin, 'web');
+        foreach ([$oldSeller->id => 1, $newSeller->id => 0] as $sellerId => $expected) {
+            $filters = ['salesperson_id' => $sellerId];
+            $dashboard = $this->get(route('dashboard', $filters))->assertOk();
+            $this->assertSame($expected, $dashboard->viewData('stats')['pending_tasks']);
+            $list = $this->get(route('admin.tasks.index', [...$filters, 'status' => 'open']))->assertOk();
+            $this->assertSame($expected, $list->viewData('tasks')->total());
+        }
+        $this->actingAs($newManager, 'web')->patch(route('admin.tasks.update', $task), ['status' => 'completed'])
+            ->assertRedirect();
+        $this->assertSame('completed', $entry->fresh()->status);
+    }
+
+    public function test_test_drive_drilldown_filters_event_date_and_preserves_manager_scope(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-17 12:00', 'Asia/Kolkata'));
+        $manager = $this->staff(StaffRole::Manager, '9876570051', 'Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570052', 'Seller', $manager->id);
+        $other = $this->staff(StaffRole::Salesperson, '9876570053', 'Outside seller');
+        $beforeMidnight = CarbonImmutable::parse('2026-12-16 23:59', 'Asia/Kolkata')->utc();
+        $atMidnight = $beforeMidnight->addMinute();
+        foreach ([
+            [$seller, '9876570054', 'Drive in range', $atMidnight],
+            [$seller, '9876570055', 'Drive out of range', $beforeMidnight],
+            [$other, '9876570056', 'Outside team drive', $atMidnight],
+        ] as [$owner, $number, $name, $booked]) {
+            $lead = $this->lead($owner, $number, $name);
+            $lead->forceFill(['test_drive_response' => true, 'created_at' => $beforeMidnight])->save();
+            TestDrive::create(['lead_id' => $lead->id, 'booked_at' => $booked]);
+        }
+
+        $this->actingAs($manager, 'web');
+        $url = route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, 'from' => '2026-12-17']);
+        $overview = $this->get(route('dashboard', ['range' => 'today']))->assertOk()->assertSee($url);
+        $this->assertSame(1, $overview->viewData('stats')['test_drives_confirmed']);
+        $this->get($url)->assertOk()->assertSee('Drive in range')->assertDontSee('Drive out of range')->assertDontSee('Outside team drive');
+    }
+
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
     {
         config(['udo.follow_up_automation.minutes.new_lead' => 60]);

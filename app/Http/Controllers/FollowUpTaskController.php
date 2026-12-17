@@ -36,12 +36,8 @@ class FollowUpTaskController extends Controller
             ->when(isset($filters['classification']), fn ($leads) => $leads->where('classification', $filters['classification']));
         $tasks = FollowUpTask::with(['lead:id,name,anonymized_at', 'salesperson:id,name', 'manager:id,name'])
             ->whereHas('lead', $leadScope)
-            ->when($from, fn ($query) => $query->where(fn ($dated) => $dated->where('due_at', '>=', $from)
-                ->orWhere(fn ($unscheduled) => $unscheduled->whereNull('due_at')->where('created_at', '>=', $from))))
-            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('salesperson_id', $user->id))
-            ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
-                ->where('manager_id', $user->id)
-                ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
+            ->fromTaskDate($from)
+            ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
 
         match ($filters['status'] ?? null) {

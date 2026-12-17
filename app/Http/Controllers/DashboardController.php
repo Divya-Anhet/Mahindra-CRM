@@ -101,15 +101,12 @@ class DashboardController extends Controller
             ->count();
 
         $pendingTasks = FollowUpTask::open()
-            ->whereHas('lead', function ($query) use ($scopeLeads): void {
-                $scopeLeads($query)->whereNull('anonymized_at');
-            })
-            ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
-                ->where('manager_id', $actor->id)
-                ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
-            ->when($rangeStartUtc, fn ($query) => $query->where(fn ($dated) => $dated
-                ->where('due_at', '>=', $rangeStartUtc)
-                ->orWhere(fn ($unscheduled) => $unscheduled->whereNull('due_at')->where('created_at', '>=', $rangeStartUtc))));
+            ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at')
+                ->when($standId, fn ($lead) => $lead->where('stand_id', $standId))
+                ->when($classification, fn ($lead) => $lead->where('classification', $classification)))
+            ->visibleTo($actor)
+            ->when($salespersonId, fn ($query) => $query->where('salesperson_id', $salespersonId))
+            ->fromTaskDate($rangeStartUtc);
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 

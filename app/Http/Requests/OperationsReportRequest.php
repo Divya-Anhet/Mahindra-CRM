@@ -18,6 +18,7 @@ class OperationsReportRequest extends FormRequest
             'stand_id' => ['nullable', 'integer', 'exists:auto_stands,id'],
             'status' => ['nullable', Rule::enum(LeadStatus::class)],
             'test_drive_stage' => ['nullable', Rule::in(['requested', 'confirmed', 'scheduled', 'pending', 'attended'])],
+            'drive_period' => ['nullable', 'boolean'],
             'purchase_interest' => ['nullable', Rule::in(['yes', 'no'])],
             'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'source' => ['nullable', Rule::in(['qr', 'general_qr', 'manual', 'website', 'whatsapp', 'referral'])],

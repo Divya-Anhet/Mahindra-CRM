@@ -77,8 +77,10 @@ class WhatsAppCustomerJourney
             $journey->storeConsentScopedDecision($lead, $field, $answer);
             AuditLog::record(null, $lead, [$field => $previous], [$field => $answer], action: 'lead.customer_response');
             if ($field === 'purchase_interest' && $answer) {
-                $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
-                app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::PurchaseInterest);
+                $followUp = $journey->createFollowUp($lead, TemplateRegistry::PURCHASE_INTEREST);
+                if ($followUp->wasRecentlyCreated) {
+                    $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
+                }
                 $this->outbound->queuePurchaseInterestAcknowledgement($lead);
                 if ($lead->status === LeadStatus::WhatsappSent) {
                     $this->outbound->queueModelMenu($lead);

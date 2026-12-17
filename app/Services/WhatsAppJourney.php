@@ -26,25 +26,29 @@ class WhatsAppJourney
     public function recordDecision(Lead $lead, string $purpose, bool $answer): void
     {
         $this->storeConsentScopedDecision($lead, $purpose, $answer);
-        $renewal = $this->activeRenewal($lead);
-
         if ($answer) {
-            $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
-                ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
-                : $lead->salesperson_id;
-
-            $entry = WhatsAppFollowUpTask::firstOrCreate([
-                'lead_id' => $lead->id,
-                'purpose' => $purpose,
-                'journey_scope' => $renewal?->id ?? 0,
-            ], ['assigned_staff_id' => $assigneeId]);
-            app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+            $entry = $this->createFollowUp($lead, $purpose);
             if ($entry->wasRecentlyCreated) {
-                $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
+                $this->notifications->whatsappFollowUp($lead, $purpose, $entry->journey_scope, $entry->assigned_staff_id);
             }
         } else {
             $this->offerReferral($lead);
         }
+    }
+
+    public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask
+    {
+        $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
+            ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
+            : $lead->salesperson_id;
+        $entry = WhatsAppFollowUpTask::firstOrCreate([
+            'lead_id' => $lead->id,
+            'purpose' => $purpose,
+            'journey_scope' => $this->activeRenewal($lead)?->id ?? 0,
+        ], ['assigned_staff_id' => $assigneeId]);
+        app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+
+        return $entry;
     }
 
     public function currentDecision(Lead $lead, string $purpose): ?bool

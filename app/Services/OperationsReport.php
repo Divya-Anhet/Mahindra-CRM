@@ -29,7 +29,16 @@ class OperationsReport
         if (isset($filters['purchase_interest'])) {
             $leads->where('purchase_interest', $filters['purchase_interest'] === 'yes');
         }
-        if (isset($filters['test_drive_stage'])) {
+        $stage = $filters['test_drive_stage'] ?? null;
+        $drivePeriod = ! empty($filters['drive_period']) && in_array($stage, ['requested', 'confirmed', 'scheduled'], true);
+        if ($drivePeriod) {
+            if ($stage === 'confirmed') {
+                $leads->withConfirmedTestDriveInterest();
+            }
+            $leads->whereHas('testDrives', fn (Builder $drive) => $this->within($drive
+                ->when($stage === 'scheduled', fn (Builder $scheduled) => $scheduled->whereNotNull('date')->whereNotNull('showroom_id')),
+                $stage === 'requested' ? 'created_at' : 'booked_at', $filters));
+        } elseif ($stage !== null) {
             match ($filters['test_drive_stage']) {
                 'confirmed' => $leads->withConfirmedTestDriveInterest()->whereHas('testDrives'),
                 'requested' => $leads->whereHas('testDrives'),
@@ -47,7 +56,7 @@ class OperationsReport
             $leads->whereIn('salesperson_id', $filters['team_salesperson_ids'] ?: [-1]);
         }
 
-        return $this->within($leads, 'created_at', $filters);
+        return $drivePeriod ? $leads : $this->within($leads, 'created_at', $filters);
     }
 
     public function performance(array $filters): Builder

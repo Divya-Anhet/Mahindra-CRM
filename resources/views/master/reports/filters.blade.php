@@ -52,7 +52,10 @@
             <option value="{{ $stand->id }}" @selected((string) $stand->id === request('stand_id'))>{{ $stand->name }}</option>
         @endforeach
     </x-ui.select>
-    <x-ui.input name="from" label="From date (IST)" type="date" :value="request('from')" />
+    @if($isLeads && request()->boolean('drive_period'))
+        <input type="hidden" name="drive_period" value="1">
+    @endif
+    <x-ui.input name="from" :label="$isLeads && request()->boolean('drive_period') ? 'From test-drive date (IST)' : 'From date (IST)'" type="date" :value="request('from')" />
     <x-ui.input name="to" label="To date (IST)" type="date" :value="request('to')" />
     <div class="filter-actions">
         <a class="btn btn-outline" href="{{ $isLeads ? route('admin.leads.index') : route('admin.analytics') }}">Reset</a>

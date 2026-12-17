@@ -275,6 +275,14 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertTrue($lead->fresh()->purchase_interest);
         $this->assertNull($lead->fresh()->test_drive_response);
         $this->assertNull($lead->fresh()->finance_assistance);
+        $task = $lead->followUpTasks()->sole();
+        $this->assertSame($seller->id, $task->salesperson_id);
+        $this->assertNotNull($task->whatsapp_follow_up_task_id);
+        $this->assertDatabaseHas('staff_notifications', [
+            'user_id' => $seller->id,
+            'lead_id' => $lead->id,
+            'type' => $documented ? 'whatsapp_follow_up' : 'purchase_interest',
+        ]);
         $this->assertSame('opted_out', $handler->handle('interest-ack-stop', $lead->wa_number, 'text', ['text' => 'STOP']));
         $this->assertSame('ignored', $handler->handle('interest-ack-3', $lead->wa_number, 'button', $reply, $received));
         $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', 'purchase_interest_thanks')->count());
