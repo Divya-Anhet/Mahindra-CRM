@@ -128,6 +128,11 @@ class Lead extends Model
         return $this->hasMany(FollowUpTask::class);
     }
 
+    public function whatsappFollowUpTasks(): HasMany
+    {
+        return $this->hasMany(WhatsAppFollowUpTask::class, 'lead_id');
+    }
+
     public function testDrives(): HasMany
     {
         return $this->hasMany(TestDrive::class, 'lead_id');
@@ -159,6 +164,7 @@ class Lead extends Model
         return match ($this->source) {
             'manual' => 'Manual entry',
             'website' => 'Website sales enquiry',
+            'whatsapp' => 'WhatsApp chatbot',
             'general_qr' => 'General QR',
             'referral' => 'Referral',
             default => 'Visit QR',

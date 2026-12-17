@@ -17,32 +17,77 @@ class QrPlateScanController extends Controller
         $executable = config('udo.plate_ocr_executable');
         abort_unless(is_string($executable) && $executable !== '', 503, 'Plate scanning is unavailable. Enter the number manually.');
 
+        $photoPath = $request->file('photo')->getRealPath();
+        $plates = $this->runOcr($executable, $photoPath, '11');
+
+        if ($plates === null) {
+            return $this->unreadable();
+        }
+
+        // Preserve ambiguity rejection when primary sparse scan already saw multiple plate candidates.
+        if (count($plates) > 1) {
+            return $this->unreadable();
+        }
+
+        if ($plates === []) {
+            $plates = $this->runOcr($executable, $photoPath, '6');
+            if ($plates === null) {
+                return $this->unreadable();
+            }
+        }
+
+        if (count($plates) !== 1) {
+            return $this->unreadable();
+        }
+
+        return response()->json(['data' => ['registration_number' => reset($plates)]]);
+    }
+
+    /**
+     * @return list<string>|null Returns null if the OCR command itself exited unsuccessfully.
+     */
+    private function runOcr(string $executable, string $photoPath, string $psm): ?array
+    {
         try {
-            $result = Process::timeout(10)->run([
+            $result = Process::timeout(5)->run([
                 $executable,
-                $request->file('photo')->getRealPath(),
+                $photoPath,
                 'stdout',
-                '--psm', '11',
+                '--psm', $psm,
                 '-c', 'tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
             ]);
         } catch (ExceptionInterface|ProcessTimedOutException) {
             abort(503, 'Plate scanning is unavailable. Enter the number manually.');
         }
 
+        if (! $result->successful()) {
+            return null;
+        }
+
         $lines = preg_split('/\R/', strtoupper($result->output()), -1, PREG_SPLIT_NO_EMPTY);
-        $candidates = [];
+        $cleaned = [];
         foreach ($lines as $line) {
-            $candidates[] = preg_replace('/[^A-Z0-9]/', '', $line);
-        }
-        $candidates[] = implode('', $candidates);
-
-        $plates = array_unique(array_filter($candidates, fn (string $plate): bool => preg_match(
-            '/\A(?:[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})\z/', $plate
-        ) === 1));
-        if (! $result->successful() || count($plates) !== 1) {
-            return response()->json(['message' => 'A single registration number could not be read. Try a clearer photo or enter it manually.'], 422);
+            $normalized = preg_replace('/[^A-Z0-9]/', '', $line);
+            if ($normalized !== '') {
+                $cleaned[] = $normalized;
+            }
         }
 
-        return response()->json(['data' => ['registration_number' => reset($plates)]]);
+        $candidates = $cleaned;
+        $lineCount = count($cleaned);
+        for ($i = 0; $i < $lineCount - 1; $i++) {
+            $candidates[] = $cleaned[$i].$cleaned[$i + 1];
+        }
+        $candidates[] = implode('', $cleaned);
+
+        return array_values(array_unique(array_filter(
+            $candidates,
+            fn (string $plate): bool => preg_match('/\A(?:[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})\z/', $plate) === 1,
+        )));
+    }
+
+    private function unreadable(): JsonResponse
+    {
+        return response()->json(['message' => 'A single registration number could not be read. Try a clearer photo or enter it manually.'], 422);
     }
 }

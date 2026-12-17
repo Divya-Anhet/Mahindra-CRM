@@ -48,6 +48,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
         Route::apiResource('stands', AutoStandController::class)->only(['index', 'show'])->middleware('staff.access:view-stands');
 
         Route::middleware('staff.access:field-capture')->group(function () {
+            Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
+            Route::patch('tasks/{task}', [FollowUpTaskController::class, 'update'])->name('tasks.update');
             Route::get('whatsapp-follow-ups', [WhatsAppFollowUpTaskController::class, 'index'])->name('whatsapp-follow-ups.index');
             Route::post('whatsapp-follow-ups/{task}/complete', [WhatsAppFollowUpTaskController::class, 'complete'])
                 ->whereNumber('task')->name('whatsapp-follow-ups.complete');
@@ -62,6 +64,7 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('visits/{visit}/qr', [VisitQrController::class, 'show'])->name('visits.qr.show');
             Route::post('visits/{visit}/qr/revoke', [VisitQrController::class, 'revoke'])->name('visits.qr.revoke');
             Route::get('leads', [LeadController::class, 'index'])->name('leads.index');
+            Route::post('leads/plate-check', [LeadController::class, 'checkPlate'])->name('leads.plate-check');
             Route::post('leads', [LeadController::class, 'store'])->name('leads.store');
             Route::get('leads/{lead}', [LeadController::class, 'show'])->name('leads.show');
             Route::patch('leads/{lead}/location', [LeadController::class, 'updateLocation'])->name('leads.location.update');

@@ -12,12 +12,14 @@ class ManualLeadScreen extends StatefulWidget {
     required this.api,
     required this.token,
     required this.stands,
+    this.vehicleBrands = const [],
     this.lead,
   });
 
   final UdoApi api;
   final String token;
   final List<DashboardStandOption> stands;
+  final List<String> vehicleBrands;
   final LeadRecord? lead;
 
   @override
@@ -33,6 +35,11 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   late String? _location = widget.lead?.locationDescription;
   late int? _standId = widget.lead?.standId;
   late String _followUp = widget.lead?.phoneFollowUpStatus ?? 'pending';
+  static const _otherBrandValue = '__other__';
+  String _selectedBrandChoice = '';
+  String? _otherBrandText;
+  String? _duplicatePlateWarning;
+  String _lastCheckedPlate = '';
   bool _saving = false;
   String? _error;
 
@@ -69,6 +76,15 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   void initState() {
     super.initState();
     _details.addAll(widget.lead?.driverVehicleDetails ?? {});
+    final initialBrand = (_details['brand'] as String?)?.trim() ?? '';
+    if (widget.vehicleBrands.isNotEmpty && initialBrand.isNotEmpty) {
+      if (widget.vehicleBrands.contains(initialBrand)) {
+        _selectedBrandChoice = initialBrand;
+      } else {
+        _selectedBrandChoice = _otherBrandValue;
+        _otherBrandText = initialBrand;
+      }
+    }
   }
 
   String _newSubmissionKey() {
@@ -81,6 +97,33 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         .join();
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+
+  Future<void> _checkRegistrationPlate(String rawValue) async {
+    final normalized = rawValue.trim().toUpperCase().replaceAll(
+      RegExp(r'[\s-]+'),
+      '',
+    );
+    if (normalized.isEmpty) {
+      _lastCheckedPlate = '';
+      if (_duplicatePlateWarning != null && mounted) {
+        setState(() => _duplicatePlateWarning = null);
+      }
+      return;
+    }
+    if (normalized == _lastCheckedPlate) return;
+    _lastCheckedPlate = normalized;
+    final duplicate = await widget.api.checkDuplicateRegistrationNumber(
+      widget.token,
+      rawValue,
+      ignoreLeadId: widget.lead?.id,
+    );
+    if (!mounted || normalized != _lastCheckedPlate) return;
+    setState(() {
+      _duplicatePlateWarning = duplicate
+          ? 'Note: This registration number already appears on an existing enquiry. You can still save if another driver uses this vehicle.'
+          : null;
+    });
   }
 
   Future<void> _save() async {
@@ -152,6 +195,67 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
           DropdownMenuItem(value: option.key, child: Text(option.value)),
       ],
       onChanged: (value) => _details[field] = value == '' ? null : value,
+    );
+  }
+
+  Widget _brandField() {
+    if (widget.vehicleBrands.isEmpty) {
+      return _field('brand', 'Current vehicle brand');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: UdoTheme.space3,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _selectedBrandChoice,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Current vehicle brand'),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('Select a brand')),
+            for (final brand in widget.vehicleBrands)
+              DropdownMenuItem(value: brand, child: Text(brand)),
+            const DropdownMenuItem(
+              value: _otherBrandValue,
+              child: Text('Other (specify)'),
+            ),
+          ],
+          onChanged: (value) {
+            setState(() {
+              _selectedBrandChoice = value ?? '';
+              if (_selectedBrandChoice == _otherBrandValue) {
+                final text = _otherBrandText?.trim() ?? '';
+                _details['brand'] = text.isEmpty ? null : text;
+              } else {
+                _details['brand'] = _selectedBrandChoice.isEmpty
+                    ? null
+                    : _selectedBrandChoice;
+              }
+            });
+          },
+          onSaved: (value) {
+            final choice = value ?? '';
+            if (choice != _otherBrandValue) {
+              _details['brand'] = choice.isEmpty ? null : choice;
+            }
+          },
+        ),
+        if (_selectedBrandChoice == _otherBrandValue)
+          TextFormField(
+            initialValue: _otherBrandText,
+            decoration: const InputDecoration(
+              labelText: 'Specify vehicle brand',
+              counterText: '',
+            ),
+            maxLength: 100,
+            textInputAction: TextInputAction.next,
+            onChanged: (value) => _otherBrandText = value,
+            onSaved: (value) {
+              final text = value?.trim() ?? '';
+              _details['brand'] = text.isEmpty ? null : text;
+            },
+          ),
+      ],
     );
   }
 
@@ -284,11 +388,35 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                       ),
                     ]),
                     _section('Existing vehicle', [
-                      _field(
-                        'registration_number',
-                        'Vehicle registration number',
+                      Focus(
+                        onFocusChange: (hasFocus) {
+                          if (!hasFocus) {
+                            _checkRegistrationPlate(
+                              (_details['registration_number'] as String?) ??
+                                  '',
+                            );
+                          }
+                        },
+                        child: TextFormField(
+                          initialValue: _details['registration_number']
+                              ?.toString(),
+                          decoration: const InputDecoration(
+                            labelText: 'Vehicle registration number',
+                          ),
+                          textInputAction: TextInputAction.next,
+                          onChanged: (value) =>
+                              _details['registration_number'] = value.trim(),
+                          onSaved: (value) {
+                            final text = value?.trim() ?? '';
+                            _details['registration_number'] = text.isEmpty
+                                ? null
+                                : text;
+                          },
+                        ),
                       ),
-                      _field('brand', 'Current vehicle brand'),
+                      if (_duplicatePlateWarning != null)
+                        UdoNotice(_duplicatePlateWarning!),
+                      _brandField(),
                       _field(
                         'vehicle_age',
                         'Existing vehicle age (years)',

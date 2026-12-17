@@ -42,9 +42,22 @@ class OperationsNotifications
         );
     }
 
-    public function whatsappFollowUp(Lead $lead, string $purpose, int $journeyScope = 0): void
+    public function financeRecipient(): ?User
     {
-        if ($lead->salesperson_id === null) {
+        $id = filter_var(config('udo.finance_recipient_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false) {
+            return null;
+        }
+
+        return User::where('active', true)
+            ->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin])
+            ->find($id);
+    }
+
+    public function whatsappFollowUp(Lead $lead, string $purpose, int $journeyScope = 0, ?int $recipientId = null): void
+    {
+        $recipient = $recipientId ?? $lead->salesperson_id;
+        if ($recipient === null || ! User::whereKey($recipient)->where('active', true)->exists()) {
             return;
         }
 
@@ -54,14 +67,44 @@ class OperationsNotifications
             'finance_assistance' => 'Finance follow-up requested',
         };
         $key = "whatsapp_follow_up:{$purpose}:{$lead->id}";
-        $this->write($lead->salesperson_id, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
+        $this->write($recipient, 'whatsapp_follow_up', $subject, $journeyScope === 0 ? $key : "{$key}:{$journeyScope}", $lead->id);
     }
 
     public function lowTestDriveRating(Lead $lead, TestDrive $drive): void
     {
-        foreach ($this->activeAdminIds() as $id) {
+        $recipients = $this->activeAdminIds();
+        $managerId = $lead->salesperson?->manager_id;
+        if ($managerId !== null && User::where('active', true)->whereIn('role', [StaffRole::Manager, StaffRole::Admin])->whereKey($managerId)->exists()) {
+            $recipients = $recipients->push($managerId);
+        }
+
+        foreach ($recipients->filter()->unique() as $id) {
             $this->write($id, 'low_test_drive_rating', 'Low test drive rating', "low_test_drive_rating:{$drive->id}", $lead->id, $drive->id);
         }
+    }
+
+    public function customerResponse(Lead $lead, ?int $recipient, string $type, string $subject, string $key, ?int $driveId = null): void
+    {
+        if ($recipient !== null && User::whereKey($recipient)->where('active', true)->exists()) {
+            $this->write($recipient, $type, $subject, "{$type}:{$key}", $lead->id, $driveId);
+        }
+    }
+
+    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject): void
+    {
+        $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
+    }
+
+    public function serviceCallback(User $assignee, string $channel, string $eventKey, ?Lead $lead = null): void
+    {
+        if (! $assignee->active) {
+            return;
+        }
+
+        $subject = $channel === 'whatsapp'
+            ? 'Service callback requested via WhatsApp'
+            : 'Service callback requested via website';
+        $this->write($assignee->id, 'service_callback', $subject, $eventKey, $lead?->id);
     }
 
     /** @return Collection<int, int> */
@@ -70,8 +113,20 @@ class OperationsNotifications
         return User::where('role', StaffRole::Admin)->where('active', true)->pluck('id');
     }
 
-    private function write(int $userId, string $type, string $subject, string $key, int $leadId, ?int $driveId = null): void
+    private function write(int $userId, string $type, string $subject, string $key, ?int $leadId = null, ?int $driveId = null): void
     {
+        if ($driveId !== null && in_array($type, ['low_test_drive_rating', 'test_drive_feedback_alert'], true)) {
+            $alreadyAlerted = StaffNotification::where('user_id', $userId)
+                ->where(fn ($query) => $query
+                    ->where(fn ($byDrive) => $byDrive->where('test_drive_id', $driveId)
+                        ->whereIn('type', ['low_test_drive_rating', 'test_drive_feedback_alert']))
+                    ->orWhereIn('event_key', ["low_test_drive_rating:{$driveId}", "test_drive_feedback_alert:drive:{$driveId}"]))
+                ->exists();
+            if ($alreadyAlerted) {
+                return;
+            }
+        }
+
         $notification = StaffNotification::firstOrCreate(['user_id' => $userId, 'event_key' => $key], [
             'type' => $type, 'subject' => $subject, 'lead_id' => $leadId, 'test_drive_id' => $driveId,
         ]);

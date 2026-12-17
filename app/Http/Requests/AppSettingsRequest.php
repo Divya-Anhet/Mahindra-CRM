@@ -30,6 +30,22 @@ class AppSettingsRequest extends FormRequest
             }
         }
 
+        if ($this->has('vehicle_brands') && is_string($this->input('vehicle_brands'))) {
+            $rawBrands = trim($this->input('vehicle_brands'));
+            if ($rawBrands === '') {
+                $updates['vehicle_brands'] = null;
+            } else {
+                $decoded = json_decode($rawBrands, true);
+                $items = json_last_error() === JSON_ERROR_NONE && is_array($decoded)
+                    ? $decoded
+                    : explode(',', $rawBrands);
+                $updates['vehicle_brands'] = array_values(array_unique(array_filter(
+                    array_map(static fn ($v): string => is_string($v) ? trim($v) : '', $items),
+                    static fn (string $v): bool => $v !== '',
+                )));
+            }
+        }
+
         if ($this->has('templates') && is_array($this->input('templates')) && ! $this->has('template_map')) {
             $map = [];
             foreach ($this->input('templates') as $logical => $entry) {
@@ -63,6 +79,8 @@ class AppSettingsRequest extends FormRequest
             'bonus_test_drive_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
             'bonus_purchase_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:9999999999.99'],
             'retention_days' => ['nullable', 'integer', 'between:1,36500'],
+            'vehicle_brands' => ['nullable', 'array'],
+            'vehicle_brands.*' => ['required', 'string', 'max:100'],
         ];
     }
 

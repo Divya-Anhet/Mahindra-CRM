@@ -31,7 +31,7 @@ class AppSettingsController extends Controller
 
         $settings = DB::transaction(function () use ($request, $validated): AppSetting {
             $settings = AppSetting::lockForUpdate()->firstOrCreate(['id' => AppSetting::ID]);
-            $fields = ['whatsapp_waba_ids', 'template_map', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days'];
+            $fields = ['whatsapp_waba_ids', 'template_map', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands'];
             $before = $settings->only($fields);
             $settings->fill($validated)->fill(['updated_by' => $request->user()->id])->save();
 

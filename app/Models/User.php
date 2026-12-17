@@ -13,9 +13,9 @@ class User extends Authenticatable
 {
     use HasApiTokens;
 
-    public const SESSION_FIELDS = ['mobile', 'role', 'showroom_id', 'active', 'password'];
+    public const SESSION_FIELDS = ['mobile', 'role', 'showroom_id', 'manager_id', 'active', 'password'];
 
-    protected $fillable = ['name', 'mobile', 'role', 'showroom_id', 'active', 'password'];
+    protected $fillable = ['name', 'mobile', 'role', 'showroom_id', 'manager_id', 'active', 'password'];
 
     protected $hidden = ['password'];
 
@@ -27,6 +27,16 @@ class User extends Authenticatable
     public function showroom(): BelongsTo
     {
         return $this->belongsTo(Showroom::class);
+    }
+
+    public function manager(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'manager_id');
+    }
+
+    public function teamMembers(): HasMany
+    {
+        return $this->hasMany(self::class, 'manager_id');
     }
 
     public function auditLogs(): HasMany
@@ -69,6 +79,7 @@ class User extends Authenticatable
         return [
             'role' => $this->role->value,
             'showroom_id' => $this->showroom_id,
+            'manager_id' => $this->manager_id,
             'active' => $this->active,
         ];
     }

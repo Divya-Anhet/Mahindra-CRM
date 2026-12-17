@@ -179,6 +179,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                         api: widget.api,
                         token: widget.token,
                         stands: dashboard.stands,
+                        vehicleBrands: dashboard.vehicleBrands,
                         lead: _lead,
                       ),
                     ),

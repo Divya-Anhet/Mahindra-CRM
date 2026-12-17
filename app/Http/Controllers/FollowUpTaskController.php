@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\StaffRole;
 use App\Http\Requests\FollowUpTaskRequest;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\User;
+use App\Models\WhatsAppFollowUpTask;
 use App\Services\FollowUpTasks;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -15,7 +17,10 @@ class FollowUpTaskController extends Controller
 {
     public function index(Request $request)
     {
-        $admin = $request->user()->can('view-all-leads-reports');
+        $user = $request->user();
+        $isAdmin = $user->can('view-all-leads-reports');
+        $isManager = $user->role === StaffRole::Manager;
+        $teamIds = $isManager ? $user->teamMembers()->pluck('id')->all() : null;
         $filters = $request->validate([
             'status' => ['nullable', Rule::in([...FollowUpTask::STATUSES, 'open', 'overdue', 'today', 'd1', 'd2', 'escalated'])],
             'salesperson_id' => ['nullable', 'integer', 'min:1'],
@@ -23,8 +28,11 @@ class FollowUpTaskController extends Controller
         $today = CarbonImmutable::today('Asia/Kolkata');
         $tasks = FollowUpTask::with(['lead:id,name,anonymized_at', 'salesperson:id,name', 'manager:id,name'])
             ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
-            ->when(! $admin, fn ($query) => $query->where('salesperson_id', $request->user()->id))
-            ->when($admin && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
+            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('salesperson_id', $user->id))
+            ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
+                ->where('manager_id', $user->id)
+                ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
+            ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
 
         match ($filters['status'] ?? null) {
             'open' => $tasks->open(),
@@ -45,9 +53,37 @@ class FollowUpTaskController extends Controller
             ]);
         }
 
+        $whatsappQuery = WhatsAppFollowUpTask::with(['lead:id,name,anonymized_at', 'assignedStaff:id,name'])
+            ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
+            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
+            ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));
+
+        match ($filters['status'] ?? null) {
+            'open', 'pending' => $whatsappQuery->where('status', 'pending'),
+            'completed' => $whatsappQuery->where('status', 'completed'),
+            null => null,
+            default => $whatsappQuery->whereRaw('1 = 0'),
+        };
+
+        $whatsappTasks = $whatsappQuery
+            ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
+            ->orderByDesc('id')
+            ->paginate(20, ['*'], 'wa_page')
+            ->withQueryString();
+
+        $salespeopleQuery = $isManager
+            ? User::where('manager_id', $user->id)
+            : User::whereIn('id', FollowUpTask::select('salesperson_id')
+                ->pluck('salesperson_id')
+                ->merge(WhatsAppFollowUpTask::whereNotNull('assigned_staff_id')->pluck('assigned_staff_id'))
+                ->unique()
+                ->all());
+
         return view('master.tasks.index', [
             'tasks' => $page,
-            'salespeople' => User::whereIn('id', FollowUpTask::select('salesperson_id'))->orderBy('name')->get(['id', 'name']),
+            'whatsappTasks' => $whatsappTasks,
+            'salespeople' => $salespeopleQuery->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -67,5 +103,12 @@ class FollowUpTaskController extends Controller
         return $request->routeIs('api.*')
             ? response()->json(['data' => $updated])
             : back()->with('success', 'Follow-up task updated.');
+    }
+
+    public function completeWhatsApp(Request $request, int $task, FollowUpTasks $tasks)
+    {
+        $tasks->completeWhatsAppTask($task, $request->user(), allowAdmin: true);
+
+        return back()->with('success', 'WhatsApp follow-up marked completed.');
     }
 }

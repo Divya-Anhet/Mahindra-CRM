@@ -115,6 +115,85 @@
                 </form>
             @endif
 
+            @can('view-team-leads-reports')
+                @if($lead->salesperson && $lead->anonymized_at === null)
+                    <h2 style="margin-block-start: var(--s5);">Assign follow-up task</h2>
+                    <form method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">
+                        @csrf
+                        <x-ui.input name="subject" label="Task" maxlength="120" required />
+                        <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
+                        <x-ui.select name="test_drive_id" label="Test drive">
+                            <option value="">General follow-up</option>
+                            @foreach($lead->testDrives as $drive)
+                                <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <x-ui.select name="manager_id" label="Escalation recipient">
+                            <option value="">Unassigned</option>
+                            @foreach($taskManagers as $manager)
+                                <option value="{{ $manager->id }}">{{ $manager->name }}</option>
+                            @endforeach
+                        </x-ui.select>
+                        <button class="btn btn-outline" type="submit">Assign task</button>
+                    </form>
+                @endif
+
+                @if($lead->followUpTasks->isNotEmpty() || $lead->whatsappFollowUpTasks->isNotEmpty())
+                    <h2 style="margin-block-start: var(--s5);">Follow-up tasks</h2>
+                    <ul>
+                        @foreach($lead->followUpTasks as $task)
+                            <li>
+                                {{ $task->subject }} — {{ ucfirst($task->status) }}
+                                (Due {{ \App\Support\DisplayTime::format($task->due_at) }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
+                            </li>
+                        @endforeach
+                        @foreach($lead->whatsappFollowUpTasks as $waTask)
+                            <li>
+                                WhatsApp: {{ $waTask->purposeLabel() }} — {{ ucfirst($waTask->status) }}
+                                ({{ $waTask->assignedStaff?->name ?? 'Unassigned' }})
+                                @if($waTask->status === 'pending' && $lead->anonymized_at === null)
+                                    <form method="POST" action="{{ route('admin.whatsapp-follow-ups.complete', $waTask->id) }}" style="display:inline-block; margin-inline-start: 8px;" data-busy-label="Completing…">
+                                        @csrf
+                                        <button class="btn btn-outline" type="submit">Mark complete</button>
+                                    </form>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            @endcan
+
+            @can('manage-master-data')
+                <h2 style="margin-block-start: var(--s5);">Referral and personal data</h2>
+                @if($lead->referrer)
+                    <p>Referred by <a href="{{ route('admin.leads.show', $lead->referrer) }}">{{ $lead->referrer->name }}</a></p>
+                @endif
+                <p><a href="{{ route('admin.referrals.tree', ['lead_id' => $lead->id]) }}">View referrals from this lead</a></p>
+                <p><a href="{{ route('admin.leads.export', $lead) }}">Download lead data</a></p>
+                @if($lead->anonymized_at === null)
+                    <form method="POST" action="{{ route('admin.leads.correct', $lead) }}">
+                        @csrf
+                        @method('PATCH')
+                        <x-ui.input name="name" label="Correct driver name" :value="$lead->name" maxlength="150" required />
+                        <button class="btn btn-outline" type="submit">Save corrected name</button>
+                    </form>
+                    <form method="POST" action="{{ route('admin.leads.anonymize', $lead) }}" style="margin-block-start: var(--s4);">
+                        @csrf
+                        <label class="checkbox-row">
+                            <input type="checkbox" name="confirmed" value="1" required>
+                            I verified the erasure request and understand the driver’s contact details will be removed.
+                        </label>
+                        <button class="btn btn-outline" type="submit">Anonymize lead</button>
+                    </form>
+                @endif
+                @if($lead->consents->whereNull('withdrawn_at')->isNotEmpty())
+                    <form method="POST" action="{{ route('admin.leads.withdraw-consent', $lead) }}" style="margin-top: var(--s5);" data-busy-label="Withdrawing…">
+                        @csrf
+                        <x-ui.input name="reason" label="Consent withdrawal reason" placeholder="admin_opt_out" maxlength="150" required />
+                        <button class="btn btn-outline" type="submit">Withdraw consent &amp; suppress</button>
+                    </form>
+                @endif
+            @endcan
         </section>
 
         @canany(['view-all-leads-reports', 'manage-master-data'])
@@ -214,42 +293,43 @@
             @endif
 
             <h2 id="test-drive-history" style="margin-block: var(--s5) var(--s3);">Test-drive history</h2>
-            @if($lead->testDrives->isNotEmpty())
-                <div class="table-responsive">
-                    <table class="resource-table" aria-labelledby="test-drive-history">
-                        <thead><tr><th scope="col">Showroom and slot</th><th scope="col">Assigned staff</th><th scope="col">Attendance</th><th scope="col">Recorder</th></tr></thead>
-                        <tbody>
-                            @foreach($lead->testDrives as $drive)
-                                <tr>
-                                    <td data-label="Showroom and slot">
-                                        <div>
-                                            {{ $drive->showroom?->name ?? 'Pending showroom' }}
-                                            <br><small>{{ $drive->date ? $drive->date->format('d M Y').' · '.$drive->time_slot : 'Pending slot' }}</small>
-                                        </div>
-                                    </td>
-                                    <td data-label="Assigned staff">{{ $drive->assignedStaff?->name ?? 'Unassigned' }}</td>
-                                    <td data-label="Attendance">{{ match ($drive->attendance) {
-                                        'attended' => 'Attended',
-                                        'no_show' => 'No show',
-                                        default => 'Pending',
-                                    } }}</td>
-                                    <td data-label="Recorder">
-                                        {{ $drive->recordedBy?->name ?? '—' }}
-                                        @if($drive->customer_rating !== null)
-                                            <p>Customer rating {{ $drive->customer_rating }} / 5</p>
+            <div class="table-responsive">
+                <table class="resource-table" aria-labelledby="test-drive-history">
+                    <thead><tr><th scope="col">Showroom and slot</th><th scope="col">Assigned staff</th><th scope="col">Attendance</th><th scope="col">Recorder</th></tr></thead>
+                    <tbody>
+                        @forelse($lead->testDrives as $drive)
+                            <tr>
+                                <td data-label="Showroom and slot">
+                                    <div>
+                                        {{ $drive->showroom?->name ?? 'Pending showroom' }}
+                                        <br><small>{{ $drive->date ? $drive->date->format('d M Y').' · '.$drive->time_slot : 'Pending slot' }}</small>
+                                    </div>
+                                </td>
+                                <td data-label="Assigned staff">{{ $drive->assignedStaff?->name ?? 'Unassigned' }}</td>
+                                <td data-label="Attendance">{{ match ($drive->attendance) {
+                                    'attended' => 'Attended',
+                                    'no_show' => 'No show',
+                                    default => 'Pending',
+                                } }}</td>
+                                <td data-label="Recorder">
+                                    {{ $drive->recordedBy?->name ?? '—' }}
+                                    @if(($driveFeedback = $feedbackByDrive[$drive->id] ?? null) !== null)
+                                        @if($driveFeedback['rating'] !== null)
+                                            <p>Customer rating {{ $driveFeedback['rating'] }} / 5</p>
                                         @endif
-                                        @if($drive->customer_feedback)
-                                            <p>{{ $drive->customer_feedback }}</p>
+                                        @if($driveFeedback['comment'])
+                                            <p>{{ $driveFeedback['comment'] }}</p>
                                         @endif
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-            @else
-                <p class="lead-detail__empty">No test drives yet.</p>
-            @endif
+                                        <p><small>{{ $driveFeedback['timestamp_known'] ? \App\Support\DisplayTime::format($driveFeedback['feedback_at']) : 'Recorded time unavailable' }}@if(! $driveFeedback['timestamp_known'] && $driveFeedback['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($driveFeedback['recorded_at']) }}@endif</small></p>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4" class="empty-cell"><x-ui.empty-state>No test drives yet.</x-ui.empty-state></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
 
             <h2 style="margin-block: var(--s5) var(--s3);">Message log</h2>
             @if($lead->messageLogs->isNotEmpty())

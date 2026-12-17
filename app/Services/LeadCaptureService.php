@@ -180,6 +180,11 @@ class LeadCaptureService
         return $this->capturePhoneEnquiry($assignee, $input, 'website');
     }
 
+    public function captureChatSalesEnquiry(User $assignee, array $input): Lead
+    {
+        return $this->capturePhoneEnquiry($assignee, $input, 'whatsapp');
+    }
+
     private function capturePhoneEnquiry(User $assignee, array $input, string $source, ?User $actor = null): Lead
     {
         $number = MobileNumber::normalizeDriver($input['wa_number']);

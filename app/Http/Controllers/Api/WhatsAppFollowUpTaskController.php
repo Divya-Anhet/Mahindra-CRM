@@ -3,13 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\AuditLog;
-use App\Models\Lead;
 use App\Models\WhatsAppFollowUpTask;
+use App\Services\FollowUpTasks;
+use App\Services\OperationsNotifications;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
-use Illuminate\Support\Facades\DB;
 
 class WhatsAppFollowUpTaskController extends Controller
 {
@@ -21,17 +20,9 @@ class WhatsAppFollowUpTaskController extends Controller
         return JsonResource::collection($tasks);
     }
 
-    public function complete(Request $request, int $task)
+    public function complete(Request $request, int $task, FollowUpTasks $tasks)
     {
-        DB::transaction(function () use ($request, $task): void {
-            $entry = $this->assignedTasks($request)->lockForUpdate()->findOrFail($task);
-            if ($entry->status === 'completed') {
-                return;
-            }
-
-            $entry->update(['status' => 'completed']);
-            AuditLog::record($request->user(), $entry, ['status' => 'pending'], ['status' => 'completed'], action: 'follow_up.completed');
-        }, 3);
+        $tasks->completeWhatsAppTask($task, $request->user(), allowAdmin: false);
 
         return response()->noContent();
     }
@@ -39,8 +30,20 @@ class WhatsAppFollowUpTaskController extends Controller
     private function assignedTasks(Request $request): Builder
     {
         $userId = $request->user()->id;
+        $isFinanceRecipient = app(OperationsNotifications::class)->financeRecipient()?->id === $userId;
 
         return WhatsAppFollowUpTask::where('assigned_staff_id', $userId)
-            ->whereIn('lead_id', Lead::where('salesperson_id', $userId)->whereNull('anonymized_at')->select('id'));
+            ->whereHas('lead', function (Builder $lead) use ($userId, $isFinanceRecipient): void {
+                $lead->whereNull('anonymized_at');
+                if (! $isFinanceRecipient) {
+                    $lead->where('salesperson_id', $userId);
+                }
+            })
+            ->when(
+                $isFinanceRecipient,
+                fn (Builder $query) => $query->where(fn (Builder $scoped) => $scoped
+                    ->where('purpose', 'finance_assistance')
+                    ->orWhereHas('lead', fn (Builder $lead) => $lead->where('salesperson_id', $userId))),
+            );
     }
 }

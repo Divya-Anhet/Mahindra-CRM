@@ -56,6 +56,12 @@
             </div>
             <x-ui.input name="retention_days" label="Inactive lead retention (days)" :value="$settings->retention_days"
                 type="number" min="1" max="36500" help="Enter the approved period. Records are reviewed before a retention run." />
+            <x-ui.input
+                name="vehicle_brands"
+                label="Existing vehicle brands (dropdown options)"
+                :value="implode(', ', $settings->vehicle_brands ?? [])"
+                help="Comma-separated list of existing three-wheeler brands. Leave blank to use free-text input; unlisted values remain supported."
+            />
             <div class="actions">
                 <button class="btn" type="submit">Save settings</button>
             </div>

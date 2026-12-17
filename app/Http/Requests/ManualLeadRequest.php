@@ -9,6 +9,11 @@ use Illuminate\Validation\Rule;
 
 class ManualLeadRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $this->merge(LeadIntakeFields::normalizeInput($this->all()));
+    }
+
     public function rules(): array
     {
         if ($this->isMethod('PATCH')) {

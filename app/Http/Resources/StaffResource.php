@@ -15,6 +15,7 @@ class StaffResource extends JsonResource
             'mobile' => $this->mobile,
             'role' => $this->role->value,
             'showroom_id' => $this->showroom_id,
+            'manager_id' => $this->manager_id,
             'active' => $this->active,
         ];
     }

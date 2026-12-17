@@ -17,7 +17,7 @@ class StaffController extends Controller
 {
     public function index(Request $request)
     {
-        $users = User::with('showroom')->orderBy('name')->orderBy('id')->paginate(20);
+        $users = User::with(['showroom', 'manager:id,name'])->orderBy('name')->orderBy('id')->paginate(20);
 
         return $request->routeIs('api.*')
             ? StaffResource::collection($users)
@@ -39,6 +39,11 @@ class StaffController extends Controller
         return view('master.users.form', [
             'user' => $user,
             'showrooms' => Showroom::orderBy('name')->get(['id', 'name', 'active']),
+            'managers' => User::where('active', true)
+                ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
+                ->when($user->exists, fn ($query) => $query->whereKeyNot($user->id))
+                ->orderBy('name')
+                ->get(['id', 'name', 'role']),
             'roles' => StaffRole::assignable(),
             'localPasswords' => StaffAuthentication::localPasswordsEnabled(),
         ]);

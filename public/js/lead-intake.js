@@ -26,6 +26,22 @@ document.querySelectorAll('[data-lead-location]').forEach((location) => {
     });
 });
 
+document.querySelectorAll('[data-brand-select]').forEach((group) => {
+    const select = group.querySelector('select');
+    const otherWrap = group.querySelector('[data-brand-other]');
+    if (!select || !otherWrap) return;
+    const otherInput = otherWrap.querySelector('input');
+    const sync = () => {
+        const isOther = select.value === '__other__';
+        otherWrap.hidden = !isOther;
+        if (otherInput) {
+            otherInput.disabled = !isOther;
+        }
+    };
+    select.addEventListener('change', sync);
+    sync();
+});
+
 document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
     const form = scan.closest('form');
     const photo = scan.querySelector('input[type=file]');
@@ -54,6 +70,7 @@ document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
                 return;
             }
             form.elements['driver_vehicle_details[registration_number]'].value = result.data.registration_number;
+            form.elements['driver_vehicle_details[registration_number]'].dispatchEvent(new Event('change', { bubbles: true }));
             status.textContent = 'Plate read. Please check the registration number.';
         } catch {
             status.textContent = 'Could not read the plate. Enter the registration number manually.';
@@ -61,4 +78,48 @@ document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
             button.disabled = false;
         }
     });
+});
+
+document.querySelectorAll('[data-plate-check]').forEach((box) => {
+    const form = box.closest('form');
+    const regInput = form?.elements['driver_vehicle_details[registration_number]'];
+    const notice = box.querySelector('[role="status"]');
+    if (!regInput || !notice) return;
+    let lastChecked = '';
+    const checkPlate = async () => {
+        const value = regInput.value.trim();
+        if (value === '') {
+            lastChecked = '';
+            notice.textContent = '';
+            notice.hidden = true;
+            return;
+        }
+        const normalized = value.toUpperCase().replace(/[\s-]+/g, '');
+        if (normalized === lastChecked) return;
+        lastChecked = normalized;
+        try {
+            const data = new FormData();
+            data.append('registration_number', value);
+            data.append('_token', form.elements._token.value);
+            const response = await fetch(box.dataset.plateCheck, {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+                body: data,
+            });
+            if (!response.ok) return;
+            const payload = await response.json();
+            if (payload?.data?.duplicate) {
+                notice.textContent = 'Note: This registration number already appears on an existing enquiry. You can still submit if another driver uses this vehicle.';
+                notice.hidden = false;
+            } else {
+                notice.textContent = '';
+                notice.hidden = true;
+            }
+        } catch {
+            // Non-blocking warning must never prevent registration.
+        }
+    };
+    regInput.addEventListener('blur', checkPlate);
+    regInput.addEventListener('change', checkPlate);
 });

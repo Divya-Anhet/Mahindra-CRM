@@ -324,10 +324,14 @@ class ClientChangeRequirementsTest extends TestCase
         $this->grantConsent($lead);
         AppSetting::singleton()->update(['template_map' => ['decline_thanks' => ['name' => 'test_decline_thanks', 'language' => 'en']]]);
         $this->recordSent($lead, 'purchase_interest_question', 'initial');
+        $this->recordSent($lead, 'test_drive_question', 'catalog_sent', 'wamid.drive-question');
         $handler = app(InboundMessageHandler::class);
 
         $this->assertSame('purchase_interest_recorded', $handler->handle('interest-declined', $lead->wa_number, 'button', ['button_id' => 'purchase_interest:no']));
-        $this->assertSame('test_drive_declined', $handler->handle('drive-declined', $lead->wa_number, 'button', ['button_id' => 'test_drive_no']));
+        $this->assertSame('test_drive_declined', $handler->handle('drive-declined', $lead->wa_number, 'button', [
+            'button_id' => 'test_drive_no',
+            'reply_to' => 'wamid.drive-question',
+        ]));
         $lead->refresh();
         $this->assertFalse($lead->purchase_interest);
         $this->assertFalse($lead->test_drive_response);
@@ -451,10 +455,11 @@ class ClientChangeRequirementsTest extends TestCase
         ]);
     }
 
-    private function recordSent(Lead $lead, string $template, string $key): void
+    private function recordSent(Lead $lead, string $template, string $key, ?string $providerId = null): void
     {
         $lead->messageLogs()->create([
             'direction' => 'out', 'message_type' => 'template', 'template_name' => $template,
+            'provider_id' => $providerId,
             'status' => 'sent', 'sent_at' => now('UTC'), 'transition_key' => $key,
             'payload_redacted' => ['logical_template' => $template],
         ]);
