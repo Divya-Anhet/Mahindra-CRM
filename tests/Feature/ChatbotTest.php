@@ -186,6 +186,8 @@ class ChatbotTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
         $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560022']);
         $this->assertDatabaseCount('consents', 0);
+        $this->actingAs($serviceAssignee, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertSee('tel:+919876560022');
     }
 
     public function test_unknown_whatsapp_stop_creates_suppression_and_blocks_subsequent_chatbot_messages(): void
@@ -321,19 +323,30 @@ class ChatbotTest extends TestCase
         $this->assertSame($sales->id, $salesLead->salesperson_id);
         $this->assertDatabaseMissing('consents', ['lead_id' => $salesLead->id]);
 
-        $this->postJson(route('public.assistance.chat'), [
+        $callback = [
             'action' => 'submit_service_callback',
             'name' => 'Service Caller',
             'wa_number' => '9876560053',
             'submission_key' => (string) Str::uuid(),
             'phone_contact_requested' => 1,
-        ])->assertOk();
+        ];
+        $this->postJson(route('public.assistance.chat'), [...$callback, 'wa_number' => '123'])
+            ->assertUnprocessable()->assertJsonValidationErrors('wa_number');
+        $this->postJson(route('public.assistance.chat'), $callback)->assertOk();
+        $this->postJson(route('public.assistance.chat'), $callback)->assertOk();
 
         $notification = StaffNotification::where('user_id', $serviceAdmin->id)->where('type', 'service_callback')->sole();
         $this->assertNull($notification->lead_id);
+        $this->assertNotSame('+919876560053', $notification->getRawOriginal('callback_phone'));
+        $this->assertArrayNotHasKey('callback_phone', $notification->toArray());
         $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
         $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560053']);
         $this->assertDatabaseCount('consents', 0);
+        $this->actingAs($serviceAdmin, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertSee('tel:+919876560053');
+        $otherAdmin = $this->staff(StaffRole::Admin, '9876560055', 'Unassigned Admin');
+        $this->actingAs($otherAdmin, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertDontSee('+919876560053');
     }
 
     private function staff(StaffRole $role, string $number, string $name): User

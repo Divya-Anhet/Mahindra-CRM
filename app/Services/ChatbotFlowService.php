@@ -6,7 +6,6 @@ use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Lead;
-use App\Models\StaffNotification;
 use App\Models\Suppression;
 use App\Models\User;
 use App\Support\MobileNumber;
@@ -14,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class ChatbotFlowService
@@ -161,7 +161,10 @@ class ChatbotFlowService
         $assignee = $this->serviceAssignee();
         abort_if($assignee === null, 503, 'Service callbacks are temporarily unavailable.');
 
-        $number = MobileNumber::normalizeDriver((string) $input['wa_number']);
+        $number = MobileNumber::normalizeDriver($existingLead?->wa_number ?? ($input['wa_number'] ?? null));
+        if ($number === null) {
+            throw ValidationException::withMessages(['wa_number' => 'Enter a valid Indian mobile number.']);
+        }
         $hash = MobileNumber::hashForSuppression($number);
         if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return ['outcome' => 'acknowledged'];
@@ -170,16 +173,13 @@ class ChatbotFlowService
         $key = 'service_callback:'.hash('sha256', (string) $input['submission_key']);
 
         DB::transaction(function () use ($assignee, $channel, $existingLead, $input, $key, $number): void {
-            $lead = $existingLead ?? Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
-            $subject = $channel === 'whatsapp'
-                ? 'Service callback requested via WhatsApp'
-                : 'Service callback requested via website';
-            $before = StaffNotification::where('user_id', $assignee->id)->where('event_key', $key)->exists();
-            if ($before) {
+            $lead = Lead::where('wa_number', $number)->whereNull('anonymized_at')->lockForUpdate()->first();
+            if (($existingLead !== null && $lead?->id !== $existingLead->id)
+                || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()
+                || ! $this->notifications->serviceCallback($assignee, $channel, $key, $number, $lead)) {
                 return;
             }
 
-            $this->notifications->serviceCallback($assignee, $channel, $key, $lead);
             AuditLog::record(null, $lead ?? $assignee, null, [
                 'channel' => $channel,
                 'lead_id' => $lead?->id,
@@ -283,6 +283,9 @@ class ChatbotFlowService
                 Cache::forget($stateKey);
 
                 return 'chat_service_unconfigured';
+            }
+            if (! MobileNumber::isValidDriver($normalizedNumber)) {
+                return 'ignored';
             }
 
             Cache::put($stateKey, ['step' => 'awaiting_service_name'], now('UTC')->addMinutes(30));
