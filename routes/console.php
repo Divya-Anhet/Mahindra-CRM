@@ -37,6 +37,9 @@ Artisan::command('udo:preflight-whatsapp-rollback', function (): int {
 Schedule::call(fn () => app(DeliveryStatuses::class)->reconcilePending())
     ->name('udo-whatsapp-receipts')->everyMinute()->withoutOverlapping();
 
+Schedule::call(fn () => app(OutboundMessageService::class)->resumeCommercialMessages())
+    ->name('udo-whatsapp-commercial-mappings')->everyMinute()->withoutOverlapping();
+
 Schedule::call(function (): void {
     $outbound = app(OutboundMessageService::class);
     $outbound->resumeApprovedFirstContacts();

@@ -88,7 +88,8 @@ class SendWhatsAppMessageJob implements ShouldQueue
             return;
         }
 
-        if ($log->provider_id !== null || $log->status !== 'queued' || $log->error_code === TemplateRegistry::APPROVAL_PENDING) {
+        if ($log->provider_id !== null || $log->status !== 'queued'
+            || in_array($log->error_code, [TemplateRegistry::APPROVAL_PENDING, OutboundMessageService::COMMERCIAL_MAPPING_PENDING], true)) {
             return;
         }
         if (data_get($log->payload_redacted, 'catalog_dispatch_authorized') === true) {
@@ -103,6 +104,18 @@ class SendWhatsAppMessageJob implements ShouldQueue
         }
 
         $lead = $log->lead;
+        if (data_get($log->payload_redacted, 'commercial') === true) {
+            if (! $lead->consents()->whereKey(data_get($log->payload_redacted, 'consent_id'))->whereNull('withdrawn_at')->exists()) {
+                $log->update(['status' => 'failed', 'error_code' => 'commercial_consent_ended']);
+
+                return;
+            }
+            if (! $outbound->commercialEnabled((string) data_get($log->payload_redacted, 'logical_template'))) {
+                $log->update(['error_code' => OutboundMessageService::COMMERCIAL_MAPPING_PENDING]);
+
+                return;
+            }
+        }
 
         // Re-check consent, suppression, and lead status at job execution time.
         $blockedReason = $outbound->canSendToLead($lead);

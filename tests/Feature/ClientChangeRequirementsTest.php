@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Models\VehicleModel;
 use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
+use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
 use App\Support\MobileNumber;
@@ -265,6 +266,48 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertNotNull($lead->fresh()->order_confirmed_at);
         $this->assertSame(LeadStatus::New, $lead->fresh()->status);
         $this->assertDatabaseHas('audit_logs', ['record_id' => $lead->id, 'actor_id' => $admin->id, 'action' => 'lead.order_confirmed']);
+    }
+
+    public function test_commercial_events_resume_once_after_mapping_without_replaying_disabled_events(): void
+    {
+        Queue::fake();
+        $admin = $this->staff(StaffRole::Admin, '9876543172');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543173');
+        $lead = $this->lead($seller, '9876543174');
+        $this->grantConsent($lead);
+        $historical = $this->lead($seller, '9876543175');
+        $this->grantConsent($historical);
+        config(['udo.order_status_source' => 'staff', 'udo.client_whatsapp_journey' => false]);
+        $settings = AppSetting::singleton();
+        $settings->update(['template_map' => []]);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/v1/admin/leads/{$historical->id}/order-status", ['event' => 'order_confirmed'])->assertOk();
+        config(['udo.client_whatsapp_journey' => true]);
+
+        $url = "/api/v1/admin/leads/{$lead->id}/order-status";
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $this->postJson($url, ['event' => 'order_confirmed'])->assertOk();
+        $original = $lead->fresh()->advance_payment_received_at->toIso8601String();
+        $this->assertSame(2, $lead->messageLogs()->where('error_code', OutboundMessageService::COMMERCIAL_MAPPING_PENDING)->count());
+
+        $settings->update(['template_map' => [
+            'advance_payment_received' => ['name' => 'advance_notice', 'language' => 'en'],
+            'order_confirmed' => ['name' => 'order_notice', 'language' => 'en'],
+        ]]);
+        $this->travel(1)->minutes();
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $outbound = app(OutboundMessageService::class);
+        $outbound->resumeCommercialMessages();
+        $outbound->resumeCommercialMessages();
+
+        $this->assertSame($original, $lead->fresh()->advance_payment_received_at->toIso8601String());
+        $this->assertSame(['advance_notice', 'order_notice'], $lead->messageLogs()->whereNull('error_code')->orderBy('template_name')->pluck('template_name')->all());
+        $this->assertFalse($historical->messageLogs()->exists());
+        foreach ($lead->messageLogs()->get() as $message) {
+            app()->call([(new SendWhatsAppMessageJob($message->id))->withFakeQueueInteractions(), 'handle']);
+            app()->call([(new SendWhatsAppMessageJob($message->id))->withFakeQueueInteractions(), 'handle']);
+        }
+        $this->assertCount(2, app(WhatsAppGateway::class)->sent());
     }
 
     #[TestWith([true, false])]
