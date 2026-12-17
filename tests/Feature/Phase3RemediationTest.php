@@ -17,6 +17,7 @@ use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\Visit;
 use App\Models\WhatsAppCampaign;
+use App\Services\LeadStateMachine;
 use App\Services\WhatsApp\WhatsAppSendResult;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use Mockery;
 use Tests\TestCase;
 
@@ -410,6 +412,66 @@ class Phase3RemediationTest extends TestCase
         $this->get(route('admin.test-drives.index', ['booked_date' => '2026-12-11']))
             ->assertOk()->assertSee('Test Drive Booked Date (IST)')
             ->assertSee('value="2026-12-11"', false);
+    }
+
+    public function test_web_funnel_counts_each_recorded_stage_once_and_drills_into_the_same_team_leads(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876545071', 'Funnel Admin');
+        $manager = $this->staff(StaffRole::Manager, '9876545072', 'Funnel Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876545073', 'Team Seller');
+        $seller->update(['manager_id' => $manager->id]);
+        $other = $this->staff(StaffRole::Salesperson, '9876545074', 'Other Seller');
+        $stand = AutoStand::create(['name' => 'Funnel Stand', 'locality' => 'Central', 'auto_count' => 2, 'active' => true]);
+        $created = CarbonImmutable::parse('2026-12-10 18:30:00', 'UTC');
+        $completed = $this->lead($seller, '9876545075', 'Rescheduled Buyer', $stand->id, source: 'qr', createdAt: $created);
+        $declined = $this->lead($seller, '9876545076', 'Declined Buyer', $stand->id, source: 'qr', createdAt: $created);
+        $legacy = $this->lead($seller, '9876545077', 'Legacy Catalog Buyer', $stand->id, source: 'qr', createdAt: $created);
+        $legacy->update(['status' => LeadStatus::CatalogSent]);
+        $outOfScope = $this->lead($other, '9876545078', 'Other Team Buyer', $stand->id, source: 'qr', createdAt: $created);
+        $outOfScope->update(['status' => LeadStatus::NoShow]);
+        $old = $this->lead($seller, '9876545079', 'Earlier Buyer', $stand->id, source: 'qr', createdAt: $created->subSecond());
+        $old->update(['status' => LeadStatus::NoShow]);
+
+        $state = app(LeadStateMachine::class);
+        foreach ([$completed, $declined] as $lead) {
+            foreach ([LeadStatus::WhatsappSent, LeadStatus::ModelSelected, LeadStatus::CatalogSent] as $stage) {
+                $state->transition($lead, $stage);
+            }
+        }
+        foreach ([
+            LeadStatus::TestDriveRequested, LeadStatus::TestDriveScheduled, LeadStatus::NoShow,
+            LeadStatus::TestDriveScheduled, LeadStatus::NoShow,
+            LeadStatus::TestDriveScheduled, LeadStatus::TestDriveCompleted,
+        ] as $stage) {
+            $state->transition($completed, $stage);
+        }
+        $state->transition($declined, LeadStatus::TestDriveDeclined);
+        $state->transition($declined, LeadStatus::Lost);
+
+        $filters = ['from' => '2026-12-11', 'to' => '2026-12-11', 'stand_id' => $stand->id];
+        $this->actingAs($manager, 'web');
+        $analytics = $this->get(route('admin.analytics', $filters))->assertOk()
+            ->assertSee('3 leads in scope')->assertSee('1 of 3 leads')
+            ->assertSee(route('admin.leads.index', [...$filters, 'reached_status' => 'no_show']));
+        $counts = $analytics->viewData('counts');
+        foreach ([
+            'model_selected' => 2, 'catalog_sent' => 3, 'test_drive_requested' => 1,
+            'test_drive_declined' => 1, 'no_show' => 1, 'test_drive_completed' => 1,
+            'test_drive_scheduled' => 1, 'purchased' => 0,
+        ] as $stage => $count) {
+            $this->assertSame($count, $counts[$stage], $stage);
+        }
+        $this->get(route('admin.leads.index', [...$filters, 'reached_status' => 'no_show']))->assertOk()
+            ->assertSee('Rescheduled Buyer')->assertDontSee('Other Team Buyer')->assertDontSee('Earlier Buyer')
+            ->assertViewHas('leads', fn ($leads) => $leads->total() === 1);
+        $this->get(route('admin.leads.index', [...$filters, 'status' => 'no_show']))->assertOk()
+            ->assertViewHas('leads', fn ($leads) => $leads->total() === 0);
+        $this->get(route('admin.leads.index', [...$filters, 'reached_status' => 'catalog_sent']))->assertOk()
+            ->assertViewHas('leads', fn ($leads) => $leads->total() === 3);
+
+        Sanctum::actingAs($admin);
+        $this->getJson(route('api.v1.admin.funnel', [...$filters, 'salesperson_id' => $seller->id]))
+            ->assertOk()->assertJsonPath('data.no_show', 0)->assertJsonPath('data.catalog_sent', 1);
     }
 
     private function fakeQueueJob(SendWhatsAppMessageJob $job): object

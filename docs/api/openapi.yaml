@@ -548,7 +548,10 @@ paths:
   /leads/{id}:
     get:
       summary: Get scoped lead detail
-      description: Returns 404 when a salesperson requests another salesperson's lead.
+      description: >-
+        Returns scoped lead detail. The assigned salesperson receives the full contact number for
+        an eligible lead. Closed, anonymized, opted-out, and suppressed leads retain masking.
+        Manual and website leads can be available for phone follow-up without WhatsApp consent.
       parameters:
         - $ref: '#/components/parameters/ResourceId'
       responses:

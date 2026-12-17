@@ -7,6 +7,7 @@ import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_map_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -382,7 +383,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Dashboard'), findsOneWidget);
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();
 
     expect(find.text('Field Staff'), findsOneWidget);
@@ -410,7 +411,7 @@ void main() {
       expect(find.text('Dashboard'), findsOneWidget);
       expect(find.byType(TextFormField), findsNothing);
 
-      await tester.tap(find.text('Profile'));
+      await tester.tap(find.byTooltip('Profile'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
@@ -878,6 +879,65 @@ void main() {
     },
   );
 
+  testWidgets('opens the dialer and WhatsApp for a consented lead', (
+    tester,
+  ) async {
+    final urls = <String>[];
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'launch');
+      urls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final lead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Contactable driver',
+      'source': 'qr',
+      'wa_number': '+919000000010',
+      'consent_granted_at_ist': '06 Dec 2026, 5:00 PM IST',
+    });
+    final api = FakeUdoApi()..updatedLead = lead;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LeadDetailScreen(
+          lead: lead,
+          api: api,
+          token: 'test-token',
+          pollInterval: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('+919000000010'), findsOneWidget);
+    await tester.ensureVisible(find.text('Call'));
+    await tester.tap(find.text('Call'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Open WhatsApp'));
+    await tester.tap(find.text('Open WhatsApp'));
+    await tester.pumpAndSettle();
+    expect(urls, ['tel:+919000000010', 'https://wa.me/919000000010']);
+
+    api.updatedLead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Phone follow-up driver',
+      'source': 'manual',
+      'wa_number': '+919000000010',
+    });
+    await tester.tap(find.byTooltip('Refresh lead'));
+    await tester.pumpAndSettle();
+    expect(find.text('Open WhatsApp'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Call'))
+          .onPressed,
+      isNotNull,
+    );
+  });
+
   testWidgets('disables contact with lost leads without a withdrawal date', (
     tester,
   ) async {
@@ -1089,10 +1149,16 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     await _signInAsTestStaff(tester, FakeUdoApi());
+    final navigation = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(
+      navigation.destinations.map(
+        (item) => (item as NavigationDestination).label,
+      ),
+      ['Dashboard', 'Visits', 'My leads'],
+    );
     for (final (tab, label) in [
       ('Visits', 'Marathahalli Auto Stand'),
       ('My leads', 'Ramesh Driver'),
-      ('Profile', 'Mobile number'),
     ]) {
       final destination = find.descendant(
         of: find.byType(NavigationBar),
@@ -1103,6 +1169,22 @@ void main() {
       expect(find.text(label).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    final profile = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byTooltip('Profile'),
+    );
+    expect(
+      tester.getCenter(profile).dx,
+      greaterThan(tester.getCenter(find.byTooltip('Notifications')).dx),
+    );
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.text('Mobile number').hitTestable(), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Ramesh Driver').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('normalizes 10-digit Indian mobile inputs and rejects invalid ones', () {

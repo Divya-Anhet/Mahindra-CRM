@@ -27,10 +27,11 @@
             <option value="yes" @selected(request('referral') === 'yes')>Referral leads</option>
             <option value="no" @selected(request('referral') === 'no')>Non-referral leads</option>
         </x-ui.select>
-        <x-ui.select name="status" label="Lead status">
+        @php($stageField = request()->filled('reached_status') ? 'reached_status' : 'status')
+        <x-ui.select :name="$stageField" :label="$stageField === 'reached_status' ? 'Stage reached' : 'Lead status'">
             <option value="">All statuses</option>
             @foreach(\App\Enums\LeadStatus::cases() as $status)
-                <option value="{{ $status->value }}" @selected(request('status') === $status->value)>{{ ucfirst(str_replace('_', ' ', $status->value)) }}</option>
+                <option value="{{ $status->value }}" @selected(request($stageField) === $status->value)>{{ $status->label() }}</option>
             @endforeach
         </x-ui.select>
     @endif
