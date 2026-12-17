@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\Lead;
+use App\Models\StaffNotification;
+use App\Models\User;
 use App\Support\WhatsAppJourneySchema;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\Artisan;
@@ -15,6 +17,31 @@ use Tests\TestCase;
 class WhatsAppJourneyMigrationTest extends TestCase
 {
     use DatabaseMigrations;
+
+    public function test_callback_phone_migration_preserves_notifications_and_refuses_to_drop_callback_data(): void
+    {
+        $migration = require database_path('migrations/2026_12_17_000200_add_callback_phone_to_staff_notifications.php');
+        $staff = User::create(['name' => 'Service Staff', 'mobile' => '+919876540981', 'role' => 'admin', 'active' => true]);
+        $migration->down();
+        $historical = StaffNotification::create([
+            'user_id' => $staff->id, 'type' => 'service_callback',
+            'subject' => 'Historical service callback', 'event_key' => 'old-callback', 'read_at' => now('UTC'),
+        ]);
+        $migration->up();
+        $migration->up();
+        $this->assertSame($historical->read_at->format('Y-m-d H:i:s'), $historical->fresh()->read_at->format('Y-m-d H:i:s'));
+        $this->assertNull($historical->fresh()->callback_phone);
+        $historical->update(['callback_phone' => '+919876540982']);
+        try {
+            $migration->down();
+            $this->fail('Rollback must preserve callback contacts.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Callback contact records must be preserved', $exception->getMessage());
+            $this->assertSame('+919876540982', $historical->fresh()->callback_phone);
+        } finally {
+            $historical->update(['callback_phone' => null]);
+        }
+    }
 
     #[TestWith([1])]
     #[TestWith([2])]
