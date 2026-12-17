@@ -280,6 +280,43 @@ class DocumentedGapClosureTest extends TestCase
             ->assertSee('Coimbatore Auto Stand');
     }
 
+    public function test_plate_scan_dimension_cap_temp_cleanup_and_rate_limit(): void
+    {
+        config(['udo.plate_ocr_executable' => 'test-tesseract']);
+        $seller = $this->staff(StaffRole::Salesperson, '+919870001106');
+        $issued = app(QrTokenService::class)->issueGeneral($seller);
+        $url = route('public.qr.plate', $issued['token']);
+
+        // Dimensions above 6000px must be rejected cleanly before GD pixel decoding.
+        $this->post($url, [
+            'photo' => UploadedFile::fake()->image('oversized.png', 6001, 1),
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('photo');
+
+        // Valid oversized camera dimensions (2400x1600) downscale cleanly without leaving temp files behind.
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jrWQAAAAASUVORK5CYII=');
+        Process::fake(fn () => Process::result(output: "TN 09 CD 5678\n"));
+        $this->post($url, [
+            'photo' => UploadedFile::fake()->image('camera.jpg', 2400, 1600),
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.registration_number', 'TN09CD5678');
+
+        $this->assertSame([], glob(sys_get_temp_dir().DIRECTORY_SEPARATOR.'udo_ocr_*') ?: []);
+
+        // Dedicated OCR route throttle allows 12 scans/min per QR token and rejects the 13th.
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $this->post($url, [
+                'photo' => UploadedFile::fake()->createWithContent("scan-{$attempt}.png", $png),
+            ], ['Accept' => 'application/json'])->assertOk();
+        }
+
+        $this->post($url, [
+            'photo' => UploadedFile::fake()->createWithContent('scan-limit.png', $png),
+        ], ['Accept' => 'application/json'])->assertTooManyRequests();
+    }
+
     public function test_non_blocking_duplicate_plate_warning_and_all_plan_lead_filters(): void
     {
         $admin = $this->staff(StaffRole::Admin, '+919870001201');

@@ -207,6 +207,15 @@ Staging configuration: `UDO_WHATSAPP_DRIVER=cloud`, `UDO_WHATSAPP_DOCUMENTED_JOU
   - **Fresh Active Visit QR (`qr_id=54`, `Visit #9` Suresh, `HTTPS 200`, expires `2026-12-17 23:59:59 IST`)**: `https://13.204.201.20/p/q/h-YQty0o55n1KN1yFHTFX5hRrdmr515UDuivwxx8OKE` (`active_lead=false`, `active_suppression=false` for `+918080811780`).
   - Pending hands-on phone execution: **(1)** Real smartphone camera vehicle plate OCR retest, **(2)** Real smartphone outdoor GPS latitude/longitude capture + MySQL persistence, **(3)** Scenario C3b (`No` x3 + 1 referral CTA + referral link check on `+918080811780`), and **(4)** Scenario C3c (`STOP` opt-out & global suppression).
 
+## Independent Focused Review Hardening (Over `c23edea` / `a0c9cb1`, `2026-12-17`)
+
+- **Confirmed Findings Resolved**:
+  - **GD Memory & Downscale Order (`QrPlateScanRequest`, `QrPlateScanController`)**: Tightened dimension validation to `6000x6000`, added `MAX_GD_PIXELS = 25_000_000` decode guard, freed uploaded byte buffers before transform, and reordered GD preprocessing to downscale (`MAX_WORKING_DIMENSION = 2200`) *before* `imagerotate()` with white fill background.
+  - **Bounded OCR Runtime & Public Throttle (`QrPlateScanController`, `AppServiceProvider`, `routes/web.php`)**: Enforced `TOTAL_OCR_BUDGET_SECONDS = 10.0` monotonic deadline across fallback Tesseract passes and added dedicated `throttle:qr-plate-scan` (`15/min` IP, `12/min` QR token).
+  - **Stale GPS Cache Window (`public/js/lead-intake.js`)**: Tightened Stage-2 network fallback `maximumAge` from `300000` ms (`5 min`) to `60000` ms (`60 s`).
+  - **Reproducible Infrastructure Docs (`docs/client-change-rollout.md`)**: Documented Nginx `client_max_body_size 16m;`, PHP extensions `gd` + `exif`, and PHP `upload_max_filesize = 16M` / `post_max_size = 16M` / `memory_limit = 256M`.
+- **Verification**: Full Laravel suite passed **`175 tests, 2,460 assertions`** (`0` failures/skips) on isolated MySQL `127.0.0.1:33337`, `migrate:fresh` `38/38`, `udo:preflight-whatsapp-rollback`, `pint --dirty`, `php -l`, `node --check`, and `git diff --check`.
+
 ## Review Observation Resolution & Deferred Re-enrollment Live Verification
 
 - Fixed locally during feedback stabilization: `WhatsAppCustomerJourney::wasSent()` and `activePrompt()` now scope outbound prompts strictly to the active consent / `staging_reenrollment` renewal (`consent_id`, `staging_consent_id`, `renewed:{id}:*`, and `sent_at >= granted_at`).

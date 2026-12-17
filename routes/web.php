@@ -37,7 +37,7 @@ Route::post('p/assistance/service', [PublicAssistanceController::class, 'storeSe
 Route::post('p/assistance/chat', [PublicAssistanceController::class, 'chat'])
     ->middleware('throttle:20,1')->name('public.assistance.chat');
 Route::post('p/q/{token}/plate', QrPlateScanController::class)
-    ->middleware('throttle:qr-lead-capture')->name('public.qr.plate');
+    ->middleware('throttle:qr-plate-scan')->name('public.qr.plate');
 Route::post('p/q/{token}/plate-check', [PublicQrLeadController::class, 'checkPlate'])
     ->middleware('throttle:qr-lead-capture')->name('public.qr.plate-check');
 

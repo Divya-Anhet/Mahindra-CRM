@@ -24,7 +24,7 @@ document.querySelectorAll('[data-lead-location]').forEach((location) => {
                     throw error;
                 }
                 status.textContent = 'Refining location…';
-                position = await requestPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+                position = await requestPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
             }
             form.elements.latitude.value = position.coords.latitude.toFixed(6);
             form.elements.longitude.value = position.coords.longitude.toFixed(6);

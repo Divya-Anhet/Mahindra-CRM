@@ -95,6 +95,16 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('qr-plate-scan', function (Request $request): array {
+            $token = (string) $request->route('token', '');
+            $tokenKey = hash('sha256', $token);
+
+            return [
+                Limit::perMinute(15)->by('plate-ip:'.$request->ip()),
+                Limit::perMinute(12)->by('plate-token:'.$tokenKey),
+            ];
+        });
+
         RateLimiter::for('whatsapp-webhook', function (Request $request): array {
             return [
                 Limit::perMinute(120)->by('ip:'.$request->ip()),

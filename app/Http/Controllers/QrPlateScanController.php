@@ -16,6 +16,10 @@ class QrPlateScanController extends Controller
 
     private const MIN_ENHANCE_DIMENSION = 120;
 
+    private const MAX_GD_PIXELS = 25_000_000;
+
+    private const TOTAL_OCR_BUDGET_SECONDS = 10.0;
+
     public function __invoke(
         QrPlateScanRequest $request,
         string $token,
@@ -29,6 +33,7 @@ class QrPlateScanController extends Controller
 
         $uploadedPath = $request->file('photo')->getRealPath();
         $tempFiles = [];
+        $deadline = microtime(true) + self::TOTAL_OCR_BUDGET_SECONDS;
 
         try {
             [$scanPath, $orientedTemp] = $this->prepareWorkingImage($uploadedPath);
@@ -36,13 +41,13 @@ class QrPlateScanController extends Controller
                 $tempFiles[] = $orientedTemp;
             }
 
-            $plates = $this->runOcrPasses($executable, $scanPath);
+            $plates = $this->runOcrPasses($executable, $scanPath, $deadline);
 
-            if ($plates === []) {
+            if ($plates === [] && ($deadline - microtime(true)) > 1.0) {
                 $enhancedTemp = $this->createContrastImage($scanPath);
                 if ($enhancedTemp !== null) {
                     $tempFiles[] = $enhancedTemp;
-                    $plates = $this->runOcrPasses($executable, $enhancedTemp);
+                    $plates = $this->runOcrPasses($executable, $enhancedTemp, $deadline);
                 }
             }
 
@@ -72,9 +77,9 @@ class QrPlateScanController extends Controller
      *
      * @return list<string>|null
      */
-    private function runOcrPasses(string $executable, string $imagePath): ?array
+    private function runOcrPasses(string $executable, string $imagePath, float $deadline): ?array
     {
-        $plates = $this->runOcr($executable, $imagePath, '11');
+        $plates = $this->runOcr($executable, $imagePath, '11', $deadline);
 
         if ($plates === null) {
             return null;
@@ -85,8 +90,8 @@ class QrPlateScanController extends Controller
             return $plates;
         }
 
-        if ($plates === []) {
-            $plates = $this->runOcr($executable, $imagePath, '6');
+        if ($plates === [] && ($deadline - microtime(true)) > 1.0) {
+            $plates = $this->runOcr($executable, $imagePath, '6', $deadline);
         }
 
         return $plates;
@@ -109,6 +114,10 @@ class QrPlateScanController extends Controller
         }
 
         [$width, $height] = $info;
+        if ($width <= 0 || $height <= 0 || ($width * $height) > self::MAX_GD_PIXELS) {
+            return [$photoPath, null];
+        }
+
         $orientation = $this->readExifOrientation($photoPath, (int) $info[2]);
         $needsRotation = in_array($orientation, [3, 6, 8], true);
         $needsResize = $width > self::MAX_WORKING_DIMENSION || $height > self::MAX_WORKING_DIMENSION;
@@ -119,27 +128,14 @@ class QrPlateScanController extends Controller
 
         $bytes = @file_get_contents($photoPath);
         $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+        unset($bytes);
         if ($image === false) {
             return [$photoPath, null];
         }
 
         try {
-            if ($needsRotation) {
-                $angle = match ($orientation) {
-                    3 => 180,
-                    6 => 270,
-                    8 => 90,
-                };
-                $rotated = @imagerotate($image, $angle, 0);
-                if ($rotated !== false) {
-                    imagedestroy($image);
-                    $image = $rotated;
-                    $width = imagesx($image);
-                    $height = imagesy($image);
-                }
-            }
-
-            if ($width > self::MAX_WORKING_DIMENSION || $height > self::MAX_WORKING_DIMENSION) {
+            // Downscale before rotating so EXIF rotation never duplicates a full camera bitmap in memory.
+            if ($needsResize) {
                 $scale = min(self::MAX_WORKING_DIMENSION / $width, self::MAX_WORKING_DIMENSION / $height);
                 $targetW = max(1, (int) round($width * $scale));
                 $targetH = max(1, (int) round($height * $scale));
@@ -149,6 +145,20 @@ class QrPlateScanController extends Controller
                 imagecopyresampled($resized, $image, 0, 0, 0, 0, $targetW, $targetH, $width, $height);
                 imagedestroy($image);
                 $image = $resized;
+            }
+
+            if ($needsRotation) {
+                $angle = match ($orientation) {
+                    3 => 180,
+                    6 => 270,
+                    8 => 90,
+                };
+                $white = imagecolorallocate($image, 255, 255, 255);
+                $rotated = @imagerotate($image, $angle, $white === false ? 0 : $white);
+                if ($rotated !== false) {
+                    imagedestroy($image);
+                    $image = $rotated;
+                }
             }
 
             $tempPath = $this->writeTempPng($image);
@@ -172,9 +182,13 @@ class QrPlateScanController extends Controller
         if ($info === false || $info[0] < self::MIN_ENHANCE_DIMENSION || $info[1] < self::MIN_ENHANCE_DIMENSION) {
             return null;
         }
+        if (($info[0] * $info[1]) > self::MAX_GD_PIXELS) {
+            return null;
+        }
 
         $bytes = @file_get_contents($photoPath);
         $image = $bytes === false ? false : @imagecreatefromstring($bytes);
+        unset($bytes);
         if ($image === false) {
             return null;
         }
@@ -222,10 +236,15 @@ class QrPlateScanController extends Controller
     /**
      * @return list<string>|null Returns null if the OCR command itself exited unsuccessfully.
      */
-    private function runOcr(string $executable, string $photoPath, string $psm): ?array
+    private function runOcr(string $executable, string $photoPath, string $psm, float $deadline): ?array
     {
+        $remaining = (int) ceil($deadline - microtime(true));
+        if ($remaining <= 0) {
+            return [];
+        }
+
         try {
-            $result = Process::timeout(5)->run([
+            $result = Process::timeout(min(5, $remaining))->run([
                 $executable,
                 $photoPath,
                 'stdout',
