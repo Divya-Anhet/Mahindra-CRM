@@ -1,6 +1,6 @@
 # Mahindra UDO independent review verdict
 
-Approve `68d572c` for staging. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The reviewed release required no redeployment during reconciliation.
+Approve `1863025` for staging. The classification endpoint now rejects backward changes unless the exact pair is configured. The check uses the locked lead's current state. The same rule controls the Admin dropdown. The focused review checked role authorization, invalid and unlisted changes, transaction boundaries, audited changes and idempotent resubmission. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The classification correction was subsequently deployed to staging after backup.
 
 | Reviewed issue | Evidence |
 | --- | --- |
@@ -12,7 +12,7 @@ Approve `68d572c` for staging. The reviewed corrections cover unified task lifec
 
 **Scope verdict.** The reviewed release delta maps to client §§5–8 and §§13–14 plus supporting migration, audit and access controls. No unauthorized business feature was identified in that delta. Existing gated OTP, FCM, showroom roles and separately approved FAQ support retain their documented scope. Operational scripts and development tooling are outside the business feature count. This evidence does not establish a numerical repository-wide reverse-scope percentage.
 
-**Completion.** 84/84 mandatory implementation controls (100%) and 88/90 applicable implementation controls (97.8%). VAHAN and classification policy are the two conditional gaps. Physical and live end-to-end acceptance remains open. See the [section report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md) and [control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md).
+**Completion.** 84/84 mandatory implementation controls (100%) and 89/90 applicable implementation controls (98.9%). Live VAHAN is the remaining external integration. Approved reversal rules and any delegated editing remain operational decisions. Physical and live end-to-end acceptance remains open. See the [section report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md) and [control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md).
 
 ## Historical evidence
 

@@ -1,12 +1,12 @@
 # CAI Mahindra UDO implementation compliance
 
-**Reviewed and deployed runtime: `68d572c`.** The [individual control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md) gives 84/84 mandatory implementation controls (100%) and 88/90 applicable implementation controls (97.8%). Two applicable conditional controls remain incomplete. VAHAN needs authorized provider access. Expanded classification transitions need the client’s permitted edits and role policy. No new code defect was confirmed in this reconciliation.
+**Reviewed and deployed runtime `1863025`.** The [individual control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md) gives 84/84 mandatory implementation controls (100%) and 89/90 applicable implementation controls (98.9%). The remaining external integration is VAHAN. Classification reversals require an explicitly configured source and target and existing Admin authorization. The client still needs to approve any actual reversal rules or delegation.
 
 ## Final client PDF by section
 
 | Section | Implementation and remaining dependency |
 | --- | --- |
-| 1. Classification | Partial. E/T/B/R, automatic promotions, Admin editing and history exist. Confirm reversal rules and delegated editing. |
+| 1. Classification | Implemented. E/T/B/R, automatic promotions, Admin forward editing and history are supported. The optional reversal allowlist is empty by default. Confirm live reversal rules and any delegation. |
 | 2. APK QR registration | Partial. General and stand-specific QR, editable OCR and optional location exist. Confirm General QR stand policy and supply VAHAN provider access. |
 | 3. Driver and vehicle fields | Implemented. Driver, ownership, plate, brand, fuel, usage, condition and purchase/payment preferences feed central intake. Configure approved master values. |
 | 4. Manual APK lead entry | Implemented. Sales staff can register a phone lead and record follow-up. |
@@ -24,7 +24,7 @@
 | 16. Clarifications | Decision register. Nine PDF questions, extended to fourteen in Plan §6. Remaining actions are identified in this table and the individual inventory. |
 | 17. Integration | Implemented. Central lead linkage, distinct response fields, staff authorization and audited changes. |
 
-Of 16 functional sections, 14 have their application paths implemented and two are partial (87.5% fully implemented by section). §16 is a decision register. A section counts once regardless of size. This measure differs from the control-weighted implementation percentage.
+Of 16 functional sections, 15 have their application paths implemented and one is partial (93.8% fully implemented by section). §16 is a decision register. A section counts once regardless of size. This measure differs from the control-weighted implementation percentage.
 
 ## Release decision
 
