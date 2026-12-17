@@ -5,6 +5,7 @@
 | ID | PDF | Implementation |
 | --- | --- | --- |
 | AUD-TD-04, AUD-TD-06–10, AUD-DB-02 | §§5–6, 14 | Each assigned WhatsApp follow-up links to one regular task. The regular task drives Web and APK views, due dates, remarks, reminders, escalations, and Overview counts. The legacy endpoint remains compatible and synchronizes completion. Unconfigured due dates stay unset until staff set them. |
+| AUD-WA-04, AUD-WA-05 | §7 | Both journeys acknowledge purchase interest once per active consent. The open window uses the documented text. An expired window uses the existing mapped and Meta-approved purchase acknowledgement template. Four focused cases cover both journeys and both window states, including replay and STOP. |
 
 ## WhatsApp automation from the implementation plan
 

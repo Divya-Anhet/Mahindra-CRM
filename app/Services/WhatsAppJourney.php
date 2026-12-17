@@ -337,6 +337,9 @@ class WhatsAppJourney
 
         $this->recordDecision($lead, $purpose, $reply[2] === 'yes');
         if ($purpose === TemplateRegistry::PURCHASE_INTEREST) {
+            if ($reply[2] === 'yes') {
+                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
+            }
             $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}");
         }
 

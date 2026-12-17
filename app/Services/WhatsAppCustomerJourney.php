@@ -79,7 +79,7 @@ class WhatsAppCustomerJourney
             if ($field === 'purchase_interest' && $answer) {
                 $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::PurchaseInterest);
-                $this->outbound->queueCustomerTemplate($lead, 'purchase_interest_thanks', $key);
+                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
                 if ($lead->status === LeadStatus::WhatsappSent) {
                     $this->outbound->queueModelMenu($lead);
                 }
