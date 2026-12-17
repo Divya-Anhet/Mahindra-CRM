@@ -11,10 +11,12 @@ use App\Models\ConsentText;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\StaffNotification;
+use App\Models\Suppression;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
 use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Services\WhatsApp\WhatsAppSendResult;
+use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -141,6 +143,30 @@ class ChatbotTest extends TestCase
         $this->assertSame('opted_out', $inbound->handle('wamid.stop.unknown', '9876560031', 'text', ['text' => 'STOP']));
         $this->assertDatabaseCount('suppressions', 1);
         $this->assertSame('suppressed', $inbound->handle('wamid.hi.after.stop', '9876560031', 'text', ['text' => 'Hi']));
+    }
+
+    public function test_new_stop_reactivates_released_suppression_without_a_lead_or_enabled_chatbot(): void
+    {
+        $gateway = new FakeWhatsAppGateway;
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $inbound = app(InboundMessageHandler::class);
+        $number = '+919876560032';
+        $hash = MobileNumber::hashForSuppression($number);
+
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.old', $number, 'text', ['text' => 'STOP']));
+        Suppression::where('number_hash', $hash)->update(['released_at' => now('UTC')]);
+        config(['udo.chatbot.enabled' => false]);
+
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.stop.old', $number, 'text', ['text' => 'STOP']));
+        $this->assertFalse(Suppression::active()->where('number_hash', $hash)->exists());
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.new', $number, 'text', ['text' => 'STOP']));
+        $this->assertTrue(Suppression::active()->where('number_hash', $hash)->exists());
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.stop.new', $number, 'text', ['text' => 'STOP']));
+        $this->assertDatabaseCount('suppressions', 1);
+
+        config(['udo.chatbot.enabled' => true]);
+        $this->assertSame('suppressed', $inbound->handle('wamid.hi.suppressed', $number, 'text', ['text' => 'Hi']));
+        $this->assertSame([], $gateway->sent());
     }
 
     public function test_existing_lead_chatbot_preserves_active_journey_state_and_rejects_future_timestamps(): void

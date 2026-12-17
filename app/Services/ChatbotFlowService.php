@@ -203,15 +203,6 @@ class ChatbotFlowService
         }
 
         $hash = MobileNumber::hashForSuppression($normalizedNumber);
-        if ($this->isStop($payload)) {
-            Suppression::firstOrCreate(
-                ['number_hash' => $hash],
-                ['reason' => 'whatsapp_stop_unknown', 'source_lead_id' => null, 'created_at' => CarbonImmutable::now('UTC')],
-            );
-
-            return 'opted_out';
-        }
-
         if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return 'suppressed';
         }
@@ -378,16 +369,6 @@ class ChatbotFlowService
         }
 
         return '';
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function isStop(array $payload): bool
-    {
-        $text = strtolower(trim((string) ($payload['text'] ?? '')));
-
-        return in_array($text, ['stop', 'unsubscribe', 'optout', 'opt-out', 'opt out'], true);
     }
 
     public function deterministicUuid(string $seed): string
