@@ -92,6 +92,33 @@ class ManagerRoleTest extends TestCase
         ])->assertForbidden();
     }
 
+    public function test_analytics_groups_gps_and_manual_locations_within_the_managers_team(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '9876570091', 'Location Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570092', 'Team Sales', $manager->id);
+        $outside = $this->staff(StaffRole::Salesperson, '9876570093', 'Other Sales');
+        $first = $this->lead($seller, '9876570094', 'GPS One');
+        $first->update(['source' => 'general_qr', 'stand_id' => null, 'latitude' => 11.0121, 'longitude' => 77.0124]);
+        $second = $this->lead($seller, '9876570095', 'GPS Two');
+        $second->update(['source' => 'general_qr', 'stand_id' => null, 'latitude' => 11.0141, 'longitude' => 77.0131]);
+        $manual = $this->lead($seller, '9876570096', 'Manual Place');
+        $manual->update(['source' => 'manual', 'location_description' => 'North depot']);
+        $this->lead($seller, '9876570097', 'No Location');
+        $private = $this->lead($outside, '9876570098', 'Outside Team');
+        $private->update(['location_description' => 'Outside Team Place']);
+
+        $this->actingAs($manager, 'web')->get(route('admin.analytics'))
+            ->assertOk()->assertSee('Lead locations by source')->assertSee('North depot')->assertSee('Unrecorded')
+            ->assertDontSee('Outside Team Place')->assertViewHas('geography', function ($results): bool {
+                $gps = $results->getCollection()->firstWhere('location_kind', 'gps');
+
+                return $results->total() === 3 && $gps?->source === 'general_qr'
+                    && (int) $gps->lead_count === 2 && (int) $gps->unassigned_count === 2;
+            });
+        $this->actingAs($manager, 'web')->get(route('admin.analytics', ['source' => 'general_qr']))
+            ->assertOk()->assertDontSee('North depot');
+    }
+
     public function test_manager_is_strictly_scoped_to_assigned_team_and_blocked_from_admin_and_cross_team_data(): void
     {
         $admin = $this->staff(StaffRole::Admin, '9876570010', 'Sys Admin');

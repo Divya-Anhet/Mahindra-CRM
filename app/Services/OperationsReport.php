@@ -84,6 +84,23 @@ class OperationsReport
             ]);
     }
 
+    public function geography(array $filters): Builder
+    {
+        return $this->leads($filters)->whereNull('anonymized_at')->select('source')
+            ->selectRaw("CASE
+                WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 'gps'
+                WHEN NULLIF(TRIM(location_description), '') IS NOT NULL THEN 'manual'
+                ELSE 'missing'
+            END AS location_kind")
+            ->selectRaw("CASE
+                WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN CONCAT(ROUND(latitude, 2), ', ', ROUND(longitude, 2))
+                ELSE NULLIF(TRIM(location_description), '')
+            END AS area")
+            ->selectRaw('COUNT(*) AS lead_count, SUM(stand_id IS NULL) AS unassigned_count')
+            ->groupBy('source', 'location_kind', 'area')
+            ->orderByDesc('lead_count')->orderBy('source')->orderBy('location_kind')->orderBy('area');
+    }
+
     private function forStand(Builder $query, array $filters): Builder
     {
         return $query->when(isset($filters['stand_id']), fn (Builder $records) => $records->where('stand_id', $filters['stand_id']))
