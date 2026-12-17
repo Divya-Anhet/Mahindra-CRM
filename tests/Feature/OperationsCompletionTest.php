@@ -176,9 +176,11 @@ class OperationsCompletionTest extends TestCase
         [$sent] = Http::recorded()->sole();
         $code = $sent['otp'];
         $data = ['mobile' => $seller->mobile, 'otp' => $code];
-        $token = $this->postJson('/api/v1/auth/otp/verify', $data)->assertOk()->json('data.token');
-        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+        $token = $this->postJson('/api/v1/auth/otp/verify', $data)->assertOk()
+            ->assertJsonPath('data.expires_at', null)->json('data.token');
         $this->postJson('/api/v1/auth/otp/verify', $data)->assertUnprocessable();
+        $this->travel(30)->days();
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
         $this->postJson('/api/v1/auth/logout')->assertNoContent();
         auth()->forgetGuards();
         $this->withToken($token)->getJson('/api/v1/me')->assertUnauthorized();

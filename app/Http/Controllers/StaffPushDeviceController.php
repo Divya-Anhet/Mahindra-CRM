@@ -24,7 +24,7 @@ class StaffPushDeviceController extends Controller
 
         DB::transaction(function () use ($token, $installationId): void {
             $session = PersonalAccessToken::lockForUpdate()->find($token->id);
-            abort_unless($session && $session->expires_at?->isFuture(), 401);
+            abort_unless($session && ($session->expires_at === null || $session->expires_at->isFuture()), 401);
 
             $device = StaffPushDevice::updateOrCreate(
                 ['installation_hash' => hash('sha256', $installationId)],

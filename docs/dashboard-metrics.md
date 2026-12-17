@@ -13,7 +13,7 @@ Current application behavior for client review. Dashboard periods start at midni
 | Retail Conversions | Purchased leads created during the period. |
 | Referral Leads | Accepted referral records created during the period. |
 | Successful Referral Conversions | Leads captured from referrals with a purchase verified during the period. |
-| Pending Follow-up Tasks | Open follow-up tasks due within the period, including delayed tasks. |
+| Pending Follow-up Tasks | Open follow-up tasks due within the period, including delayed tasks, plus pending WhatsApp follow-ups created in the period. WhatsApp follow-ups have no due date. |
 | D+1 Follow-ups | Open follow-up tasks within the due-date scope whose D+1 notification was recorded. |
 | D+2 Escalations | Open follow-up tasks within the due-date scope whose D+2 automatic escalation was recorded. |
 | Customer Ratings and Feedback | Feedback recorded during the period. The average uses numeric ratings. The list shows the five most recent submissions. |

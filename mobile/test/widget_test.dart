@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/main.dart';
+import 'package:cai_mahindra_udo/screens/lead_detail_screen.dart';
 import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_map_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
@@ -793,6 +794,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test drive booking'), findsOneWidget);
     expect(find.text('Mahindra Motors - Marathahalli'), findsOneWidget);
+  });
+
+  testWidgets('shows the lead source and recorded coordinates', (tester) async {
+    final lead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Synthetic Driver',
+      'source': 'whatsapp',
+      'latitude': '11.012345',
+      'longitude': 76.123456,
+    });
+    final api = FakeUdoApi()..updatedLead = lead;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LeadDetailScreen(
+          lead: lead,
+          api: api,
+          token: 'test-token',
+          pollInterval: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('WhatsApp chatbot'), findsOneWidget);
+    expect(find.text('Stand QR'), findsNothing);
+    await tester.ensureVisible(find.text('Coordinates'));
+    expect(find.text('GPS location recorded'), findsOneWidget);
+    expect(find.text('11.012345, 76.123456'), findsOneWidget);
   });
 
   testWidgets(

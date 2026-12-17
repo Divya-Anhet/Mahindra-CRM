@@ -28,12 +28,17 @@ class StaffAuthenticationTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.user.role', 'salesperson')
             ->assertJsonMissingPath('data.user.password')
-            ->assertJsonPath('data.token_type', 'Bearer');
+            ->assertJsonPath('data.token_type', 'Bearer')
+            ->assertJsonPath('data.expires_at', null);
 
         $token = $login->json('data.token');
         $this->assertStringContainsString('no-store', $login->headers->get('Cache-Control'));
-        $this->assertNotSame($token, $user->tokens()->firstOrFail()->token);
+        $storedToken = $user->tokens()->sole();
+        $this->assertNotSame($token, $storedToken->token);
+        $this->assertNull($storedToken->expires_at);
 
+        $this->travel(30)->days();
+        Auth::forgetGuards();
         $this->withToken($token)->getJson('/api/v1/me')
             ->assertOk()->assertJsonPath('data.id', $user->id);
         $this->postJson('/api/v1/auth/logout')->assertNoContent();
@@ -101,6 +106,32 @@ class StaffAuthenticationTest extends TestCase
             'password' => self::PASSWORD,
         ])->assertStatus(503);
         $this->withToken($token)->getJson('/api/v1/me')->assertUnauthorized();
+    }
+
+    public function test_existing_mobile_sessions_are_extended_only_if_still_valid(): void
+    {
+        $seller = $this->staff();
+        $admin = $this->staff(StaffRole::Admin, '+919000000002');
+        $expiresAt = now()->addHour();
+        $password = $seller->createToken(StaffAuthentication::MOBILE_PASSWORD_TOKEN, ['*'], $expiresAt);
+        $otp = $seller->createToken(StaffAuthentication::MOBILE_OTP_TOKEN, ['*'], $expiresAt);
+        $expired = $seller->createToken(StaffAuthentication::MOBILE_PASSWORD_TOKEN, ['*'], now()->subMinute());
+        $other = $seller->createToken('unrelated', ['*'], $expiresAt);
+        $adminToken = $admin->createToken(StaffAuthentication::MOBILE_PASSWORD_TOKEN, ['*'], $expiresAt);
+
+        $migration = require database_path('migrations/2026_12_17_000100_keep_salesperson_mobile_sessions_signed_in.php');
+        $migration->up();
+
+        $this->assertNull($password->accessToken->fresh()->expires_at);
+        $this->assertNull($otp->accessToken->fresh()->expires_at);
+        $this->assertTrue($expired->accessToken->fresh()->expires_at->isPast());
+        $this->assertNotNull($other->accessToken->fresh()->expires_at);
+        $this->assertNotNull($adminToken->accessToken->fresh()->expires_at);
+
+        $this->travel(30)->days();
+        $this->withToken($password->plainTextToken)->getJson('/api/v1/me')->assertOk();
+        Auth::forgetGuards();
+        $this->withToken($expired->plainTextToken)->getJson('/api/v1/me')->assertUnauthorized();
     }
 
     public function test_expired_tokens_and_inactive_staff_are_denied(): void

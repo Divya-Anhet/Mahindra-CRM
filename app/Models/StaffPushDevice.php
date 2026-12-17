@@ -27,7 +27,7 @@ class StaffPushDevice extends Model
     public function scopeForSalesperson(Builder $query, int $userId): Builder
     {
         return $query->whereHas('accessToken', fn (Builder $token) => $token
-            ->where('expires_at', '>', now())
+            ->where(fn (Builder $expiry) => $expiry->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->whereHasMorph('tokenable', [User::class], fn (Builder $user) => $user
                 ->whereKey($userId)
                 ->where('role', StaffRole::Salesperson)

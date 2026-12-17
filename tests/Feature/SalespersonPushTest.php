@@ -31,7 +31,7 @@ class SalespersonPushTest extends TestCase
         $other = User::create([
             'name' => 'Other', 'mobile' => '+919000000022', 'role' => StaffRole::Salesperson, 'active' => true,
         ]);
-        $sellerToken = $seller->createToken('phase-one', ['*'], now()->addHour())->plainTextToken;
+        $sellerToken = $seller->createToken('phase-one')->plainTextToken;
         $otherToken = $other->createToken('phase-one', ['*'], now()->addHour())->plainTextToken;
         $fid = 'c123456789012345678901';
         $otherFid = 'd123456789012345678901';

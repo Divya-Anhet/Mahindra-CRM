@@ -135,7 +135,12 @@ class ManagerRoleTest extends TestCase
         $this->actingAs($managerA, 'web');
 
         // Dashboard, leads, analytics, and tasks only expose Team Alpha.
-        $this->get(route('dashboard'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta');
+        $dashboard = $this->get(route('dashboard'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta')
+            ->assertSee(route('admin.leads.index', ['test_drive_stage' => 'confirmed']))
+            ->assertSee(route('admin.leads.index', ['referral' => 'yes']))
+            ->assertDontSee(route('admin.test-drives.index'))
+            ->assertDontSee(route('admin.referrals.tree'));
+        $this->assertSame(2, $dashboard->viewData('stats')['pending_tasks']);
         $this->get(route('admin.leads.index'))->assertOk()->assertSee('Lead Alpha')->assertDontSee('Lead Beta');
         $this->get(route('admin.analytics'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta');
         $this->get(route('admin.tasks.index'))->assertOk()
