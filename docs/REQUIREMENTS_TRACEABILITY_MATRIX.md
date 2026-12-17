@@ -1,5 +1,11 @@
 # CAI Mahindra UDO requirements traceability matrix
 
+## Final change requirements follow-up
+
+| ID | PDF | Implementation |
+| --- | --- | --- |
+| AUD-TD-04, AUD-TD-06–10, AUD-DB-02 | §§5–6, 14 | Each assigned WhatsApp follow-up links to one regular task. The regular task drives Web and APK views, due dates, remarks, reminders, escalations, and Overview counts. The legacy endpoint remains compatible and synchronizes completion. Unconfigured due dates stay unset until staff set them. |
+
 ## WhatsApp automation from the implementation plan
 
 | ID | Source | Coverage | Activation or acceptance dependency |

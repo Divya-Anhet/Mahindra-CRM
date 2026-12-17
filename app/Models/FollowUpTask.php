@@ -12,7 +12,7 @@ class FollowUpTask extends Model
 
     protected $fillable = [
         'lead_id', 'salesperson_id', 'manager_id', 'test_drive_id', 'subject', 'status', 'remarks',
-        'due_at', 'completed_at', 'reminded_at', 'escalated_at', 'escalation_trigger', 'automation_key',
+        'due_at', 'completed_at', 'reminded_at', 'escalated_at', 'escalation_trigger', 'automation_key', 'whatsapp_follow_up_task_id',
     ];
 
     protected function casts(): array

@@ -33,12 +33,15 @@ class WhatsAppJourney
                 ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
                 : $lead->salesperson_id;
 
-            WhatsAppFollowUpTask::firstOrCreate([
+            $entry = WhatsAppFollowUpTask::firstOrCreate([
                 'lead_id' => $lead->id,
                 'purpose' => $purpose,
                 'journey_scope' => $renewal?->id ?? 0,
             ], ['assigned_staff_id' => $assigneeId]);
-            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
+            app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+            if ($entry->wasRecentlyCreated) {
+                $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
+            }
         } else {
             $this->offerReferral($lead);
         }

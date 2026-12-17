@@ -135,6 +135,8 @@
                                     </x-ui.select>
                                     <x-ui.input name="remarks" label="Remarks" :id="'remarks-'.$task->id" :value="$task->remarks"
                                         type="textarea" rows="3" maxlength="2000" help="Required for pending, delayed, and escalated tasks." />
+                                    <x-ui.input name="due_at" label="Due date and time (IST)" :id="'due-'.$task->id"
+                                        :value="$task->due_at?->copy()->timezone('Asia/Kolkata')->format('Y-m-d\TH:i')" type="datetime-local" />
                                     @if($task->manager && ! $task->escalated_at && $task->status !== 'completed')
                                         <label class="checkbox-row" style="margin-bottom: var(--s3);">
                                             <input type="checkbox" name="escalate" value="1"> Escalate to {{ $task->manager->name }}

@@ -107,7 +107,9 @@ class DashboardController extends Controller
             ->when($isManager, fn ($query) => $query->where(fn ($team) => $team
                 ->where('manager_id', $actor->id)
                 ->orWhereIn('salesperson_id', $teamIds ?: [-1])))
-            ->when($rangeStartUtc, fn ($query) => $query->where('due_at', '>=', $rangeStartUtc));
+            ->when($rangeStartUtc, fn ($query) => $query->where(fn ($dated) => $dated
+                ->where('due_at', '>=', $rangeStartUtc)
+                ->orWhere(fn ($unscheduled) => $unscheduled->whereNull('due_at')->where('created_at', '>=', $rangeStartUtc))));
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 

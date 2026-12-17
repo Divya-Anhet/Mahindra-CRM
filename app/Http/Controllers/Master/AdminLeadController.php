@@ -40,7 +40,7 @@ class AdminLeadController extends Controller
             'followUpTasks' => fn ($query) => $query->orderBy('due_at')->orderBy('id'),
             'followUpTasks.salesperson:id,name',
             'followUpTasks.manager:id,name',
-            'whatsappFollowUpTasks' => fn ($query) => $query->orderByDesc('id'),
+            'whatsappFollowUpTasks' => fn ($query) => $query->whereDoesntHave('followUpTask')->orderByDesc('id'),
             'whatsappFollowUpTasks.assignedStaff:id,name',
             'purchase.verifiedBy:id,name',
             'statusHistory.actor:id,name',

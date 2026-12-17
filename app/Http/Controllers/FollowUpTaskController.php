@@ -54,6 +54,7 @@ class FollowUpTaskController extends Controller
         }
 
         $whatsappQuery = WhatsAppFollowUpTask::with(['lead:id,name,anonymized_at', 'assignedStaff:id,name'])
+            ->whereDoesntHave('followUpTask')
             ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at'))
             ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
