@@ -102,6 +102,14 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-SC-12 | AGENTS.md | Resumable MySQL DDL migrations, FK index safety & rollback protection | Mandatory | Implemented | `WhatsAppJourneySchema.php`, `database/migrations/2026_12_14..16_*` |
 | AUD-GEO-01 | PDF §13 | Analyze intake source by rounded GPS, manual location or unknown location, including unassigned General QR leads | Mandatory | Implemented | `OperationsReport::geography`, `master/reports/analytics.blade.php` |
 
+## AUD-QR-07 provider evidence
+
+The repository, local environment and authorized project resources contain no provider contract or credentials. EC2 reports the VAHAN driver as disabled. The focused regression passed for the disabled path, allowlisted response fields, provider failure, rate limiting and manual fallback. The prefilled controls remain editable. The test gateway verifies application behavior only.
+
+To close this requirement, obtain provider authorization for registration lookups from the QR intake workflow and an official sandbox contract. It must cover the endpoint and request format, authentication and required scopes, permitted response fields and their formats, timeout and error semantics, quota and retry rules, allowed test registrations, and privacy and retention terms. Provision sandbox credentials through secure configuration and confirm any network allowlisting. Verify authenticated lookup, field mapping and manual fallback against that sandbox before enabling the adapter in staging.
+
+Physical and live WhatsApp acceptance are deferred until implementation closure.
+
 ## Historical cross-reference
 
 The detailed original 18-page field, API, acceptance and phase inventory remains retrievable with `git show 45a95c2:docs/REQUIREMENTS_TRACEABILITY_MATRIX.md`. Its phase-era statuses are archival. Sources for baseline architecture, roles, workflows, screens, messaging, storage, API, QR, referrals, payouts, notifications and safeguards are baseline §§3–16. Baseline §§17–18 cover decisions and acceptance.
