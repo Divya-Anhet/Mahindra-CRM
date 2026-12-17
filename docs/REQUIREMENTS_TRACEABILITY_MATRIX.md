@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | AUD-TD-04, AUD-TD-06–10, AUD-DB-02 | §§5–6, 14 | Each assigned WhatsApp follow-up links to one regular task. The regular task drives Web and APK views, due dates, remarks, reminders, escalations, and Overview counts. The legacy endpoint remains compatible and synchronizes completion. Unconfigured due dates stay unset until staff set them. |
 | AUD-WA-04, AUD-WA-05 | §7 | Both journeys acknowledge purchase interest once per active consent. The open window uses the documented text. An expired window uses the existing mapped and Meta-approved purchase acknowledgement template. Four focused cases cover both journeys and both window states, including replay and STOP. |
+| AUD-WA-09, AUD-WA-10 | §8 | Both feedback paths share the configured negative-text rule. The documented journey alerts the assigned Manager and existing Administrator recipients on either a low rating or negative text. Tests cover high positive and negative ratings, low ratings with and without a comment, replay, and cross-team isolation. |
 
 ## WhatsApp automation from the implementation plan
 

@@ -15,6 +15,23 @@ use Illuminate\Support\Collection;
 
 class TestDriveFeedback
 {
+    public function isNegative(?string $feedback): bool
+    {
+        if (! filled($feedback)) {
+            return false;
+        }
+        if (preg_match('/\Anegative feedback\b/iu', ltrim($feedback)) === 1) {
+            return true;
+        }
+        foreach (config('udo.negative_feedback_terms', []) as $term) {
+            if (filled($term) && mb_stripos($feedback, $term) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private const WORKFLOW_BOUNDARY_TEMPLATES = [
         TemplateRegistry::FIRST_CONTACT,
         TemplateRegistry::BOOKING_REFERRAL,

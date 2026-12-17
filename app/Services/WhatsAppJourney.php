@@ -392,8 +392,9 @@ class WhatsAppJourney
         $threshold = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
             'options' => ['min_range' => 1, 'max_range' => 5],
         ]);
-        if ($threshold !== false && $rating < $threshold) {
-            $this->notifications->lowTestDriveRating($lead, $drive);
+        $lowRating = $threshold !== false && $rating < $threshold;
+        if ($lowRating || app(TestDriveFeedback::class)->isNegative($text)) {
+            $this->notifications->lowTestDriveRating($lead, $drive, $lowRating);
         }
 
         return 'test_drive_feedback_recorded';

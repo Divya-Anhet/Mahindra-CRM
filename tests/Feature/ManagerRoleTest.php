@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -231,12 +232,18 @@ class ManagerRoleTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.escalated', 'record_id' => $task->id]);
     }
 
-    public function test_low_rating_alert_notifies_salespersons_assigned_manager_and_admins_without_cross_team_leak(): void
+    #[TestWith([2, null, true])]
+    #[TestWith([2, 'Needs cleaner showroom', true])]
+    #[TestWith([5, 'The handover was terrible', true])]
+    #[TestWith([5, 'Negative feedback about the handover', true])]
+    #[TestWith([5, 'Helpful salesperson', false])]
+    public function test_feedback_alert_notifies_salespersons_assigned_manager_and_admins_without_cross_team_leak(int $rating, ?string $review, bool $alert): void
     {
         Queue::fake();
         config([
             'udo.whatsapp_documented_journey' => true,
             'udo.whatsapp_feedback_alert_below' => 3,
+            'udo.negative_feedback_terms' => ['terrible'],
         ]);
 
         $admin = $this->staff(StaffRole::Admin, '9876570031', 'Alert Admin');
@@ -267,19 +274,26 @@ class ManagerRoleTest extends TestCase
             ],
         ]);
 
-        $outcome = app(InboundMessageHandler::class)->handle(
+        $handler = app(InboundMessageHandler::class);
+        $reply = ['text' => trim("FEEDBACK {$rating} {$review}"), 'reply_to' => $prompt->provider_id];
+        $outcome = $handler->handle(
             'wamid.fb.reply.mgr',
             $lead->wa_number,
             'text',
-            ['text' => 'FEEDBACK 2 Needs cleaner showroom', 'reply_to' => $prompt->provider_id],
+            $reply,
             CarbonImmutable::now('UTC'),
         );
         $this->assertSame('test_drive_feedback_recorded', $outcome);
+        $this->assertSame('duplicate_provider_id', $handler->handle('wamid.fb.reply.mgr', $lead->wa_number, 'text', $reply, CarbonImmutable::now('UTC')));
+        $this->assertSame($rating, $drive->fresh()->feedback_rating);
+        $this->assertSame($review, $drive->fresh()->feedback_text);
 
-        $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
-        $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        if ($alert) {
+            $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+            $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        }
         $this->assertDatabaseMissing('staff_notifications', ['user_id' => $managerB->id, 'type' => 'low_test_drive_rating']);
-        $this->assertSame(2, StaffNotification::where('test_drive_id', $drive->id)->where('type', 'low_test_drive_rating')->count());
+        $this->assertSame($alert ? 2 : 0, StaffNotification::where('test_drive_id', $drive->id)->where('type', 'low_test_drive_rating')->count());
     }
 
     public function test_manager_migration_blocks_destructive_rollback_when_manager_records_exist_and_resumes_safely(): void

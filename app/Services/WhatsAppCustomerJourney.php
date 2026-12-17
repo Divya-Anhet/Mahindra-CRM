@@ -187,10 +187,8 @@ class WhatsAppCustomerJourney
 
         $rating = $hasRating ? (int) $match[1] : $drive->customer_rating;
         $feedback = isset($review[2]) ? trim($review[2]) : (isset($match[2]) ? trim($match[2]) : $drive->customer_feedback);
-        $negative = isset($review[1]) && mb_strtolower($review[1]) === 'negative feedback';
-        foreach (config('udo.negative_feedback_terms', []) as $term) {
-            $negative = $negative || ($feedback !== null && mb_stripos($feedback, $term) !== false);
-        }
+        $negative = (isset($review[1]) && mb_strtolower($review[1]) === 'negative feedback')
+            || app(TestDriveFeedback::class)->isNegative($feedback);
 
         $before = $drive->only(['customer_rating']);
         $drive->update([
