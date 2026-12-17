@@ -153,6 +153,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
 
     final lead = _lead;
     final drive = lead.testDrive;
+    final latitude = lead.latitude;
+    final longitude = lead.longitude;
+    final hasCoordinates = latitude != null && longitude != null;
     final hasFullNumber = RegExp(r'^\+[1-9][0-9]{7,14}$')
         .hasMatch(lead.waNumber);
     final phoneOnly = lead.source == 'manual' || lead.source == 'website';
@@ -258,7 +261,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               'general_qr' => 'General QR',
                               'manual' => 'Manual entry',
                               'website' => 'Website sales enquiry',
-                              _ => 'Stand QR',
+                              'whatsapp' => 'WhatsApp chatbot',
+                              'qr' => 'Stand QR',
+                              _ => 'Unknown source',
                             },
                           ),
                           if (lead.classificationLabel case final label?)
@@ -270,7 +275,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                             ),
                           DetailRow(
                             label: 'Location',
-                            value: lead.locationDescription ?? 'Unrecorded',
+                            value:
+                                lead.locationDescription ??
+                                (hasCoordinates
+                                    ? 'GPS location recorded'
+                                    : 'Unrecorded'),
                             trailing: contactBlocked
                                 ? null
                                 : IconButton(
@@ -281,6 +290,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                                     ),
                                   ),
                           ),
+                          if (hasCoordinates)
+                            DetailRow(
+                              label: 'Coordinates',
+                              value:
+                                  '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}',
+                            ),
                           if (lead.standName != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(

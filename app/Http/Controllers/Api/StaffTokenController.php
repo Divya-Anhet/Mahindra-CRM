@@ -25,14 +25,13 @@ class StaffTokenController extends Controller
     {
         abort_unless($user->role->supportsMobileSignIn(), 403, StaffAuthentication::INVALID_CREDENTIALS_MESSAGE);
 
-        $expiresAt = now()->addMinutes(config('udo.token_lifetime_minutes'));
-        $token = $user->createToken($name, ['*'], $expiresAt);
+        $token = $user->createToken($name);
 
         return response()->json([
             'data' => [
                 'token' => $token->plainTextToken,
                 'token_type' => 'Bearer',
-                'expires_at' => $expiresAt->toISOString(),
+                'expires_at' => null,
                 'user' => new StaffResource($user),
             ],
         ])->header('Cache-Control', 'no-store');

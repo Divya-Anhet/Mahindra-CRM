@@ -361,6 +361,7 @@ class Phase3RemediationTest extends TestCase
             ->get(route('admin.analytics'))
             ->assertOk()
             ->assertSee('Stand performance')
+            ->assertDontSee('Lead locations by source')
             ->assertSee('Avinashi Stand')
             ->assertSee('Ukkadam Stand');
 
@@ -404,7 +405,11 @@ class Phase3RemediationTest extends TestCase
         $this->assertSame(0, $classStands['Ukkadam Stand']->leads_count);
 
         // Existing Overview Dashboard KPIs remain intact.
-        $this->get(route('dashboard'))->assertOk()->assertSee('Total Leads');
+        $this->get(route('dashboard'))->assertOk()->assertSee('Total Enquiries')
+            ->assertDontSee('Test Drive Booked Date (IST)');
+        $this->get(route('admin.test-drives.index', ['booked_date' => '2026-12-11']))
+            ->assertOk()->assertSee('Test Drive Booked Date (IST)')
+            ->assertSee('value="2026-12-11"', false);
     }
 
     private function fakeQueueJob(SendWhatsAppMessageJob $job): object

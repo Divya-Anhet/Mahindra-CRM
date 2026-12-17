@@ -561,8 +561,7 @@ class UdoApi {
     }
 
     return switch (statusCode) {
-      HttpStatus.unauthorized =>
-        'Your session has expired. Please sign in again.',
+      HttpStatus.unauthorized => 'Please sign in again to continue.',
       HttpStatus.unprocessableEntity =>
         serverMessage ?? 'Check the submitted details and try again.',
       HttpStatus.tooManyRequests => 'Too many attempts. Try again in a minute.',

@@ -39,7 +39,8 @@
                                     Select {{ $lead->name }}
                                 </label>
                             @endif
-                            <a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</td>
+                            <a href="{{ route('admin.leads.show', $lead) }}">{{ $lead->name }}</a><br>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}
+                        </td>
                         <td data-label="Source">{{ $lead->sourceLabel() }}<br>{{ $lead->stand?->name ?? $lead->referrer?->name ?? '—' }}</td>
                         <td data-label="Staff">{{ $lead->salesperson?->name ?? '—' }}</td>
                         <td data-label="Vehicle and status">{{ $lead->model?->display_name ?? '—' }}<br>{{ $lead->classification->label() }} · {{ $lead->status->label() }}

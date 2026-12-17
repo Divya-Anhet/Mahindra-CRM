@@ -224,6 +224,8 @@ class LeadRecord {
     this.classificationLabel,
     this.driverVehicleDetails,
     this.locationDescription,
+    this.latitude,
+    this.longitude,
     this.phoneFollowUpStatus,
     required this.id,
     required this.name,
@@ -255,6 +257,8 @@ class LeadRecord {
       driverVehicleDetails: (json['driver_vehicle_details'] as Map?)
           ?.cast<String, dynamic>(),
       locationDescription: json['location_description'] as String?,
+      latitude: double.tryParse(json['latitude']?.toString() ?? ''),
+      longitude: double.tryParse(json['longitude']?.toString() ?? ''),
       phoneFollowUpStatus: json['phone_follow_up_status'] as String?,
       id: (json['id'] as num).toInt(),
       name: json['name'] as String,
@@ -300,6 +304,8 @@ class LeadRecord {
   final String? classificationLabel;
   final Map<String, dynamic>? driverVehicleDetails;
   final String? locationDescription;
+  final double? latitude;
+  final double? longitude;
   final String? phoneFollowUpStatus;
 }
 
