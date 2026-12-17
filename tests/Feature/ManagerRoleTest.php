@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -91,6 +92,33 @@ class ManagerRoleTest extends TestCase
         ])->assertForbidden();
     }
 
+    public function test_analytics_groups_gps_and_manual_locations_within_the_managers_team(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '9876570091', 'Location Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570092', 'Team Sales', $manager->id);
+        $outside = $this->staff(StaffRole::Salesperson, '9876570093', 'Other Sales');
+        $first = $this->lead($seller, '9876570094', 'GPS One');
+        $first->update(['source' => 'general_qr', 'stand_id' => null, 'latitude' => 11.0121, 'longitude' => 77.0124]);
+        $second = $this->lead($seller, '9876570095', 'GPS Two');
+        $second->update(['source' => 'general_qr', 'stand_id' => null, 'latitude' => 11.0141, 'longitude' => 77.0131]);
+        $manual = $this->lead($seller, '9876570096', 'Manual Place');
+        $manual->update(['source' => 'manual', 'location_description' => 'North depot']);
+        $this->lead($seller, '9876570097', 'No Location');
+        $private = $this->lead($outside, '9876570098', 'Outside Team');
+        $private->update(['location_description' => 'Outside Team Place']);
+
+        $this->actingAs($manager, 'web')->get(route('admin.analytics'))
+            ->assertOk()->assertSee('Lead locations by source')->assertSee('North depot')->assertSee('Unrecorded')
+            ->assertDontSee('Outside Team Place')->assertViewHas('geography', function ($results): bool {
+                $gps = $results->getCollection()->firstWhere('location_kind', 'gps');
+
+                return $results->total() === 3 && $gps?->source === 'general_qr'
+                    && (int) $gps->lead_count === 2 && (int) $gps->unassigned_count === 2;
+            });
+        $this->actingAs($manager, 'web')->get(route('admin.analytics', ['source' => 'general_qr']))
+            ->assertOk()->assertDontSee('North depot');
+    }
+
     public function test_manager_is_strictly_scoped_to_assigned_team_and_blocked_from_admin_and_cross_team_data(): void
     {
         $admin = $this->staff(StaffRole::Admin, '9876570010', 'Sys Admin');
@@ -142,8 +170,17 @@ class ManagerRoleTest extends TestCase
             ->assertSee('Alpha follow-up')
             ->assertDontSee('Beta follow-up');
 
-        // Own-team lead and task management succeed.
-        $this->get(route('admin.leads.show', $leadA))->assertOk()->assertSee('Lead Alpha');
+        // Own-team lead and task management succeed with single Assign Task card and without Admin DPDP controls.
+        $mgrShow = $this->get(route('admin.leads.show', $leadA))
+            ->assertOk()
+            ->assertSee('Lead Alpha')
+            ->assertSee('lead-detail__profile')
+            ->assertSee('lead-detail__actions')
+            ->assertSee('WhatsApp: Purchase interest')
+            ->assertDontSee('Referral and personal data')
+            ->assertDontSee('Anonymize lead')
+            ->assertDontSee('Save classification');
+        $this->assertSame(1, substr_count($mgrShow->getContent(), 'Assign follow-up task'));
         $this->post(route('admin.leads.tasks.store', $leadA), [
             'subject' => 'Team manager review',
             'due_at' => now('Asia/Kolkata')->addHours(2)->format('Y-m-d\TH:i'),
@@ -171,12 +208,87 @@ class ManagerRoleTest extends TestCase
         $this->get(route('admin.bonuses.index'))->assertForbidden();
         $this->patch(route('admin.leads.classification', $leadA), ['classification' => 'B'])->assertForbidden();
 
-        // Admin retains full visibility across both teams.
+        // Admin retains full visibility across both teams and sees single non-duplicated Lead Details action cards.
         $this->actingAs($admin, 'web')
             ->get(route('admin.leads.index'))
             ->assertOk()
             ->assertSee('Lead Alpha')
             ->assertSee('Lead Beta');
+        $adminShow = $this->get(route('admin.leads.show', $leadA))
+            ->assertOk()
+            ->assertSee('lead-detail__profile')
+            ->assertSee('lead-detail__actions')
+            ->assertSee('Save classification')
+            ->assertSee('Anonymize lead');
+        $this->assertSame(1, substr_count($adminShow->getContent(), 'Assign follow-up task'));
+        $this->assertSame(1, substr_count($adminShow->getContent(), 'Referral and personal data'));
+    }
+
+    public function test_linked_task_access_follows_current_lead_team_and_dashboard_filters_the_assignee(): void
+    {
+        $oldManager = $this->staff(StaffRole::Manager, '9876570041', 'Former manager');
+        $newManager = $this->staff(StaffRole::Manager, '9876570042', 'Current manager');
+        $oldSeller = $this->staff(StaffRole::Salesperson, '9876570043', 'Former seller', $oldManager->id);
+        $newSeller = $this->staff(StaffRole::Salesperson, '9876570044', 'Current seller', $newManager->id);
+        $admin = $this->staff(StaffRole::Admin, '9876570045', 'Admin');
+        $lead = $this->lead($oldSeller, '9876570046', 'Reassigned customer');
+        $entry = $lead->whatsappFollowUpTasks()->create([
+            'assigned_staff_id' => $oldSeller->id,
+            'purpose' => 'purchase_interest',
+        ]);
+        $task = app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+        $task->update(['due_at' => now()->subDays(3)]);
+        $lead->update(['salesperson_id' => $newSeller->id]);
+
+        $this->actingAs($oldSeller, 'sanctum')->getJson('/api/v1/tasks')
+            ->assertOk()->assertJsonPath('meta.total', 0);
+        $this->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed'])->assertNotFound();
+        $this->actingAs($oldManager, 'web')->get(route('admin.tasks.index'))->assertOk()
+            ->assertDontSee('Reassigned customer');
+        $this->patch(route('admin.tasks.update', $task), ['status' => 'completed'])->assertNotFound();
+        $this->actingAs($newManager, 'web')->get(route('admin.tasks.index'))->assertOk()
+            ->assertSee('Reassigned customer');
+
+        app(FollowUpTasks::class)->sendDueAlerts(1440, 2880);
+        $this->assertNull($task->fresh()->reminded_at);
+        $this->assertNull($task->fresh()->escalated_at);
+
+        $this->actingAs($admin, 'web');
+        foreach ([$oldSeller->id => 1, $newSeller->id => 0] as $sellerId => $expected) {
+            $filters = ['salesperson_id' => $sellerId];
+            $dashboard = $this->get(route('dashboard', $filters))->assertOk();
+            $this->assertSame($expected, $dashboard->viewData('stats')['pending_tasks']);
+            $list = $this->get(route('admin.tasks.index', [...$filters, 'status' => 'open']))->assertOk();
+            $this->assertSame($expected, $list->viewData('tasks')->total());
+        }
+        $this->actingAs($newManager, 'web')->patch(route('admin.tasks.update', $task), ['status' => 'completed'])
+            ->assertRedirect();
+        $this->assertSame('completed', $entry->fresh()->status);
+    }
+
+    public function test_test_drive_drilldown_filters_event_date_and_preserves_manager_scope(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-17 12:00', 'Asia/Kolkata'));
+        $manager = $this->staff(StaffRole::Manager, '9876570051', 'Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570052', 'Seller', $manager->id);
+        $other = $this->staff(StaffRole::Salesperson, '9876570053', 'Outside seller');
+        $beforeMidnight = CarbonImmutable::parse('2026-12-16 23:59', 'Asia/Kolkata')->utc();
+        $atMidnight = $beforeMidnight->addMinute();
+        foreach ([
+            [$seller, '9876570054', 'Drive in range', $atMidnight],
+            [$seller, '9876570055', 'Drive out of range', $beforeMidnight],
+            [$other, '9876570056', 'Outside team drive', $atMidnight],
+        ] as [$owner, $number, $name, $booked]) {
+            $lead = $this->lead($owner, $number, $name);
+            $lead->forceFill(['test_drive_response' => true, 'created_at' => $beforeMidnight])->save();
+            TestDrive::create(['lead_id' => $lead->id, 'booked_at' => $booked]);
+        }
+
+        $this->actingAs($manager, 'web');
+        $url = route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, 'from' => '2026-12-17']);
+        $overview = $this->get(route('dashboard', ['range' => 'today']))->assertOk()->assertSee($url);
+        $this->assertSame(1, $overview->viewData('stats')['test_drives_confirmed']);
+        $this->get($url)->assertOk()->assertSee('Drive in range')->assertDontSee('Drive out of range')->assertDontSee('Outside team drive');
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
@@ -214,12 +326,18 @@ class ManagerRoleTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.escalated', 'record_id' => $task->id]);
     }
 
-    public function test_low_rating_alert_notifies_salespersons_assigned_manager_and_admins_without_cross_team_leak(): void
+    #[TestWith([2, null, true])]
+    #[TestWith([2, 'Needs cleaner showroom', true])]
+    #[TestWith([5, 'The handover was terrible', true])]
+    #[TestWith([5, 'Negative feedback about the handover', true])]
+    #[TestWith([5, 'Helpful salesperson', false])]
+    public function test_feedback_alert_notifies_salespersons_assigned_manager_and_admins_without_cross_team_leak(int $rating, ?string $review, bool $alert): void
     {
         Queue::fake();
         config([
             'udo.whatsapp_documented_journey' => true,
             'udo.whatsapp_feedback_alert_below' => 3,
+            'udo.negative_feedback_terms' => ['terrible'],
         ]);
 
         $admin = $this->staff(StaffRole::Admin, '9876570031', 'Alert Admin');
@@ -250,19 +368,26 @@ class ManagerRoleTest extends TestCase
             ],
         ]);
 
-        $outcome = app(InboundMessageHandler::class)->handle(
+        $handler = app(InboundMessageHandler::class);
+        $reply = ['text' => trim("FEEDBACK {$rating} {$review}"), 'reply_to' => $prompt->provider_id];
+        $outcome = $handler->handle(
             'wamid.fb.reply.mgr',
             $lead->wa_number,
             'text',
-            ['text' => 'FEEDBACK 2 Needs cleaner showroom', 'reply_to' => $prompt->provider_id],
+            $reply,
             CarbonImmutable::now('UTC'),
         );
         $this->assertSame('test_drive_feedback_recorded', $outcome);
+        $this->assertSame('duplicate_provider_id', $handler->handle('wamid.fb.reply.mgr', $lead->wa_number, 'text', $reply, CarbonImmutable::now('UTC')));
+        $this->assertSame($rating, $drive->fresh()->feedback_rating);
+        $this->assertSame($review, $drive->fresh()->feedback_text);
 
-        $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
-        $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        if ($alert) {
+            $this->assertDatabaseHas('staff_notifications', ['user_id' => $managerA->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+            $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
+        }
         $this->assertDatabaseMissing('staff_notifications', ['user_id' => $managerB->id, 'type' => 'low_test_drive_rating']);
-        $this->assertSame(2, StaffNotification::where('test_drive_id', $drive->id)->where('type', 'low_test_drive_rating')->count());
+        $this->assertSame($alert ? 2 : 0, StaffNotification::where('test_drive_id', $drive->id)->where('type', 'low_test_drive_rating')->count());
     }
 
     public function test_manager_migration_blocks_destructive_rollback_when_manager_records_exist_and_resumes_safely(): void

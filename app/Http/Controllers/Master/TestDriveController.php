@@ -34,7 +34,7 @@ class TestDriveController extends Controller
                 $query->where('booked_at', '>=', $day->utc())->where('booked_at', '<', $day->addDay()->utc());
             })
             ->when(isset($filters['filter']), fn ($query) => match ($filters['filter']) {
-                'confirmed' => $query->whereHas('lead', fn ($lead) => $lead->where('test_drive_response', true)),
+                'confirmed' => $query->whereHas('lead', fn ($lead) => $lead->withConfirmedTestDriveInterest()),
                 'scheduled' => $query->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance'),
                 'pending' => $query->whereNull('attendance'),
                 'd1' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->whereNotNull('reminded_at')),

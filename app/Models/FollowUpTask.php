@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\StaffRole;
+use App\Services\OperationsNotifications;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,7 +15,7 @@ class FollowUpTask extends Model
 
     protected $fillable = [
         'lead_id', 'salesperson_id', 'manager_id', 'test_drive_id', 'subject', 'status', 'remarks',
-        'due_at', 'completed_at', 'reminded_at', 'escalated_at', 'escalation_trigger', 'automation_key',
+        'due_at', 'completed_at', 'reminded_at', 'escalated_at', 'escalation_trigger', 'automation_key', 'whatsapp_follow_up_task_id',
     ];
 
     protected function casts(): array
@@ -43,5 +46,42 @@ class FollowUpTask extends Model
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereIn('status', ['pending', 'delayed']);
+    }
+
+    public function scopeVisibleTo(Builder $query, User $actor): Builder
+    {
+        if ($actor->can('view-all-leads-reports')) {
+            return $query;
+        }
+
+        if ($actor->role === StaffRole::Manager) {
+            return $query->where(fn (Builder $scope) => $scope
+                ->where(fn (Builder $regular) => $regular->whereNull('whatsapp_follow_up_task_id')
+                    ->where(fn (Builder $team) => $team->where('manager_id', $actor->id)
+                        ->orWhereHas('salesperson', fn (Builder $seller) => $seller->where('manager_id', $actor->id))))
+                ->orWhere(fn (Builder $linked) => $linked->whereNotNull('whatsapp_follow_up_task_id')
+                    ->whereHas('lead.salesperson', fn (Builder $seller) => $seller->where('manager_id', $actor->id))));
+        }
+
+        $isFinanceRecipient = app(OperationsNotifications::class)->financeRecipient()?->id === $actor->id;
+
+        return $query->where('salesperson_id', $actor->id)->where(fn (Builder $scope) => $scope
+            ->whereNull('whatsapp_follow_up_task_id')
+            ->orWhereHas('lead', fn (Builder $lead) => $lead->where('salesperson_id', $actor->id))
+            ->when($isFinanceRecipient, fn (Builder $finance) => $finance->orWhereHas(
+                'whatsappFollowUpTask', fn (Builder $entry) => $entry->where('purpose', 'finance_assistance'),
+            )));
+    }
+
+    public function whatsappFollowUpTask(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppFollowUpTask::class);
+    }
+
+    public function scopeFromTaskDate(Builder $query, ?CarbonImmutable $from): Builder
+    {
+        return $query->when($from, fn (Builder $dated) => $dated->where(fn (Builder $dates) => $dates
+            ->where('due_at', '>=', $from)
+            ->orWhere(fn (Builder $unscheduled) => $unscheduled->whereNull('due_at')->where('created_at', '>=', $from))));
     }
 }

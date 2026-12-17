@@ -29,6 +29,7 @@ class FollowUpTaskRequest extends FormRequest
 
         return [
             'status' => ['required', Rule::in(FollowUpTask::STATUSES)],
+            'due_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
             'remarks' => ['nullable', 'required_if:status,pending,delayed', 'required_if:escalate,1', 'string', 'max:2000'],
             'escalate' => ['sometimes', 'boolean'],
         ];

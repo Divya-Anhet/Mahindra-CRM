@@ -442,6 +442,19 @@ class OutboundMessageService
         return $this->queueSend($lead, $logical, $eventKey, []);
     }
 
+    public function queuePurchaseInterestAcknowledgement(Lead $lead): ?MessageLog
+    {
+        $consentId = $lead->consents()->whereNull('withdrawn_at')->max('id');
+        if ($consentId === null) {
+            return null;
+        }
+        $existing = $lead->messageLogs()->where('direction', 'out')
+            ->where('payload_redacted->logical_template', 'purchase_interest_thanks')
+            ->where('payload_redacted->consent_id', $consentId)->oldest('id')->first();
+
+        return $existing ?? $this->queueSend($lead, 'purchase_interest_thanks', "purchase_interest_thanks:{$consentId}", [], allowSession: true);
+    }
+
     public function queueCustomerSession(Lead $lead, string $action, string $key): bool
     {
         if ($this->canSendToLead($lead) !== null || ! $this->hasOpenCustomerWindow($lead)) {

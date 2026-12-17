@@ -94,20 +94,73 @@ class FollowUpTasks
         }, 3);
     }
 
+    public function linkWhatsAppTask(WhatsAppFollowUpTask $entry, Lead $lead, ?TestDrive $drive = null): ?FollowUpTask
+    {
+        if ($entry->assigned_staff_id === null) {
+            return null;
+        }
+        $trigger = match ($entry->purpose) {
+            'purchase_interest' => FollowUpTrigger::PurchaseInterest,
+            'test_drive_response' => FollowUpTrigger::TestDriveRequested,
+            'finance_assistance' => FollowUpTrigger::Finance,
+            default => null,
+        };
+        if ($trigger === null) {
+            return null;
+        }
+        $linked = $entry->followUpTask()->first();
+        if ($linked !== null) {
+            return $linked;
+        }
+        $existing = $entry->journey_scope === 0 && ($trigger !== FollowUpTrigger::TestDriveRequested || $drive !== null)
+            ? $lead->followUpTasks()->whereNull('whatsapp_follow_up_task_id')->where('salesperson_id', $entry->assigned_staff_id)
+                ->where('automation_key', $trigger->value.($drive === null ? '' : ':'.$drive->id))->first()
+            : null;
+        if ($existing !== null) {
+            $existing->update(['whatsapp_follow_up_task_id' => $entry->id]);
+            if ($entry->status === 'completed' && $existing->status !== 'completed') {
+                $existing->update(['status' => 'completed', 'completed_at' => $entry->updated_at]);
+            } elseif ($existing->status === 'completed' && $entry->status !== 'completed') {
+                $entry->update(['status' => 'completed']);
+            }
+
+            return $existing;
+        }
+        $minutes = filter_var(config("udo.follow_up_automation.minutes.{$trigger->value}"), FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 525600]]);
+
+        return $lead->followUpTasks()->create([
+            'whatsapp_follow_up_task_id' => $entry->id,
+            'salesperson_id' => $entry->assigned_staff_id,
+            'manager_id' => $this->resolveManagerId($lead->salesperson ?? $entry->assignedStaff),
+            'test_drive_id' => $drive?->id,
+            'subject' => $entry->purposeLabel(),
+            'status' => $entry->status,
+            'due_at' => $minutes === false ? null : $entry->created_at?->copy()->addMinutes($minutes),
+            'completed_at' => $entry->status === 'completed' ? $entry->updated_at : null,
+        ]);
+    }
+
     public function update(FollowUpTask $task, User $actor, array $input): FollowUpTask
     {
         return DB::transaction(function () use ($task, $actor, $input): FollowUpTask {
-            $locked = FollowUpTask::lockForUpdate()->findOrFail($task->id);
-            $canManageTeamTask = $actor->role === StaffRole::Manager
-                && ($locked->manager_id === $actor->id || $locked->salesperson?->manager_id === $actor->id);
-            abort_unless($actor->can('view-all-leads-reports') || $canManageTeamTask || $locked->salesperson_id === $actor->id, 404);
+            Lead::lockForUpdate()->findOrFail($task->lead_id);
+            $locked = FollowUpTask::visibleTo($actor)->lockForUpdate()->findOrFail($task->id);
             abort_if($locked->lead->anonymized_at !== null, 409);
             $before = $this->state($locked);
             $locked->status = $input['status'];
             $locked->remarks = $input['remarks'] ?? null;
+            if (isset($input['due_at'])) {
+                $locked->due_at = CarbonImmutable::createFromFormat('Y-m-d\TH:i', $input['due_at'], 'Asia/Kolkata')->utc();
+            }
             $locked->completed_at = $locked->status === 'completed' ? ($locked->completed_at ?? now('UTC')) : null;
             if ($locked->isDirty()) {
                 $locked->save();
+                if ($locked->whatsapp_follow_up_task_id !== null) {
+                    WhatsAppFollowUpTask::whereKey($locked->whatsapp_follow_up_task_id)->update([
+                        'status' => $locked->status === 'completed' ? 'completed' : 'pending',
+                    ]);
+                }
                 AuditLog::record($actor, $locked, $before, $this->state($locked), action: 'follow_up.updated');
             }
             if (($input['escalate'] ?? false) && ($locked->status === 'completed' || ! $this->escalate($locked, $actor))) {
@@ -118,6 +171,14 @@ class FollowUpTasks
         }, 3);
     }
 
+    public function attachWhatsAppTestDrive(Lead $lead, TestDrive $drive): void
+    {
+        $scope = $lead->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id') ?? 0;
+        $entry = WhatsAppFollowUpTask::where('lead_id', $lead->id)->where('purpose', 'test_drive_response')
+            ->where('journey_scope', $scope)->first();
+        $entry?->followUpTask()->whereNull('test_drive_id')->update(['test_drive_id' => $drive->id]);
+    }
+
     public function sendDueAlerts(int $dayOneMinutes, int $dayTwoMinutes): void
     {
         FollowUpTask::open()->where('due_at', '<=', now('UTC')->subMinutes($dayOneMinutes))
@@ -126,8 +187,14 @@ class FollowUpTasks
                 ->whereNull('escalated_at')->where('due_at', '<=', now('UTC')->subMinutes($dayTwoMinutes))))
             ->eachById(function (FollowUpTask $task) use ($dayOneMinutes, $dayTwoMinutes): void {
                 DB::transaction(function () use ($task, $dayOneMinutes, $dayTwoMinutes): void {
+                    $lead = Lead::lockForUpdate()->find($task->lead_id);
                     $locked = FollowUpTask::open()->lockForUpdate()->find($task->id);
-                    if ($locked === null || $locked->lead->anonymized_at !== null) {
+                    if ($locked === null || $locked->due_at === null || $lead === null || $lead->anonymized_at !== null) {
+                        return;
+                    }
+                    if ($locked->whatsapp_follow_up_task_id !== null && $locked->salesperson_id !== $lead->salesperson_id
+                        && ($locked->whatsappFollowUpTask?->purpose !== 'finance_assistance'
+                            || $this->notifications->financeRecipient()?->id !== $locked->salesperson_id)) {
                         return;
                     }
                     $now = now('UTC');
@@ -149,7 +216,9 @@ class FollowUpTasks
         if ($task->escalated_at !== null) {
             return true;
         }
-        $managerId = $task->manager_id ?? $this->resolveManagerId($task->salesperson);
+        $managerId = $task->whatsapp_follow_up_task_id !== null
+            ? $this->resolveManagerId($task->lead->salesperson)
+            : ($task->manager_id ?? $this->resolveManagerId($task->salesperson));
         $manager = $managerId === null ? null : User::where('active', true)
             ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
             ->find($managerId);
@@ -191,8 +260,9 @@ class FollowUpTasks
     public function completeWhatsAppTask(int $taskId, User $actor, bool $allowAdmin = false): WhatsAppFollowUpTask
     {
         return DB::transaction(function () use ($taskId, $actor, $allowAdmin): WhatsAppFollowUpTask {
-            $entry = WhatsAppFollowUpTask::lockForUpdate()->findOrFail($taskId);
+            $entry = WhatsAppFollowUpTask::findOrFail($taskId);
             $lead = Lead::lockForUpdate()->findOrFail($entry->lead_id);
+            $entry = WhatsAppFollowUpTask::lockForUpdate()->findOrFail($taskId);
             $isOwner = $entry->assigned_staff_id === $actor->id && $lead->salesperson_id === $actor->id;
             $isFinanceAssignee = $entry->purpose === 'finance_assistance'
                 && $entry->assigned_staff_id === $actor->id
@@ -208,6 +278,10 @@ class FollowUpTasks
             }
 
             if ($entry->status !== 'completed') {
+                $task = $this->linkWhatsAppTask($entry, $lead);
+                if ($task !== null && $task->status !== 'completed') {
+                    $this->update($task, $actor, ['status' => 'completed', 'remarks' => $task->remarks]);
+                }
                 $entry->update(['status' => 'completed']);
                 AuditLog::record($actor, $entry, ['status' => 'pending'], ['status' => 'completed'], action: 'follow_up.completed');
             }
@@ -218,10 +292,6 @@ class FollowUpTasks
 
     private function handledByWhatsAppTask(Lead $locked, FollowUpTrigger $trigger, int $assigneeId): bool
     {
-        if (! config('udo.whatsapp_documented_journey')) {
-            return false;
-        }
-
         $purpose = match ($trigger) {
             FollowUpTrigger::PurchaseInterest => 'purchase_interest',
             FollowUpTrigger::TestDriveRequested => 'test_drive_response',

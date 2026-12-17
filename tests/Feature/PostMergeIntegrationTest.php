@@ -431,10 +431,24 @@ class PostMergeIntegrationTest extends TestCase
             'button_id' => 'finance_assistance:yes',
         ], CarbonImmutable::now('UTC')));
 
-        // Option A: documented journey writes whatsapp_follow_up_tasks, skips duplicate FollowUpTask for TestDriveRequested, assigns finance to salesperson.
+        // Each compatibility record maps to one operational task, with no duplicate automation task.
         $this->assertSame(1, WhatsAppFollowUpTask::where('lead_id', $lead->id)->where('purpose', 'test_drive_response')->count());
         $this->assertSame(1, WhatsAppFollowUpTask::where('lead_id', $lead->id)->where('purpose', 'finance_assistance')->where('assigned_staff_id', $seller->id)->count());
-        $this->assertSame(0, FollowUpTask::where('lead_id', $lead->id)->count());
+        $this->assertSame(2, FollowUpTask::where('lead_id', $lead->id)->whereNotNull('whatsapp_follow_up_task_id')->count());
+        $this->assertSame(0, FollowUpTask::where('lead_id', $lead->id)->whereNull('whatsapp_follow_up_task_id')->count());
+        $operational = FollowUpTask::where('lead_id', $lead->id)->where('subject', 'Test drive response')->sole();
+        $this->assertNotNull($operational->test_drive_id);
+        $this->actingAs($admin, 'web')->get(route('dashboard', ['range' => 'all']))
+            ->assertOk()->assertViewHas('stats', fn (array $stats): bool => $stats['pending_tasks'] === 2);
+        Sanctum::actingAs($seller);
+        $this->getJson('/api/v1/tasks?status=pending')->assertOk()->assertJsonFragment(['id' => $operational->id]);
+        $this->patchJson("/api/v1/tasks/{$operational->id}", ['status' => 'delayed'])->assertUnprocessable();
+        $this->patchJson("/api/v1/tasks/{$operational->id}", [
+            'status' => 'delayed', 'remarks' => 'Customer asked for a callback later', 'due_at' => '2026-12-16T10:00',
+        ])->assertOk()->assertJsonPath('data.status', 'delayed');
+        $this->assertSame('2026-12-16 04:30:00', $operational->fresh()->due_at->format('Y-m-d H:i:s'));
+        Sanctum::actingAs($otherSeller);
+        $this->patchJson("/api/v1/tasks/{$operational->id}", ['status' => 'completed'])->assertNotFound();
 
         // A distinct finance specialist still receives their automation task if explicitly configured.
         config(['udo.finance_recipient_id' => $financeSpecialist->id]);
@@ -494,6 +508,7 @@ class PostMergeIntegrationTest extends TestCase
             ->assertOk()->assertSee('Follow-up tasks')->assertSee('Finance assistance');
         $this->actingAs($admin, 'web')->post(route('admin.whatsapp-follow-ups.complete', $waTask->id))->assertRedirect();
         $this->assertSame('completed', $waTask->fresh()->status);
+        $this->assertSame('completed', $waTask->followUpTask()->sole()->status);
         $this->assertDatabaseHas('audit_logs', ['action' => 'follow_up.completed', 'actor_id' => $admin->id, 'record_id' => $waTask->id]);
 
         Sanctum::actingAs($seller);

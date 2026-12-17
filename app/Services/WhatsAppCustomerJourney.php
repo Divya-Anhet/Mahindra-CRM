@@ -77,9 +77,11 @@ class WhatsAppCustomerJourney
             $journey->storeConsentScopedDecision($lead, $field, $answer);
             AuditLog::record(null, $lead, [$field => $previous], [$field => $answer], action: 'lead.customer_response');
             if ($field === 'purchase_interest' && $answer) {
-                $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
-                app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::PurchaseInterest);
-                $this->outbound->queueCustomerTemplate($lead, 'purchase_interest_thanks', $key);
+                $followUp = $journey->createFollowUp($lead, TemplateRegistry::PURCHASE_INTEREST);
+                if ($followUp->wasRecentlyCreated) {
+                    $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
+                }
+                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
                 if ($lead->status === LeadStatus::WhatsappSent) {
                     $this->outbound->queueModelMenu($lead);
                 }
@@ -187,10 +189,8 @@ class WhatsAppCustomerJourney
 
         $rating = $hasRating ? (int) $match[1] : $drive->customer_rating;
         $feedback = isset($review[2]) ? trim($review[2]) : (isset($match[2]) ? trim($match[2]) : $drive->customer_feedback);
-        $negative = isset($review[1]) && mb_strtolower($review[1]) === 'negative feedback';
-        foreach (config('udo.negative_feedback_terms', []) as $term) {
-            $negative = $negative || ($feedback !== null && mb_stripos($feedback, $term) !== false);
-        }
+        $negative = (isset($review[1]) && mb_strtolower($review[1]) === 'negative feedback')
+            || app(TestDriveFeedback::class)->isNegative($feedback);
 
         $before = $drive->only(['customer_rating']);
         $drive->update([

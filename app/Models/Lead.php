@@ -6,6 +6,7 @@ use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Support\MobileNumber;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -116,6 +117,19 @@ class Lead extends Model
     public function latestConsent(): HasOne
     {
         return $this->hasOne(Consent::class, 'lead_id')->latestOfMany('granted_at');
+    }
+
+    public function latestActiveJourneyRenewal(): HasOne
+    {
+        return $this->hasOne(Consent::class)->ofMany(['id' => 'max'], fn (Builder $consents) => $consents
+            ->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at'));
+    }
+
+    public function scopeWithConfirmedTestDriveInterest(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $answers) => $answers
+            ->whereHas('latestActiveJourneyRenewal', fn (Builder $renewal) => $renewal->where('whatsapp_journey_answers->test_drive_response', true))
+            ->orWhere(fn (Builder $original) => $original->whereDoesntHave('latestActiveJourneyRenewal')->where('test_drive_response', true)));
     }
 
     public function model(): BelongsTo

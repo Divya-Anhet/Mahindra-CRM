@@ -57,6 +57,7 @@ class ReportingController extends Controller
             'counts' => $this->funnelCounts($reports, $filters),
             'people' => $this->performancePage($reports, $filters),
             'standPerformance' => $this->standPerformancePage($reports, $filters),
+            'geography' => $reports->geography($filters)->paginate(25, ['*'], 'geo_page')->withQueryString()->fragment('lead-geography'),
             ...$this->filterOptions($request->user()),
         ]);
     }

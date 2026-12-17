@@ -167,9 +167,41 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
   final _form = GlobalKey<FormState>();
   late String _status = widget.task.status;
   late String _remarks = widget.task.remarks ?? '';
+  DateTime? _dueIst;
   bool _escalate = false;
   bool _saving = false;
   String? _error;
+
+  Future<void> _pickDueDate() async {
+    final today = DateTime.now().toUtc().add(
+      const Duration(hours: 5, minutes: 30),
+    );
+    final due =
+        _dueIst ??
+        widget.task.dueAt?.toUtc().add(const Duration(hours: 5, minutes: 30)) ??
+        today;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: DateTime(due.year, due.month, due.day),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: due.hour, minute: due.minute),
+    );
+    if (time == null || !mounted) return;
+    setState(
+      () => _dueIst = DateTime.utc(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      ),
+    );
+  }
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
@@ -180,6 +212,8 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
         'status': _status,
         'remarks': _remarks.trim(),
         'escalate': _escalate,
+        if (_dueIst != null)
+          'due_at': _dueIst!.toIso8601String().substring(0, 16),
       });
       if (mounted) Navigator.of(context).pop(true);
     } on UdoApiException catch (error) {
@@ -191,6 +225,10 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final due = _dueIst
+        ?.toIso8601String()
+        .substring(0, 16)
+        .replaceFirst('T', ' ');
     return AlertDialog(
       title: Text(widget.task.subject),
       content: SingleChildScrollView(
@@ -227,6 +265,10 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
                     ? 'Enter remarks for this task.'
                     : null,
                 onSaved: (value) => _remarks = value ?? '',
+              ),
+              OutlinedButton(
+                onPressed: _saving ? null : _pickDueDate,
+                child: Text(due == null ? 'Set due date (IST)' : '$due IST'),
               ),
               if (widget.task.canEscalate && _status != 'completed')
                 CheckboxListTile(

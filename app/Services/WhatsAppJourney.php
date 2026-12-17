@@ -26,22 +26,29 @@ class WhatsAppJourney
     public function recordDecision(Lead $lead, string $purpose, bool $answer): void
     {
         $this->storeConsentScopedDecision($lead, $purpose, $answer);
-        $renewal = $this->activeRenewal($lead);
-
         if ($answer) {
-            $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
-                ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
-                : $lead->salesperson_id;
-
-            WhatsAppFollowUpTask::firstOrCreate([
-                'lead_id' => $lead->id,
-                'purpose' => $purpose,
-                'journey_scope' => $renewal?->id ?? 0,
-            ], ['assigned_staff_id' => $assigneeId]);
-            $this->notifications->whatsappFollowUp($lead, $purpose, $renewal?->id ?? 0, $assigneeId);
+            $entry = $this->createFollowUp($lead, $purpose);
+            if ($entry->wasRecentlyCreated) {
+                $this->notifications->whatsappFollowUp($lead, $purpose, $entry->journey_scope, $entry->assigned_staff_id);
+            }
         } else {
             $this->offerReferral($lead);
         }
+    }
+
+    public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask
+    {
+        $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
+            ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
+            : $lead->salesperson_id;
+        $entry = WhatsAppFollowUpTask::firstOrCreate([
+            'lead_id' => $lead->id,
+            'purpose' => $purpose,
+            'journey_scope' => $this->activeRenewal($lead)?->id ?? 0,
+        ], ['assigned_staff_id' => $assigneeId]);
+        app(FollowUpTasks::class)->linkWhatsAppTask($entry, $lead);
+
+        return $entry;
     }
 
     public function currentDecision(Lead $lead, string $purpose): ?bool
@@ -334,6 +341,9 @@ class WhatsAppJourney
 
         $this->recordDecision($lead, $purpose, $reply[2] === 'yes');
         if ($purpose === TemplateRegistry::PURCHASE_INTEREST) {
+            if ($reply[2] === 'yes') {
+                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
+            }
             $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}");
         }
 
@@ -386,8 +396,9 @@ class WhatsAppJourney
         $threshold = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
             'options' => ['min_range' => 1, 'max_range' => 5],
         ]);
-        if ($threshold !== false && $rating < $threshold) {
-            $this->notifications->lowTestDriveRating($lead, $drive);
+        $lowRating = $threshold !== false && $rating < $threshold;
+        if ($lowRating || app(TestDriveFeedback::class)->isNegative($text)) {
+            $this->notifications->lowTestDriveRating($lead, $drive, $lowRating);
         }
 
         return 'test_drive_feedback_recorded';
