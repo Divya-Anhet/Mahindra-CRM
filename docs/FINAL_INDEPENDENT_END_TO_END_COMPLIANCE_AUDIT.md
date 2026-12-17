@@ -2,10 +2,12 @@
 
 ## 1. Executive Audit Verdict
 
-- **Audit Date**: 2026-12-16
+- **Audit Date**: 2026-12-17
 - **Workspace & Branch**: `Anees-Crm`
-- **Audited Code Checkpoint**: **`6c14b9cb65570772fb35c1e11d390945b4ab2938`** (`6c14b9c` — integrates `origin/main` `d01e873..e50358e` plus provider-independent VAHAN readiness and VAHAN/WhatsApp end-to-end tests; excludes Laravel Boost/AI scaffolding and local secrets)
-- **Live Staging Environment**: AWS EC2 `i-0768efb8735b21ab0` (`ap-south-1`, `https://13.204.201.20`), backed up at `/var/backups/mahindra-6c14b9c.N9Co5Slg`, running checkpoint `6c14b9c` cleanly (`HTTPS_LOGIN=200`, `jobs=0`, `leads_count=22`).
+- **Audited Code Checkpoints**:
+  - **`b70bd65bc60e333a250bbfeb33a5cb3127d2b5f2`** (`b70bd65`): Removed duplicate Lead Details cards, restored `.lead-detail__profile` grid, preserved Manager `view-team-leads-reports` task access & task list.
+  - **`a0c9cb18b5b5d224253f07f9098d60f789e5b0f9`** (`a0c9cb1`): Resolved physical-phone OCR failure (Nginx `16m` body size, PHP `16M`/`256M` limits, `php8.3-gd` EXIF orientation/resize/contrast fallback, `IND` HSRP stripping, browser canvas resize + 413 handling) and physical GPS failure (two-stage high-accuracy -> coarse fallback + explicit permission-denied handling + `lead-intake.js` cache busting); fixed webhook timestamp race in `WhatsAppAndTestDriveTest`.
+- **Live Staging Environment**: AWS EC2 `i-0768efb8735b21ab0` (`ap-south-1`, `https://13.204.201.20`), backed up at `/var/backups/mahindra-b70bd65.cx4guLsB` and `/var/backups/mahindra-a0c9cb1.JmTJlZhP`, running checkpoint `a0c9cb1` cleanly (`HTTPS_LOGIN=200`, `jobs=0`, `leads_count=22`, `client_max_body_size 16m`, `php8.3-gd` + `exif`, `upload_max_filesize=16M`).
 - **Authorized Baseline Documents**:
   1. `UDO_Mahindra_Final_Change_Requirements_Development_Team.pdf` (5-page Client Change Requirements & Handover, §§1–17)
   2. [UDO_Mahindra_Implementation_Plan.md](file:///C:/Users/shaik/Desktop/Anhet%20WorkSpace/Project%20Documentation/UDO_Mahindra_Implementation_Plan.md) (§§1–9)
@@ -14,12 +16,12 @@
 
 ### Summary Compliance Posture
 
-- **Documented Mandatory Scope**: **`80 / 80` (`100.0%`)** implemented and verified in automated regression (`173 tests, 2,418 assertions` PHPUnit + `25 / 25` Flutter widget tests) and core staging/emulator checks.
+- **Documented Mandatory Scope**: **`80 / 80` (`100.0%`)** implemented and verified in automated regression (`174 tests, 2,443 assertions` PHPUnit + `25 / 25` Flutter widget tests) and core staging/emulator checks.
 - **Documented PDF Scope (excluding unapproved Plan §6#13 vernacular/offline)**: **`87 / 90` (`96.67%`)** fully implemented (`AUD-QR-07` provider-independent readiness implemented while external VAHAN API contract remains blocked on Clarification #1; `AUD-LM-07` backward-edit policy awaits Clarification #7; `AUD-DB-08` metric dictionary awaits Clarification #12 sign-off).
 - **All 92 Matrix Requirements (`AUD-*`)**: **`87 / 92` (`94.57%`)** fully implemented (`88 / 92` counting `AUD-QR-07` application-side readiness).
 - **Reverse Scope Audit Verdict**: **`100%` Scope-Compliant**. Zero unapproved business modules were fabricated or left active. Baseline optional features (FAQ/AI helper, OTP login, FCM push, Showroom Staff, Warm Stand Category, Visit GPS, Observed Auto Count, and VAHAN Gateway) remain strictly disabled behind explicit configuration flags (`false` / `local-password`).
-- **Physical / Live UAT Completion Verdict**: **STAGING DEPLOYED (`6c14b9c`), PARTIAL PHYSICAL UAT REMAINING**. Automated, emulator UI, and live Meta template verification (`15 / 15` `APPROVED`, `18` mapped keys) are complete; live physical phone WhatsApp C3b (`No` x3 + referral) -> C3c (`STOP`) on `+918080811780`, physical phone camera vehicle plate photo test, and physical outdoor GPS capture remain for final hands-on sign-off.
-- **Production Go-Live Verdict**: **NOT READY** until physical UAT (`C3b`, `C3c`, camera OCR, outdoor GPS), Section 16 client confirmations (`#1–#14`), production TLS/domain/credentials, and production-scale database backup/migration rehearsal are signed off.
+- **Physical / Live UAT Completion Verdict**: **STAGING UPDATED (`a0c9cb1`) — PHYSICAL PHONE RETEST REQUIRED (NOT YET 100% ACCEPTED)**. Prior physical Android failures on `AUD-QR-06` (`413 Request Entity Too Large` HTML from Nginx 1MB default on `2.84 MB` photo) and `AUD-QR-09` (single 10s GPS call without Stage-2 coarse fallback) have been fixed, deployed, and verified with live EC2 HTTPS `>2 MB` & EXIF `Orientation=6` uploads + headless Chrome DOM tests; **real physical phone camera OCR retest, real outdoor phone GPS retest, and live WhatsApp C3b (`No` x3 + referral) -> C3c (`STOP`) remain UNVERIFIED on physical hardware until retested**.
+- **Production Go-Live Verdict**: **NOT READY** until physical UAT retests (`C3b`, `C3c`, camera OCR, outdoor GPS), Section 16 client confirmations (`#1–#14`), production TLS/domain/credentials, and production-scale database backup/migration rehearsal pass.
 
 ---
 
@@ -125,44 +127,45 @@ Inspection of routes, controllers, services, views, `.env.example`, and `mobile/
 | **2. Documented Scope Implementation Completeness** | **`87 / 90` (`96.67%`)** | All PDF-scoped mandatory & conditional items (`92` minus Plan-only `AUD-QR-11`/`12`); remaining `3` are `AUD-QR-07` (prep ready, live API external §16#1), `AUD-LM-07` (§16#7), and `AUD-DB-08` (§16#12) |
 | **3. Full 92-Item Matrix Implementation Rate** | **`87 / 92` (`94.57%`)** | `88 / 92` counting `AUD-QR-07` application-side readiness; `AUD-QR-11`/`12` intentionally not built |
 | **4. Reverse Scope Compliance** | **`100%`** | Zero unapproved active features; all optional 18-page baseline items gated off by default |
-| **5. Automated Verification Pass Rate** | **`100%` (`173` Laravel / `2,418` assertions; `25 / 25` Flutter)** | Run after final edit on isolated MySQL `8.0.45` (`127.0.0.1:33337`) + `pint --test`, `php -l`, `git diff --check`, `udo:preflight-whatsapp-rollback`, `migrate:fresh` (`38/38`), `dart format`, `flutter analyze`, APK build `716B37ECC...` |
-| **6. Staging / Emulator Acceptance Completeness** | **Staging Deployed & Verified; Physical Hardware Pending** | Verified live on EC2 `6c14b9c` + Emulator `Pixel_10a` (`Today's leads` drilldown, HTTPS QR optional stand & Chrome GPS permission/fallback UI, `--psm 6` OCR `TN09CD5678`, `Vahan disabled` `200`, `422` invalid/blank, `15/15` Meta templates `APPROVED`, RBAC boundaries). Remaining unavoidable phone UAT: C3b + C3c (`+918080811780`), physical camera plate, physical outdoor GPS |
-| **7. Production Readiness** | **NOT READY** | Blocked on remaining physical UAT, Section 16 client sign-offs (`#1–#14`), production-scale DB migration rehearsal, and production domain/TLS/credentials |
+| **5. Automated Verification Pass Rate** | **`100%` (`174` Laravel / `2,443` assertions; `25 / 25` Flutter)** | Run after final edit (`a0c9cb1`) on isolated MySQL `8.0.45` (`127.0.0.1:33337`) + `pint --test`, `php -l`, `git diff --check`, `udo:preflight-whatsapp-rollback`, `migrate:fresh` (`38/38`), `dart format`, `flutter analyze`, `node --check`, APK build `716B37ECC...` |
+| **6. Staging / Physical Acceptance Completeness** | **Staging Deployed (`a0c9cb1`); Physical Retests PENDING** | Verified live on EC2 `a0c9cb1` (`b70bd65` Lead Detail RBAC/layout, Nginx `16m` + `php8.3-gd` `16M` upload, `2.04 MB` `IND KA 01 AB 1234` & `Orientation=6` `TN 09 CD 5678` `HTTP 200`, Chrome live GPS/Stage-2 fallback/Denied/Canvas OCR, `15/15` Meta templates). **Remaining unavoidable physical phone retests**: real phone camera plate OCR, real outdoor GPS coordinate capture, C3b -> C3c (`+918080811780`) |
+| **7. Production Readiness** | **NOT READY** | Blocked on physical phone UAT retests (`OCR`, `GPS`, `C3b/C3c`), Section 16 client sign-offs (`#1–#14`), production-scale DB migration rehearsal, and production domain/TLS/credentials |
 
 ---
 
-## 6. Executed Verification Evidence After Final Code Edit (`6c14b9c`)
+## 6. Executed Verification Evidence After Final Code Edit (`a0c9cb1`)
 
 ### 6A. Local Isolated Verification
-- `composer test` (`127.0.0.1:33337`, MySQL `8.0.45`, `cai_mahindra_udo_test`): **`OK (173 tests, 2418 assertions)`** — zero failures, zero errors, zero skips (includes new `test_provider_independent_vahan_lookup_prepares_sanitized_fields_audits_and_falls_back_safely` and `test_end_to_end_whatsapp_booking_advance_order_purchase_and_chatbot_workflows` in `DocumentedGapClosureTest`).
+- `composer test` (`127.0.0.1:33337`, MySQL `8.0.45`, `cai_mahindra_udo_test`): **`OK (174 tests, 2443 assertions)`** — zero failures, zero errors, zero skips (includes `test_hsrp_ind_prefix_preprocessing_and_gps_coordinate_persistence` in `DocumentedGapClosureTest` and Lead Detail single-render Manager/Admin RBAC assertions in `ManagerRoleTest`).
 - `php vendor/bin/pint --test`: **`passed`**.
-- `php -l` (`app/`, `config/`, `database/`, `routes/`, `tests/`): **`PHP lint OK`**.
-- `git diff --check`: **Exit code `0`**.
+- `php -l`, `node --check public/js/lead-intake.js`, `git diff --check`: **All passed cleanly**.
 - `php artisan --env=testing udo:preflight-whatsapp-rollback`: **Exit code `0`**.
 - `php artisan --env=testing migrate:fresh --no-interaction`: **`38/38` Ran**.
-- `dart format lib test`: **`Formatted 18 files (0 changed)`**.
+- `dart format --output=none --set-exit-if-changed lib test`: **Exit code `0` (`18 files, 0 changed`)**.
 - `flutter analyze --no-pub`: **`No issues found!`**.
 - `flutter test --no-pub`: **`25 / 25` passed**.
 - Staging APK (`mobile/build/app/outputs/flutter-apk/app-debug.apk`): **`183,565,443` bytes**, SHA-256 `716B37ECCFEBD6336E38A7C4D158645EE4A7347240BED8B56E29CC6CD620A8C0`.
 
-### 6B. Live EC2 Staging (`i-0768efb8735b21ab0` — `6c14b9c`) & Emulator (`Pixel_10a`) Verification
-- **Tarball & Backup**: `/var/backups/mahindra-6c14b9c.N9Co5Slg`; `release-6c14b9c.tar.gz` SHA-256 `e3514efa39648b7033f267cc578a9b1411807c9b6de9445040df631a7ab384c6`; `nginx`, `php8.3-fpm`, `mahindra-udo-worker`, `mahindra-udo-scheduler.timer` active; `HTTPS_LOGIN=200`.
-- **Live HTTPS OCR & VAHAN Flag Safety**: `POST /p/q/{token}/plate` on EC2 returned `200` `{"data":{"registration_number":"KA01AB1234","vahan_status":"disabled","vehicle":[]}}` (white PNG `--psm 11`), `200` `{"data":{"registration_number":"TN09CD5678","vahan_status":"disabled","vehicle":[]}}` (yellow bordered JPEG `--psm 6` fallback), and `422` for both blank JPEG and invalid `.txt` upload.
-- **Live General QR Rendering**: Returned `HAS_OPTIONAL_STAND=1` (`Select an Auto Stand (optional)`) and `HAS_GPS_BTN=1` (`Use my location`).
-- **Live RBAC, Lead Detail `e50358e` & Preserved State**: SSM check `ec5770c5-b0b3-465b-9af6-5c5356ec2994` confirmed `seller_web_admin_status=302`, `admin_dash_status=200`, `admin_lead_detail_v2_status=200`, `admin_lead_detail_has_new_layout=true` (`lead-detail__actions`), `mgr_mobile_allowed=false`, `mgr_dash_status=200`, `mgr_admin_users_status=403`, `leads_count=22`, `td10_rating=5`, `td11_rating=2`, `dashboard_rating_count=2`, `dashboard_rating_avg=3.5`, `template_keys=18` (`15/15` Meta-approved), `jobs=0`, `failed_jobs=1` (historical), `vahan_enabled=false`, `bulk_enabled=false`, `driver="cloud"`, `doc_journey=true`, `client_journey=false`, `chatbot_enabled=false`, `auth_mode="local-password"`, `active_8080=false`.
-- **Live Android Emulator (`Pixel_10a`, `emulator-5554`)**:
-  - Installed APK `716B37ECC...`, signed in as `Kavi` against live EC2 `https://13.204.201.20`, tapped **Today's Leads** KPI card -> opened **My leads** with active **`Today's leads x`** filter chip showing Kavi's 2 leads from today.
-  - Opened live EC2 QR form in Chrome (`com.android.chrome`), tapped **Use my location** -> rendered native Android Chrome location permission modal (`Precise` / `Allow while visiting the site` / `Allow this time` / `Never allow`) -> granted `Allow this time` -> verified graceful manual fallback UI (`"Location could not be captured. You can enter a location description."`).
+### 6B. Live EC2 Staging (`i-0768efb8735b21ab0` — `b70bd65` / `a0c9cb1`) & Browser/Emulator Verification
+- **Backups & Infrastructure**: `/var/backups/mahindra-b70bd65.cx4guLsB` & `/var/backups/mahindra-a0c9cb1.JmTJlZhP`; `release-a0c9cb1.tar.gz` SHA-256 `ac6f953d59b10a8fbf35133c0ff918720130619b1b4175f2e4876e0b2a848ab`; Nginx `443` updated with `client_max_body_size 16m;`; `php8.3-gd` installed (`exif` + `gd` loaded); PHP-FPM `/etc/php/8.3/fpm/conf.d/99-udo-uploads.ini` (`upload_max_filesize=16M`, `post_max_size=16M`, `memory_limit=256M`); all 5 services active (`mahindra-udo-worker`, `mahindra-udo-scheduler.timer`, `php8.3-fpm`, `nginx`, `mysql`).
+- **Live EC2 High-Res & EXIF OCR Check (`qr_id=54`)**:
+  - `3200x2400` (`2,037,984` bytes) noisy textured yellow HSRP (`IND KA 01 AB 1234`) -> `200` `{"data":{"registration_number":"KA01AB1234","vahan_status":"disabled","vehicle":[]}}`.
+  - EXIF `Orientation=6` rotated portrait JPEG (`TN 09 CD 5678`) -> `200` `{"data":{"registration_number":"TN09CD5678","vahan_status":"disabled","vehicle":[]}}`.
+  - Zero leftover `/tmp/udo_ocr_*` files (`LEFT_TMP=0`); cache-busted script (`HAS_CACHEBUST=1`).
+- **Live Headless Chrome Against EC2 `https://13.204.201.20`**:
+  - Granted geolocation (`11.016845, 76.955832`) -> populated hidden `latitude`/`longitude` and showed `"Location captured."`.
+  - Simulated Stage-1 timeout -> Stage-2 coarse fallback (`calls=2`, `11.021234, 76.961234`, `"Location captured."`).
+  - Simulated permission denial (`code=1`) -> zero fallback retry (`calls=1`) with clear permission guidance.
+  - Live `3200x2400` yellow plate canvas JPEG uploaded from Chrome -> auto-populated `TN09CD5678` (`"Plate read. Please check the registration number."`).
+- **Live RBAC & Preserved Data**: `/admin/leads/19` Admin (`assign_count=1`, `referral_data_count=1`, `has_profile_grid=true`, `has_actions_grid=true`, `has_5_of_5=true`), Manager (`assign_count=1`, `referral_data_count=0`, `classify_count=0`), `leads_count=22`, `jobs=0`, `qr54_active=true`.
 
 ---
 
 ## 7. Remaining Genuine Unavoidable Physical & External Blockers
 
-1. **Physical Phone WhatsApp UAT (`+918080811780`)**:
-   - **Scenario C3b**: Register via active Avinashi Visit QR `#9` (`https://13.204.201.20/p/q/g-mJxZYP18Mja3zt1p1q_sktBYEbTHFZtkjzJVJrsnE`), reply `No` -> `No` -> `No`, verify single referral invite deduplication + referral lead capture.
-   - **Scenario C3c**: Reply `STOP`, verify opt-out confirmation + strict suppression against follow-up/journey/bulk dispatches.
-2. **Physical Device Hardware Verification**:
-   - Real smartphone camera photo of a real painted vehicle registration plate on the live EC2 QR form (confirming `AUD-QR-06` real-world OCR accuracy beyond synthetic emulator images).
-   - Real outdoor mobile browser GPS capture with active satellite/network fix (confirming latitude/longitude auto-fill beyond emulator Chrome permission & fallback).
-3. **Section 16 Client Confirmations & Production Credentials (`#1–#14`)**:
+1. **Physical Phone Camera Plate OCR & Outdoor GPS Retest (`qr_id=54` active until `2026-12-17 23:59:59 IST`)**:
+   - Retest real smartphone camera plate upload and real outdoor GPS acquisition on `https://13.204.201.20/p/q/h-YQty0o55n1KN1yFHTFX5hRrdmr515UDuivwxx8OKE` and verify persisted coordinates in MySQL.
+2. **Physical Phone WhatsApp UAT (`+918080811780`)**:
+   - **Scenario C3b**: Register via active Avinashi Visit QR `#54`, select `Mahindra UDO` catalog, reply `No` -> `No` -> `No`, verify all three `false` decisions in MySQL, single referral CTA deduplication, and referral link accessibility.
+   - **Scenario C3c**: Reply `STOP`, verify opt-out confirmation, consent withdrawal, suppression persistence, and blocked outbound dispatches.
    - Supply authorized VAHAN API contract/credentials/permitted fields (`#1`), finalize General QR Stand rule (`#2`), INR referral reward amounts (`#3`), D+1/D+2 calendar/channels (`#4`), final production WhatsApp wording (`#5`), Sales/Service callback contacts & website placement (`#6`, `#14`), classification backward rules (`#7`), DMS/manual booking source (`#8`), bulk attachments/consent/pacing (`#9`), low-rating threshold comparator (`#10`), STOP wording (`#11`), dashboard metric sign-off (`#12`), vernacular/offline scope (`#13`), plus Firebase/SMS OTP/production TLS & production-scale migration rehearsal.
