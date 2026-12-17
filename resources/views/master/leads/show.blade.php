@@ -19,7 +19,7 @@
     <div class="lead-detail">
         <section class="card" aria-labelledby="lead-details-heading">
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
-            <dl class="profile">
+            <dl class="profile lead-detail__profile">
                 <div><dt>WhatsApp number</dt><dd>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</dd></div>
                 <div><dt>Source</dt><dd>{{ $lead->sourceLabel() }}</dd></div>
                 <div><dt>Classification</dt><dd>{{ $lead->classification->label() }}</dd></div>
@@ -115,114 +115,65 @@
                 </form>
             @endif
 
-            @can('view-team-leads-reports')
-                @if($lead->salesperson && $lead->anonymized_at === null)
-                    <h2 style="margin-block-start: var(--s5);">Assign follow-up task</h2>
-                    <form method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">
-                        @csrf
-                        <x-ui.input name="subject" label="Task" maxlength="120" required />
-                        <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
-                        <x-ui.select name="test_drive_id" label="Test drive">
-                            <option value="">General follow-up</option>
-                            @foreach($lead->testDrives as $drive)
-                                <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
-                            @endforeach
-                        </x-ui.select>
-                        <x-ui.select name="manager_id" label="Escalation recipient">
-                            <option value="">Unassigned</option>
-                            @foreach($taskManagers as $manager)
-                                <option value="{{ $manager->id }}">{{ $manager->name }}</option>
-                            @endforeach
-                        </x-ui.select>
-                        <button class="btn btn-outline" type="submit">Assign task</button>
-                    </form>
-                @endif
-
-                @if($lead->followUpTasks->isNotEmpty() || $lead->whatsappFollowUpTasks->isNotEmpty())
-                    <h2 style="margin-block-start: var(--s5);">Follow-up tasks</h2>
-                    <ul>
-                        @foreach($lead->followUpTasks as $task)
-                            <li>
-                                {{ $task->subject }} — {{ ucfirst($task->status) }}
-                                (Due {{ \App\Support\DisplayTime::format($task->due_at) }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
-                            </li>
-                        @endforeach
-                        @foreach($lead->whatsappFollowUpTasks as $waTask)
-                            <li>
-                                WhatsApp: {{ $waTask->purposeLabel() }} — {{ ucfirst($waTask->status) }}
-                                ({{ $waTask->assignedStaff?->name ?? 'Unassigned' }})
-                                @if($waTask->status === 'pending' && $lead->anonymized_at === null)
-                                    <form method="POST" action="{{ route('admin.whatsapp-follow-ups.complete', $waTask->id) }}" style="display:inline-block; margin-inline-start: 8px;" data-busy-label="Completing…">
-                                        @csrf
-                                        <button class="btn btn-outline" type="submit">Mark complete</button>
-                                    </form>
-                                @endif
-                            </li>
-                        @endforeach
-                    </ul>
-                @endif
-            @endcan
-
-            @can('manage-master-data')
-                <h2 style="margin-block-start: var(--s5);">Referral and personal data</h2>
-                @if($lead->referrer)
-                    <p>Referred by <a href="{{ route('admin.leads.show', $lead->referrer) }}">{{ $lead->referrer->name }}</a></p>
-                @endif
-                <p><a href="{{ route('admin.referrals.tree', ['lead_id' => $lead->id]) }}">View referrals from this lead</a></p>
-                <p><a href="{{ route('admin.leads.export', $lead) }}">Download lead data</a></p>
-                @if($lead->anonymized_at === null)
-                    <form method="POST" action="{{ route('admin.leads.correct', $lead) }}">
-                        @csrf
-                        @method('PATCH')
-                        <x-ui.input name="name" label="Correct driver name" :value="$lead->name" maxlength="150" required />
-                        <button class="btn btn-outline" type="submit">Save corrected name</button>
-                    </form>
-                    <form method="POST" action="{{ route('admin.leads.anonymize', $lead) }}" style="margin-block-start: var(--s4);">
-                        @csrf
-                        <label class="checkbox-row">
-                            <input type="checkbox" name="confirmed" value="1" required>
-                            I verified the erasure request and understand the driver’s contact details will be removed.
-                        </label>
-                        <button class="btn btn-outline" type="submit">Anonymize lead</button>
-                    </form>
-                @endif
-                @if($lead->consents->whereNull('withdrawn_at')->isNotEmpty())
-                    <form method="POST" action="{{ route('admin.leads.withdraw-consent', $lead) }}" style="margin-top: var(--s5);" data-busy-label="Withdrawing…">
-                        @csrf
-                        <x-ui.input name="reason" label="Consent withdrawal reason" placeholder="admin_opt_out" maxlength="150" required />
-                        <button class="btn btn-outline" type="submit">Withdraw consent &amp; suppress</button>
-                    </form>
-                @endif
-            @endcan
         </section>
 
-        @canany(['view-all-leads-reports', 'manage-master-data'])
+        @canany(['view-team-leads-reports', 'manage-master-data'])
             <div class="lead-detail__actions">
-                @can('view-all-leads-reports')
-                    @if($lead->salesperson && $lead->anonymized_at === null)
-                        <section class="card" aria-labelledby="lead-task-heading">
-                            <h2 id="lead-task-heading">Assign follow-up task</h2>
-                            <p class="lead-detail__assignee">Assigned salesperson: {{ $lead->salesperson->name }}</p>
-                            <form class="form-grid lead-detail__task-form" method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}">
-                                @csrf
-                                <x-ui.input name="subject" label="Task" maxlength="120" required />
-                                <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
-                                <x-ui.select name="test_drive_id" label="Test drive">
-                                    <option value="">General follow-up</option>
-                                    @foreach($lead->testDrives as $drive)
-                                        <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
+                @can('view-team-leads-reports')
+                    @php($canAssignTask = $lead->salesperson && $lead->anonymized_at === null)
+                    @php($hasFollowUpTasks = $lead->followUpTasks->isNotEmpty() || $lead->whatsappFollowUpTasks->isNotEmpty())
+                    @if($canAssignTask || $hasFollowUpTasks)
+                        <section class="card lead-detail__data" aria-labelledby="lead-task-heading">
+                            <h2 id="lead-task-heading">{{ $canAssignTask ? 'Assign follow-up task' : 'Follow-up tasks' }}</h2>
+                            @if($canAssignTask)
+                                <p class="lead-detail__assignee">Assigned salesperson: {{ $lead->salesperson->name }}</p>
+                                <form class="form-grid lead-detail__task-form" method="POST" action="{{ route('admin.leads.tasks.store', $lead) }}" style="border-block-start: 0; padding-block-start: 0; margin-block-start: 0;">
+                                    @csrf
+                                    <x-ui.input name="subject" label="Task" maxlength="120" required />
+                                    <x-ui.input name="due_at" label="Due date and time (IST)" type="datetime-local" required />
+                                    <x-ui.select name="test_drive_id" label="Test drive">
+                                        <option value="">General follow-up</option>
+                                        @foreach($lead->testDrives as $drive)
+                                            <option value="{{ $drive->id }}">{{ $drive->date?->format('d M Y') ?? 'Requested' }} · #{{ $drive->id }}</option>
+                                        @endforeach
+                                    </x-ui.select>
+                                    <x-ui.select name="manager_id" label="Escalation recipient">
+                                        <option value="">Unassigned</option>
+                                        @foreach($taskManagers as $manager)
+                                            <option value="{{ $manager->id }}">{{ $manager->name }}</option>
+                                        @endforeach
+                                    </x-ui.select>
+                                    <div class="span-all lead-detail__submit">
+                                        <button class="btn" type="submit">Assign task</button>
+                                    </div>
+                                </form>
+                            @endif
+
+                            @if($hasFollowUpTasks)
+                                @if($canAssignTask)
+                                    <h3 style="margin-block: var(--s5) var(--s2);">Follow-up tasks</h3>
+                                @endif
+                                <ul style="margin: var(--s2) 0 0; padding-inline-start: 1.2rem; display: grid; gap: var(--s2);">
+                                    @foreach($lead->followUpTasks as $task)
+                                        <li>
+                                            {{ $task->subject }} — {{ ucfirst($task->status) }}
+                                            (Due {{ \App\Support\DisplayTime::format($task->due_at) }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
+                                        </li>
                                     @endforeach
-                                </x-ui.select>
-                                <x-ui.select name="manager_id" label="Escalation recipient">
-                                    <option value="">Unassigned</option>
-                                    @foreach($taskManagers as $manager)
-                                        <option value="{{ $manager->id }}">{{ $manager->name }}</option>
+                                    @foreach($lead->whatsappFollowUpTasks as $waTask)
+                                        <li>
+                                            WhatsApp: {{ $waTask->purposeLabel() }} — {{ ucfirst($waTask->status) }}
+                                            ({{ $waTask->assignedStaff?->name ?? 'Unassigned' }})
+                                            @if($waTask->status === 'pending' && $lead->anonymized_at === null)
+                                                <form method="POST" action="{{ route('admin.whatsapp-follow-ups.complete', $waTask->id) }}" style="display:inline-block; margin-inline-start: 8px;" data-busy-label="Completing…">
+                                                    @csrf
+                                                    <button class="btn btn-outline" type="submit">Mark complete</button>
+                                                </form>
+                                            @endif
+                                        </li>
                                     @endforeach
-                                </x-ui.select>
-                                <div class="span-all lead-detail__submit">
-                                    <button class="btn" type="submit">Assign task</button>
-                                </div>
-                            </form>
+                                </ul>
+                            @endif
                         </section>
                     @endif
                 @endcan

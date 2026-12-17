@@ -142,8 +142,17 @@ class ManagerRoleTest extends TestCase
             ->assertSee('Alpha follow-up')
             ->assertDontSee('Beta follow-up');
 
-        // Own-team lead and task management succeed.
-        $this->get(route('admin.leads.show', $leadA))->assertOk()->assertSee('Lead Alpha');
+        // Own-team lead and task management succeed with single Assign Task card and without Admin DPDP controls.
+        $mgrShow = $this->get(route('admin.leads.show', $leadA))
+            ->assertOk()
+            ->assertSee('Lead Alpha')
+            ->assertSee('lead-detail__profile')
+            ->assertSee('lead-detail__actions')
+            ->assertSee('WhatsApp: Purchase interest')
+            ->assertDontSee('Referral and personal data')
+            ->assertDontSee('Anonymize lead')
+            ->assertDontSee('Save classification');
+        $this->assertSame(1, substr_count($mgrShow->getContent(), 'Assign follow-up task'));
         $this->post(route('admin.leads.tasks.store', $leadA), [
             'subject' => 'Team manager review',
             'due_at' => now('Asia/Kolkata')->addHours(2)->format('Y-m-d\TH:i'),
@@ -171,12 +180,20 @@ class ManagerRoleTest extends TestCase
         $this->get(route('admin.bonuses.index'))->assertForbidden();
         $this->patch(route('admin.leads.classification', $leadA), ['classification' => 'B'])->assertForbidden();
 
-        // Admin retains full visibility across both teams.
+        // Admin retains full visibility across both teams and sees single non-duplicated Lead Details action cards.
         $this->actingAs($admin, 'web')
             ->get(route('admin.leads.index'))
             ->assertOk()
             ->assertSee('Lead Alpha')
             ->assertSee('Lead Beta');
+        $adminShow = $this->get(route('admin.leads.show', $leadA))
+            ->assertOk()
+            ->assertSee('lead-detail__profile')
+            ->assertSee('lead-detail__actions')
+            ->assertSee('Save classification')
+            ->assertSee('Anonymize lead');
+        $this->assertSame(1, substr_count($adminShow->getContent(), 'Assign follow-up task'));
+        $this->assertSame(1, substr_count($adminShow->getContent(), 'Referral and personal data'));
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
