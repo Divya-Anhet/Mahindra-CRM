@@ -76,9 +76,12 @@ class ChatbotTest extends TestCase
         ]);
 
         $gateway = Mockery::mock(WhatsAppGateway::class);
-        $gateway->shouldReceive('sendText')->twice()
-            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560011' && ! str_contains($body, 'Reply STOP'))
+        $gateway->shouldReceive('sendText')->once()
+            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560011' && str_contains($body, 'Reply with your full name') && ! str_contains($body, 'Reply STOP'))
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales'));
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560011', 'Our sales representative will call you back.')
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales.confirmed'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $inbound = app(InboundMessageHandler::class);
@@ -171,9 +174,12 @@ class ChatbotTest extends TestCase
                 && ! str_contains($body, 'Reply STOP')
                 && $buttons === [['id' => 'chat:service_callback', 'title' => 'Request callback']])
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.1'));
-        $gateway->shouldReceive('sendText')->twice()
-            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560022' && ! str_contains($body, 'Reply STOP'))
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560022', 'Reply with your full name so the Mahindra Service team can call you back.')
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.2'));
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560022', 'Mahindra Service will contact you.')
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.3'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $this->assertSame('chat_service_sent', $inbound->handle('wamid.svc.menu', '9876560022', 'interactive', ['button_id' => 'chat:service']));
@@ -269,6 +275,19 @@ class ChatbotTest extends TestCase
 
         $this->assertSame('Welcome to Mahindra! How can we assist you today?', $gateway->sent()[0]['payload']['body']);
         $this->assertSame(['Sales', 'Service'], array_column($gateway->sent()[0]['payload']['buttons'], 'title'));
+
+        $service = $this->staff(StaffRole::Admin, '9876560042', 'Service Coordinator');
+        config([
+            'udo.chatbot.service_assignee_id' => $service->id,
+            'udo.chatbot.service_notice' => 'Mahindra Service will contact you.',
+        ]);
+        $this->assertSame('chat_service_callback_requested', $inbound->handle(
+            'wamid.existing.service', $lead->wa_number, 'interactive', ['button_id' => 'chat:service_callback'], CarbonImmutable::now('UTC'),
+        ));
+        $callback = $lead->messageLogs()->where('template_name', 'chat_service_callback')->sole();
+        app()->call([new SendWhatsAppMessageJob($callback->id), 'handle']);
+        $this->assertSame('Mahindra Service will contact you.', $gateway->sent()[1]['payload']['body']);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $service->id, 'lead_id' => $lead->id, 'type' => 'service_callback']);
     }
 
     public function test_website_interactive_chatbot_shares_backend_flow_and_records_sales_and_service_requests(): void
@@ -317,7 +336,7 @@ class ChatbotTest extends TestCase
             'wa_number' => '9876560052',
             'submission_key' => (string) Str::uuid(),
             'phone_contact_requested' => 1,
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('data.messages.0', 'Sales callback consent notice.');
 
         $salesLead = Lead::where('wa_number', '+919876560052')->sole();
         $this->assertSame('website', $salesLead->source);
@@ -333,7 +352,8 @@ class ChatbotTest extends TestCase
         ];
         $this->postJson(route('public.assistance.chat'), [...$callback, 'wa_number' => '123'])
             ->assertUnprocessable()->assertJsonValidationErrors('wa_number');
-        $this->postJson(route('public.assistance.chat'), $callback)->assertOk();
+        $this->postJson(route('public.assistance.chat'), $callback)->assertOk()
+            ->assertJsonPath('data.messages.0', 'Service callback notice.');
         $this->postJson(route('public.assistance.chat'), $callback)->assertOk();
 
         $notification = StaffNotification::where('user_id', $serviceAdmin->id)->where('type', 'service_callback')->sole();

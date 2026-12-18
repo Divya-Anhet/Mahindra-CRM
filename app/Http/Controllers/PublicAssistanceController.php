@@ -109,7 +109,7 @@ class PublicAssistanceController extends Controller
 
             return response()->json([
                 'data' => [
-                    'messages' => ['Thank you. Your sales enquiry has been received by Mahindra Sales.'],
+                    'messages' => [$state['sales']['notice'] ?? 'Thank you. Your sales enquiry has been received.'],
                     'options' => $state['options'],
                     'form' => null,
                     'contact' => null,
@@ -122,7 +122,7 @@ class PublicAssistanceController extends Controller
 
         return response()->json([
             'data' => [
-                'messages' => ['Thank you. Your service callback request has been received by Mahindra Service.'],
+                'messages' => [$chatbot->serviceCallbackConfirmation()],
                 'options' => $state['options'],
                 'form' => null,
                 'contact' => null,

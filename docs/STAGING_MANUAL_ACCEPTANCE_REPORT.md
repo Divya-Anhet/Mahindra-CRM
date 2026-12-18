@@ -12,6 +12,12 @@ Relevant regression selection passed 27 tests and 311 assertions, and the full i
 
 To activate both callbacks, confirm an active Salesperson ID, an eligible Service recipient ID and approved callback notices for each. The Service assignee and notice are shared with the WhatsApp path. Approved company phone numbers are needed only for direct-call options. Set `UDO_WEBSITE_SALES_ASSIGNEE_ID`, `UDO_WEBSITE_SALES_NOTICE`, `UDO_SERVICE_CALLBACK_ASSIGNEE_ID` and `UDO_SERVICE_CALLBACK_NOTICE` after those assignments are approved. Optional direct contacts use `UDO_SALES_CONTACT` and `UDO_SERVICE_CONTACT`.
 
+### Temporary callback routing verification
+
+Read-only SSM command `1e0553e4-f6e0-4b49-a1fa-d9c7d2e063b6` confirmed seven eligible salespeople and two eligible admins, empty operational destinations and HTTP 404 on `/p/assistance`. SSM command `ec15c168-2543-41d7-9e95-68c81d0d8b24` passed 30 checks using process-local, staging-only selections. Sales went to Suresh (2). Website and simulated WhatsApp Service requests went to Admin (1). The controlled website returned HTTP 200, rendered both menus and the supplied notices, and offered callbacks only. The notices were “Thank you for your interest in Mahindra. Our sales team will contact you shortly.” and “Thank you for contacting Mahindra. Our service team will contact you shortly to assist you.”
+
+The test verified phone validation and permission, Sales lead capture, replay protection, encrypted Service phone storage, and recipient-only access for both Service records. Website submissions created no WhatsApp consent or messages. The simulated WhatsApp Service flow used the shared recipient and required notice setting. Its confirmation used the application's built-in wording and was captured by the in-memory fake gateway. Temporary records and test tokens rolled back. The public route returned HTTP 404 after testing. Operational activation requires dealership approval of the destinations and copy.
+
 ## Previous vehicle sandbox release
 
 Checkpoint `d4c30a1312bf3c1bfd873baa6846b3093b1c39d9` was deployed to EC2 `i-0768efb8735b21ab0` after backing up the runtime, caches and MySQL. The six physical and live WhatsApp checks remain deferred.
@@ -39,6 +45,10 @@ Checkpoint `d4c30a1312bf3c1bfd873baa6846b3093b1c39d9` was deployed to EC2 `i-076
 | Controlled chatbot test | Process-local settings and fake gateway verified website page (HTTP 200), both menu options, sales capture without marketing consent, encrypted service contact with deduplication, temporary welcome rejection and successful retry, old-event deduplication, repeat STOP and subsequent blocked welcome. Synthetic database changes rolled back. The final mobile callback API additionally returned the callable contact for the assigned salesperson and hid it from the other staff account. |
 | Reviewed test baseline | 194 Laravel tests and 2,720 assertions, all passed on isolated MySQL. Flutter analysis and 26 widget tests passed. APK rebuilt and installed with successful emulator cold launch. PHP lint, Pint, JS syntax and diff checks passed. |
 | APK | `mobile/build/app/outputs/flutter-apk/app-debug.apk`. SHA-256 `38362C8B5D8DCBC238A4CFB86EC46B75EF6E3D185E4FDD500FAB83A2F546CF0D`. |
+
+## Frozen sandbox verification
+
+Final sandbox verification at `e47ca28` ran both complete QR routes in isolated local MySQL against StampMitra's published active and outage fixtures. Two cases passed 135 assertions. The read-only EC2 check `a4f42a33-d7d1-4e88-8c47-3d57e38b27fd` matched 13 runtime files, confirmed root-only credential permissions and verified that public lookup is disabled and the website chatbot destinations are still unconfigured. The sandbox verification is complete. Live VAHAN provenance and permitted dealership use remain pending in ticket **#20644**. [End-to-end evidence](vehicle-lookup-provider.md#end-to-end-qr-verification-at-e47ca28).
 
 ## Local Android candidate before staging approval
 
@@ -72,9 +82,11 @@ Zero of these six outstanding checks have a recorded pass for this release. Prio
 5. Complete live C3b with the authorized recipient. Verify three decline responses produce one referral offer and one usable link.
 6. After C3b, complete C3c. Send STOP and verify suppression and blocked subsequent sends.
 
-Visit QR #54 returned HTTP 200 again during closure and included the plate and location controls. The first physical attempt showed the OCR unreadable-plate response (HTTP 422 in the handler). Successful recognition remains pending. Its recorded expiry is 17 December 2026 at 23:59:59 IST. If testing later, issue a fresh visit QR from the salesperson app. A whole-project live acceptance percentage would require a common acceptance run across all mandatory scenarios.
+Issue a fresh visit QR from the salesperson app when acceptance resumes. A whole-project live acceptance percentage requires a common acceptance run across the applicable scenarios.
 
 ## Historical evidence
+
+Visit QR #54 previously returned HTTP 200 with plate and location controls. The first physical attempt showed an unreadable-plate response (HTTP 422), with no successful camera recognition recorded. Its recorded expiry was 17 December 2026 at 23:59:59 IST.
 
 Prior staging baseline on 17 December (archival):
 

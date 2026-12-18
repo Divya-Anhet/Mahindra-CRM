@@ -486,7 +486,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 'Our sales team will follow up on your enquiry.',
             ]))),
             'chat_service' => $this->sendCustomerServiceSession($gateway, $lead, $chatbot),
-            'chat_service_callback' => $gateway->sendText($lead->wa_number, 'Mahindra Service has received your callback request.'),
+            'chat_service_callback' => $gateway->sendText($lead->wa_number, $chatbot->serviceCallbackConfirmation()),
             default => WhatsAppSendResult::permanentFailure('unknown_session_action', 'Unknown customer session action.'),
         };
     }

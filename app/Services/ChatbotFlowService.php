@@ -82,6 +82,11 @@ class ChatbotFlowService
         return is_string($notice) && trim($notice) !== '' ? trim($notice) : null;
     }
 
+    public function serviceCallbackConfirmation(): string
+    {
+        return $this->serviceNotice() ?? 'Thank you. Your service callback request has been received.';
+    }
+
     public function salesAssignee(): ?User
     {
         $id = filter_var(config('udo.website_sales_assignee_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -327,7 +332,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Our sales team has received your enquiry.",
+                    $this->salesNotice() ?? "Thank you, {$name}. Our sales team has received your enquiry.",
                 );
 
                 return 'chat_sales_captured';
@@ -343,7 +348,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Mahindra Service has received your callback request.",
+                    $this->serviceCallbackConfirmation(),
                 );
 
                 return 'chat_service_callback_requested';
