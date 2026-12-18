@@ -92,6 +92,7 @@ class FakeUdoApi extends UdoApi {
           subject: item.subject,
           createdAt: item.createdAt,
           isRead: item.isRead || readNotices.contains(item.id),
+          callbackPhone: item.callbackPhone,
         ),
     ],
     currentPage: 1,
@@ -932,6 +933,30 @@ void main() {
       find.descendant(of: badge, matching: find.text('1')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('shows assigned service callback phone and marks it read', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..notifications = [
+        StaffNotification.fromJson({
+          'id': 3,
+          'lead_id': null,
+          'type': 'service_callback',
+          'subject': 'Service callback requested',
+          'callback_phone': '+919876560053',
+        }),
+      ];
+    await _signInAsTestStaff(tester, api);
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.text('+919876560053'), findsOneWidget);
+    expect(find.byTooltip('Call service customer'), findsOneWidget);
+    await tester.tap(find.text('Service callback requested'));
+    await tester.pumpAndSettle();
+    expect(api.readNotices, {3});
+    expect(find.text('+919876560053'), findsOneWidget);
   });
 
   testWidgets('shows busy and network failure states, then allows retry', (

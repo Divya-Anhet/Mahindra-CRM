@@ -13,9 +13,17 @@ class StaffNotificationController extends Controller
     {
         $notifications = StaffNotification::where('user_id', $request->user()->id)->latest('id')->paginate(20);
 
-        return $request->routeIs('api.*')
-            ? JsonResource::collection($notifications)
-            : view('master.notifications.index', ['notifications' => $notifications]);
+        if ($request->routeIs('api.*')) {
+            foreach ($notifications as $notification) {
+                if ($notification->type === 'service_callback') {
+                    $notification->makeVisible('callback_phone');
+                }
+            }
+
+            return JsonResource::collection($notifications);
+        }
+
+        return view('master.notifications.index', ['notifications' => $notifications]);
     }
 
     public function unreadCount(Request $request): JsonResponse

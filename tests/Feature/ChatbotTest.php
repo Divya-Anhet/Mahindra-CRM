@@ -21,6 +21,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use Mockery;
 use Tests\TestCase;
 
@@ -347,6 +348,30 @@ class ChatbotTest extends TestCase
         $otherAdmin = $this->staff(StaffRole::Admin, '9876560055', 'Unassigned Admin');
         $this->actingAs($otherAdmin, 'web')->get(route('notifications.index'))
             ->assertOk()->assertDontSee('+919876560053');
+    }
+
+    public function test_assigned_salesperson_can_retrieve_service_callback_number_on_mobile(): void
+    {
+        $assignee = $this->staff(StaffRole::Salesperson, '9876560060', 'Service Assignee');
+        $other = $this->staff(StaffRole::Salesperson, '9876560061', 'Other Salesperson');
+        config([
+            'udo.chatbot.service_assignee_id' => $assignee->id,
+            'udo.chatbot.service_notice' => 'Synthetic callback notice.',
+        ]);
+        $this->postJson(route('public.assistance.chat'), [
+            'action' => 'submit_service_callback',
+            'name' => 'Synthetic Caller',
+            'wa_number' => '9876560062',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => 1,
+        ])->assertOk();
+        $url = '/api/v1/notifications';
+        $this->getJson($url)->assertUnauthorized();
+        Sanctum::actingAs($assignee);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.0.callback_phone', '+919876560062');
+        Sanctum::actingAs($other);
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data')->assertDontSee('+919876560062');
     }
 
     private function staff(StaffRole $role, string $number, string $name): User

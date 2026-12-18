@@ -386,6 +386,7 @@ class StaffNotification {
     required this.subject,
     required this.createdAt,
     required this.isRead,
+    this.callbackPhone,
   });
 
   factory StaffNotification.fromJson(Map<String, dynamic> json) =>
@@ -396,6 +397,7 @@ class StaffNotification {
         subject: json['subject'] as String,
         createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
         isRead: json['read_at'] != null,
+        callbackPhone: json['callback_phone'] as String?,
       );
 
   final int id;
@@ -404,6 +406,7 @@ class StaffNotification {
   final String subject;
   final DateTime? createdAt;
   final bool isRead;
+  final String? callbackPhone;
 }
 
 class DashboardStandOption {
