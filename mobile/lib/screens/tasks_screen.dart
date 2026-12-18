@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
+import '../ui/udo_time.dart';
 import '../ui/udo_theme.dart';
 
 class TasksScreen extends StatefulWidget {
@@ -18,25 +19,44 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen> {
   String _status = 'today';
   int _page = 1;
-  late Future<PaginatedResult<FollowUpTask>> _result = _load();
+  late Future<PaginatedResult<FollowUpTask>> _result = _load()..ignore();
 
-  Future<PaginatedResult<FollowUpTask>> _load() =>
-      widget.api.fetchTasks(widget.token, status: _status, page: _page);
+  Future<PaginatedResult<FollowUpTask>> _load() async {
+    try {
+      return await widget.api.fetchTasks(
+        widget.token,
+        status: _status,
+        page: _page,
+      );
+    } on UdoApiException catch (error) {
+      if (mounted &&
+          error.status == 401 &&
+          ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).pop(error.message);
+      }
+      rethrow;
+    }
+  }
 
   void _reload({int? page}) {
     setState(() {
       _page = page ?? _page;
-      _result = _load();
+      _result = _load()..ignore();
     });
   }
 
   Future<void> _edit(FollowUpTask task) async {
-    final updated = await showDialog<bool>(
+    final updated = await showDialog<Object>(
       context: context,
       builder: (_) =>
           _TaskUpdateDialog(api: widget.api, token: widget.token, task: task),
     );
-    if (mounted && updated == true) _reload(page: 1);
+    if (!mounted) return;
+    if (updated is String) {
+      Navigator.of(context).pop(updated);
+    } else if (updated == true) {
+      _reload(page: 1);
+    }
   }
 
   @override
@@ -108,9 +128,7 @@ class _TasksScreenState extends State<TasksScreen> {
                                   task.status,
                                   if (task.escalated) 'Escalated',
                                   if (task.dueAt != null)
-                                    MaterialLocalizations.of(
-                                      context,
-                                    ).formatMediumDate(task.dueAt!.toLocal()),
+                                    formatIstDateTime(context, task.dueAt!),
                                 ].join(' · '),
                               ),
                               trailing: const Icon(Icons.edit_outlined),
@@ -173,13 +191,7 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
   String? _error;
 
   Future<void> _pickDueDate() async {
-    final today = DateTime.now().toUtc().add(
-      const Duration(hours: 5, minutes: 30),
-    );
-    final due =
-        _dueIst ??
-        widget.task.dueAt?.toUtc().add(const Duration(hours: 5, minutes: 30)) ??
-        today;
+    final due = _dueIst ?? indiaWallTime(widget.task.dueAt ?? DateTime.now());
     final date = await showDatePicker(
       context: context,
       initialDate: DateTime(due.year, due.month, due.day),
@@ -217,7 +229,12 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
       });
       if (mounted) Navigator.of(context).pop(true);
     } on UdoApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (!mounted) return;
+      if (error.status == 401) {
+        Navigator.of(context).pop(error.message);
+      } else {
+        setState(() => _error = error.message);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -225,10 +242,9 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final due = _dueIst
-        ?.toIso8601String()
-        .substring(0, 16)
-        .replaceFirst('T', ' ');
+    final initialDue = widget.task.dueAt;
+    final due =
+        _dueIst ?? (initialDue == null ? null : indiaWallTime(initialDue));
     return AlertDialog(
       title: Text(widget.task.subject),
       content: SingleChildScrollView(
@@ -268,7 +284,11 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
               ),
               OutlinedButton(
                 onPressed: _saving ? null : _pickDueDate,
-                child: Text(due == null ? 'Set due date (IST)' : '$due IST'),
+                child: Text(
+                  due == null
+                      ? 'Set due date (IST)'
+                      : formatIndiaWallTime(context, due),
+                ),
               ),
               if (widget.task.canEscalate && _status != 'completed')
                 CheckboxListTile(

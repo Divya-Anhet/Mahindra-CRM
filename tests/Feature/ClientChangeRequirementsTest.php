@@ -96,6 +96,15 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertTrue($lead->exchange_follow_up);
         $this->assertSame('TN01AB1234', $lead->driver_vehicle_details['registration_number']);
         $this->assertSame(11.0023, $lead->latitude);
+        $this->getJson("/api/v1/leads/{$lead->id}")->assertOk()
+            ->assertJsonPath('data.latitude', 11.0023)
+            ->assertJsonPath('data.longitude', 76.9921)
+            ->assertJsonPath('data.location_description', null);
+        $this->patchJson("/api/v1/leads/{$lead->id}/location", ['location_description' => 'Near the east gate'])
+            ->assertOk()
+            ->assertJsonPath('data.latitude', 11.0023)
+            ->assertJsonPath('data.longitude', 76.9921)
+            ->assertJsonPath('data.location_description', 'Near the east gate');
 
         $visitId = $this->postJson("/api/v1/stands/{$stand->id}/visits")->assertCreated()->json('data.id');
         $standUrl = $this->postJson("/api/v1/visits/{$visitId}/qr")->assertCreated()->json('data.qr_url');
@@ -113,11 +122,19 @@ class ClientChangeRequirementsTest extends TestCase
         $this->deleteJson('/api/v1/qr/general')->assertOk()->assertJsonPath('data.revoked_count', 1);
         $this->get($url)->assertGone();
         $this->get($standUrl)->assertOk();
+
+        $otherSeller = $this->staff(StaffRole::Salesperson, '9876543106');
+        Sanctum::actingAs($otherSeller);
+        $this->getJson("/api/v1/leads/{$lead->id}")->assertNotFound();
+        $this->actingAs($this->staff(StaffRole::Admin, '9876543107'), 'web')
+            ->get(route('admin.leads.show', $lead))
+            ->assertOk()->assertSee('Near the east gate')->assertSee('11.0023, 76.9921');
     }
 
     public function test_manual_lead_never_creates_whatsapp_consent_and_only_its_owner_can_edit_it(): void
     {
         Queue::fake();
+        config(['udo.lead_number_visibility' => 'masked']);
         $seller = $this->staff(StaffRole::Salesperson, '9876543110');
         $other = $this->staff(StaffRole::Salesperson, '9876543111');
         $admin = $this->staff(StaffRole::Admin, '9876543112');
@@ -128,8 +145,10 @@ class ClientChangeRequirementsTest extends TestCase
         $id = $this->postJson('/api/v1/leads', $input)->assertCreated()->assertJsonPath('data.classification', 'E')->json('data.id');
         $this->postJson('/api/v1/leads', $input)->assertOk()->assertJsonPath('data.id', $id);
         $this->postJson('/api/v1/leads', [...$input, 'submission_key' => (string) Str::uuid()])->assertConflict();
-        $this->patchJson("/api/v1/leads/{$id}/manual", [...$input, 'phone_follow_up_status' => 'contacted', 'location_description' => 'Test locality'])
-            ->assertOk()->assertJsonPath('data.phone_follow_up_status', 'contacted');
+        $this->patchJson("/api/v1/leads/{$id}/manual", ['phone_follow_up_status' => 'contacted', 'location_description' => 'Test locality'])
+            ->assertOk()->assertJsonPath('data.phone_follow_up_status', 'contacted')
+            ->assertJsonPath('data.wa_number', '+91********13');
+        $this->assertDatabaseHas('leads', ['id' => $id, 'wa_number' => '+919876543113']);
         $this->patchJson("/api/v1/leads/{$id}/location", ['location_description' => 'Updated locality'])
             ->assertOk()->assertJsonPath('data.location_description', 'Updated locality');
         $this->assertDatabaseMissing('consents', ['lead_id' => $id]);

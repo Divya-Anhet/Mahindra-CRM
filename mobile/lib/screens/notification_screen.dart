@@ -3,14 +3,21 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
+import '../ui/udo_time.dart';
 import 'lead_detail_screen.dart';
 import 'whatsapp_follow_up_screen.dart';
 
 class NotificationScreen extends StatefulWidget {
-  const NotificationScreen({super.key, required this.api, required this.token});
+  const NotificationScreen({
+    super.key,
+    required this.api,
+    required this.token,
+    this.staffId,
+  });
 
   final UdoApi api;
   final String token;
+  final int? staffId;
 
   @override
   State<NotificationScreen> createState() => _NotificationScreenState();
@@ -77,6 +84,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
               lead: lead,
               api: widget.api,
               token: widget.token,
+              staffId: widget.staffId,
               pollInterval: const Duration(seconds: 15),
             ),
           ),
@@ -114,7 +122,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final localizations = MaterialLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notifications'),
@@ -126,6 +133,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   builder: (_) => WhatsAppFollowUpScreen(
                     api: widget.api,
                     token: widget.token,
+                    staffId: widget.staffId,
                   ),
                 ),
               );
@@ -169,9 +177,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                     : Text(
                         [
                           if (item.createdAt != null)
-                            localizations.formatMediumDate(
-                              item.createdAt!.toLocal(),
-                            ),
+                            formatIstDateTime(context, item.createdAt!),
                           if (item.callbackPhone != null) item.callbackPhone!,
                         ].join('\n'),
                       ),

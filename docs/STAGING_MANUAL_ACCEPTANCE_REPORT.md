@@ -40,6 +40,27 @@ Checkpoint `d4c30a1312bf3c1bfd873baa6846b3093b1c39d9` was deployed to EC2 `i-076
 | Reviewed test baseline | 194 Laravel tests and 2,720 assertions, all passed on isolated MySQL. Flutter analysis and 26 widget tests passed. APK rebuilt and installed with successful emulator cold launch. PHP lint, Pint, JS syntax and diff checks passed. |
 | APK | `mobile/build/app/outputs/flutter-apk/app-debug.apk`. SHA-256 `38362C8B5D8DCBC238A4CFB86EC46B75EF6E3D185E4FDD500FAB83A2F546CF0D`. |
 
+## Local Android candidate before staging approval
+
+The latest local candidate adds the GPS-only Lead Detail fallback, fixes task retry and expired sessions, and restores the owner's phone follow-up editor when number masking is enabled. Flutter analysis passed with zero issues, all 39 widget tests passed, and Laravel passed 227 tests and 2,898 assertions. A local emulator run used the real Laravel API and a disposable MySQL database. It verified both QR types, public consent and duplicate handling, staff scope, GPS and manual location in the same record, the Admin-to-Android task round trip, and the masked phone follow-up. No provider was activated. [Android closure and APK](ANDROID_IMPLEMENTATION_CLOSURE.md) · [Requirements](REQUIREMENTS_TRACEABILITY_MATRIX.md#android-salesperson-implementation-audit).
+
+The earlier emulator evidence below covers the direct My Leads contact actions, full-screen QR and India-time changes retained by this candidate.
+
+- My Leads opened the Android dialer with a reserved test number after confirmation. The WhatsApp prompt cancelled cleanly, and the widget fake verified the external WhatsApp URI without message text. No call, WhatsApp message or SMS was sent. [My Leads](ui-review/mobile-final-acceptance/my-leads-contact-and-ist.png) · [Dialer confirmation](ui-review/mobile-final-acceptance/dialer-confirmation.png) · [WhatsApp confirmation](ui-review/mobile-final-acceptance/whatsapp-confirmation.png).
+- The emulator rendered General and stand-specific QR codes. General QR reissue returned a new ID, and the stand QR retained the stand, salesperson, and issue and expiry times. Widget tests also check portrait, landscape, four-module quiet space, visit QR reissue and a failed reissue after revocation. [General QR](ui-review/mobile-final-acceptance/general-qr-fullscreen.png) · [Stand QR](ui-review/mobile-final-acceptance/stand-qr-fullscreen.png) · [Stand metadata](ui-review/mobile-final-acceptance/stand-qr-metadata.png).
+- With the emulator configured for `America/Los_Angeles`, the fixture timestamp `2026-12-04T18:30:00Z` appeared as 5 December at 12:00 AM IST on the lead list, detail, Due today task list and notification. The fixture recorded the `status=today` request. [Lead Detail](ui-review/mobile-final-acceptance/india-time-lead-detail.png) · [Due today](ui-review/mobile-final-acceptance/india-time-tasks.png) · [Notification](ui-review/mobile-final-acceptance/india-time-notification.png).
+
+Earlier fixture-only APK SHA-256 `086D9E167F8294FA3FB5705FB4A06CF2CD2227AF24B6298443A4E306309F6D11`.
+
+The lab run and the staging release have separate acceptance status. The application paths for an Android build connected to staging, a physical phone, and a live authorized WhatsApp recipient remain subject to the checks below.
+
+| Physical Android check | Status | Acceptance evidence required |
+| --- | --- | --- |
+| My Leads contact actions | Pending manual acceptance | Verify recipient confirmation, dialer handoff, installed WhatsApp handoff, and safe behavior for masked or withdrawn numbers. Use authorized test records and complete no call or message as part of the handoff check. |
+| General and stand-specific QR | Pending manual acceptance | On two phones, scan both codes and verify the intended registration page and attribution. Reissue and confirm the prior token is rejected. Include a scan in sunlight, per original §11. |
+| India date and time | Pending staging acceptance | Verify tasks near Kolkata midnight appear under the correct Due today filter, and compare clocks on lead, visit, QR and notification displays with the stored UTC values. |
+| GPS-only lead location display | Implemented locally. Physical validation pending. | Android displays the saved pair when no manual description is available. On staging, submit a GPS-only lead and compare the APK, admin detail and saved coordinates. See MOB-044. |
+
 ## Outstanding physical acceptance
 
 Zero of these six outstanding checks have a recorded pass for this release. Prior automated, browser and emulator results remain useful evidence. The outstanding-check denominator excludes already verified historical scenarios.

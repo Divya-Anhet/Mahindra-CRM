@@ -5,6 +5,7 @@ import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
+import '../ui/udo_time.dart';
 import 'qr_display_screen.dart';
 
 class StandDetailScreen extends StatefulWidget {
@@ -31,10 +32,28 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
   static const _locationChannel = MethodChannel('udo/visit_location');
   final _notesController = TextEditingController();
   final _countController = TextEditingController();
+  late Future<PaginatedResult<VisitRecord>> _visitHistory = _loadVisitHistory();
   bool _working = false;
   bool _locating = false;
   Map<String, double>? _location;
   String? _error;
+
+  Future<PaginatedResult<VisitRecord>> _loadVisitHistory() {
+    final request = widget.api.fetchVisits(
+      widget.session.token,
+      standId: widget.stand.id,
+    );
+    // Keep early errors available for FutureBuilder to render after a retry.
+    request.ignore();
+    return request;
+  }
+
+  void _refreshVisitHistory() {
+    final history = _loadVisitHistory();
+    setState(() {
+      _visitHistory = history;
+    });
+  }
 
   @override
   void dispose() {
@@ -79,8 +98,10 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
             ),
           ),
         );
+        if (mounted) _refreshVisitHistory();
       } else {
-        final started = visit.startedAtIst;
+        final started =
+            visit.startedAtIst ?? formatIstTimestamp(context, visit.startedAt);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -172,12 +193,10 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                           label: 'Auto count',
                           value: '${stand.autoCount} autos',
                         ),
-                        if (stand.lastVisitAt != null) ...[
+                        if (formatIstTimestamp(context, stand.lastVisitAt)
+                            case final lastVisit?) ...[
                           const Divider(color: UdoTheme.line),
-                          DetailRow(
-                            label: 'Last visit (UTC)',
-                            value: stand.lastVisitAt!,
-                          ),
+                          DetailRow(label: 'Last visit', value: lastVisit),
                         ],
                         if (stand.notes != null &&
                             stand.notes!.trim().isNotEmpty) ...[
@@ -262,11 +281,74 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(height: UdoTheme.space4),
+                _buildVisitHistory(context),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildVisitHistory(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Recent visits', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: UdoTheme.space2),
+        FutureBuilder<PaginatedResult<VisitRecord>>(
+          future: _visitHistory,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return ErrorStateCard(
+                message: switch (snapshot.error) {
+                  UdoApiException(:final message) => message,
+                  _ => 'Unable to load visits for this stand.',
+                },
+                onRetry: _refreshVisitHistory,
+              );
+            }
+
+            final history = snapshot.data!;
+            if (history.items.isEmpty) {
+              return const EmptyStateCard(
+                icon: Icons.history,
+                title: 'No visits yet',
+                message: 'Your visits to this stand will appear here.',
+              );
+            }
+
+            return Card(
+              child: Padding(
+                padding: const EdgeInsets.all(UdoTheme.space4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${history.total} ${history.total == 1 ? 'visit' : 'visits'}',
+                    ),
+                    for (final visit in history.items.take(3)) ...[
+                      const Divider(color: UdoTheme.line),
+                      DetailRow(
+                        label:
+                            visit.startedAtIst ??
+                            formatIstTimestamp(context, visit.startedAt) ??
+                            'Visit time not recorded',
+                        value:
+                            '${visit.durationMinutes} min · ${visit.leadsCount} ${visit.leadsCount == 1 ? 'lead' : 'leads'} captured',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }
