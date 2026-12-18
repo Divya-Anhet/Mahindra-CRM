@@ -1,5 +1,20 @@
 # Mahindra UDO staging acceptance
 
+## Current local vehicle integration evidence
+
+Checkpoint `5ec9377` adds the Cashfree Secure ID adapter and optional consented vehicle lookup in the QR form. The user confirmed that no Cashfree sandbox account is available and requested local simulation with deployment disabled. The previous EC2 runtime evidence below is therefore the last verified staging baseline, dated 18 December 2026. No new EC2 changes, provider calls or live WhatsApp tests were made for this local checkpoint.
+
+| Local verification | Result |
+| --- | --- |
+| Laravel full regression | 210 tests, 2,784 assertions, zero failures or errors on isolated MySQL. |
+| Provider simulation | Synthetic RC success, invalid/not-found results, mismatches, consent/QR authorization, credential failure, timeouts, outage recovery and rate limits tested with stray HTTP requests blocked. |
+| JavaScript prefill | 2/2 passed. Manual input is preserved and stale untouched prefilled values clear when the registration changes. |
+| Flutter | Static analysis passed; 26/26 widget tests passed. APK rebuilt, installed and cold-launched on the local Android emulator. SHA-256 matches the APK recorded below. |
+| Database and hygiene | 40/40 applied migrations on the isolated test schema; rollback preflight, targeted Pint, PHP syntax, JS syntax and diff checks passed. No schema change was introduced by the provider integration. |
+| Actual provider acceptance | Pending access and stakeholder/provider authorization. See [provider assessment](vehicle-lookup-provider.md). |
+
+## Last verified EC2 deployment
+
 | Item | Verified result |
 | --- | --- |
 | Runtime | EC2 `i-0768efb8735b21ab0`, Mumbai. On 18 December 2026, deployed `ce101cc` and the final callback delta `7c4136307cff745428edb09b4688bef0c5956f32` after backup. All 19 cumulative changed runtime file SHA-256 values matched Git. |

@@ -1,6 +1,8 @@
 # Mahindra UDO independent review verdict
 
-**Approve runtime `7c41363` for staging.** Deployment matched all 19 changed runtime files. The historical-record fingerprint before and after the additive migration matched, and all nine linked tasks were preserved. The controlled website and fake WhatsApp smoke checks completed successfully. Production acceptance remains open.
+**Local review conclusion for `5ec9377`: verified with simulated provider responses; deployment and live activation remain disabled at the user's direction.** The Cashfree RC adapter uses the existing provider interface and the documented QR intake path. A separate focused review checked consent before the outbound request, QR authorization, fixed endpoints, credential handling, response allowlisting, uncertain-send reconciliation, rate limits and editable fields. It resolved stale OCR response and stale vehicle-prefill handling. Laravel passed all 210 tests and 2,784 assertions, the JavaScript prefill regressions passed 2/2, Flutter analysis and 26 widget tests passed, and all 40 migrations were applied in the isolated test database. The rebuilt APK matched the previous hash and cold-launched on the local emulator. No authentic provider response was available. Provider-specific authorization and actual sandbox acceptance remain open.
+
+**Last verified staging runtime `7c41363`.** Deployment matched all 19 changed runtime files. The historical-record fingerprint before and after the additive migration matched, and all nine linked tasks were preserved. The controlled website and fake WhatsApp smoke checks completed successfully. This staging evidence predates the local Cashfree adapter.
 
 The earlier review approved `1863025` for staging. The classification endpoint now rejects backward changes unless the exact pair is configured. The check uses the locked lead's current state. The same rule controls the Admin dropdown. The focused review checked role authorization, invalid and unlisted changes, transaction boundaries, audited changes and idempotent resubmission. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The classification correction was subsequently deployed to staging after backup.
 
@@ -14,7 +16,7 @@ The earlier review approved `1863025` for staging. The classification endpoint n
 
 **Scope verdict.** The reviewed release delta maps to client §§5–8 and §§13–14 plus supporting migration, audit and access controls. No unauthorized business feature was identified in that delta. Existing gated OTP, FCM, showroom roles and separately approved FAQ support retain their documented scope. Operational scripts and development tooling are outside the business feature count. This evidence does not establish a numerical repository-wide reverse-scope percentage.
 
-**Completion.** The recomputed control inventory is 84 implemented mandatory controls and five of six conditional controls. VAHAN remains external. The six physical and live checks remain open.
+**Completion.** The control inventory remains 84 implemented mandatory controls and five of six conditional controls (89/90 applicable), with 15/16 functional sections implemented. The Cashfree adapter and [provider assessment](vehicle-lookup-provider.md) reduce the technical work remaining for AUD-QR-07. Actual authorized provider access and successful authentic retrieval remain external. The six physical and live checks remain open.
 
 **Section 15 clarification.** The client asked to remove the visible STOP prompt from chatbot replies. Revision `140dc2b` deployed that copy change. Remediation in `ce101cc` preserves typed STOP and corrects repeat suppression for senders without a lead.
 
@@ -29,7 +31,7 @@ The earlier review approved `1863025` for staging. The classification endpoint n
 | Dashboard counts and reports | Shared filters cover historical bookings, Retail, accepted referrals, referral purchases and matching test-drive event counts. Tests check Admin and Manager scopes and IST dates. |
 | Website chatbot | Nginx and the deployed routes are valid. The effective staging configuration has neither contact nor callback assignment, so the route deliberately returns 404. With process-local synthetic notices and existing active assignees, the page returned 200 and both flows completed. All synthetic data was rolled back. |
 
-Full Laravel verification passed with 194 tests and 2,720 assertions on isolated MySQL. Flutter analysis and 26 widget tests passed. The updated staging APK rebuilt with the SHA-256 recorded in the staging report and cold-launched on the Android emulator.
+At the preceding staging checkpoint, full Laravel verification passed with 194 tests and 2,720 assertions on isolated MySQL. Flutter analysis and 26 widget tests passed. The staging APK rebuilt with the SHA-256 recorded in the staging report and cold-launched on the Android emulator.
 
 ## Historical evidence
 

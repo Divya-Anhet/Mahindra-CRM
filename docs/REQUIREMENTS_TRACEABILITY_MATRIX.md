@@ -1,6 +1,6 @@
 # Mahindra UDO requirements traceability
 
-Remediation runtime `7c41363`, 18 December 2026. This revision addresses the five confirmed application defects from the 17 December audit. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
+Local provider integration runtime `5ec9377`, 18 December 2026. Last verified staging runtime `7c41363` addresses the five confirmed application defects from the 17 December audit. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
 
 ## Counting method
 
@@ -32,7 +32,7 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-QR-04 | PDF §2 | Responsive public registration webpage (`/p/q/{token}`) | Mandatory | Implemented | `resources/views/public/qr-form.blade.php`, `PublicQrLeadController.php` |
 | AUD-QR-05 | Plan §4.2, §4.9 | Explicit consent capture tied to versioned `ConsentText` | Mandatory | Implemented | `app/Http/Requests/PublicQrLeadRequest.php`, `LeadCaptureService.php` |
 | AUD-QR-06 | PDF §2 | Camera vehicle registration plate scan & OCR with editable field | Mandatory | Implemented | `QrPlateScanController.php`, `QrPlateScanRequest.php`, `public/js/lead-intake.js`, `qr-form.blade.php` |
-| AUD-QR-07 | PDF §2, §16#1 | Optional VAHAN API vehicle details prefill | Conditional | External — authorized VAHAN endpoint, credentials, fields and limits required | `app/Contracts/VahanLookupGateway.php`, `app/Services/Vahan/VahanLookupService.php`, `QrPlateScanController.php`, `lead-intake.js` |
+| AUD-QR-07 | PDF §2, §16#1 | Optional VAHAN API vehicle details prefill | Conditional | External — local Cashfree adapter implemented and simulated; authorized provider approval, sandbox entitlement and authentic retrieval required | `app/Contracts/VahanLookupGateway.php`, `app/Services/Vahan/CashfreeVahanLookupGateway.php`, `app/Services/Vahan/VahanLookupService.php`, `QrPlateScanController.php`, `PublicQrLeadController.php`, `lead-intake.js`, `CashfreeVehicleLookupTest.php`, [provider assessment](vehicle-lookup-provider.md) |
 | AUD-QR-08 | PDF §2, §16#2 | General QR Auto Stand assignment policy | Conditional | Implemented | `PublicQrLeadController.php`, `LeadCaptureService.php`, `qr-form.blade.php` |
 | AUD-QR-09 | PDF §2, §13 | Browser GPS coordinates capture with denial fallback | Mandatory | Implemented | `public/js/lead-intake.js`, `app/Support/LeadIntakeFields.php`, `qr-form.blade.php` |
 | AUD-QR-10 | PDF §13 | Manual stand/location fallback on QR form & APK | Mandatory | Implemented | `qr-form.blade.php`, `mobile/lib/screens/manual_lead_screen.dart`, `Api/LeadController.php` |
@@ -104,11 +104,11 @@ Each row represents one implementation control. Receipt of a client signature an
 
 ## AUD-QR-07 provider evidence
 
-The repository, local environment and authorized project resources contain no provider contract or credentials. EC2 reports the VAHAN driver as disabled. The focused regression passed for the disabled path, allowlisted response fields, provider failure, rate limiting and manual fallback. The prefilled controls remain editable. The test gateway verifies application behavior only.
+The [provider assessment](vehicle-lookup-provider.md) selected Cashfree Secure ID using its official RC materials. Its local adapter implements authentication, consent, permitted vehicle-field mapping, error recovery, rate limits and editable fallback. Tests used synthetic HTTP responses with stray requests blocked and sandbox results labelled. Regression evidence: 210 Laravel tests and 2,784 assertions; 2 JavaScript prefill tests; 26 Flutter widget tests; Flutter analysis; 40 applied migrations in isolated MySQL; rebuilt APK cold-launch on the emulator.
 
-To close this requirement, obtain provider authorization for registration lookups from the QR intake workflow and an official sandbox contract. It must cover the endpoint and request format, authentication and required scopes, permitted response fields and their formats, timeout and error semantics, quota and retry rules, allowed test registrations, and privacy and retention terms. Provision sandbox credentials through secure configuration and confirm any network allowlisting. Verify authenticated lookup, field mapping and manual fallback against that sandbox before enabling the adapter in staging.
+The user confirmed no Cashfree account and requested deployment disabled. The last verified EC2 VAHAN configuration was disabled. The local runtime has not been deployed. To close AUD-QR-07, confirm stakeholder acceptance and authorized provider entitlement for this QR intake purpose, official test credentials, test registrations, current field and authentication contract, quotas, tariff and privacy/retention terms. Verify genuine sandbox lookup and its mapping before staging activation.
 
-Provider authorization, approved test registrations and a successful sandbox lookup are still required. The six physical and live WhatsApp acceptance scenarios are deferred.
+The applicable implementation count stays 89/90; mandatory controls 84/84; functional sections 15/16. The six physical and live WhatsApp acceptance scenarios are deferred.
 
 ## Historical cross-reference
 
