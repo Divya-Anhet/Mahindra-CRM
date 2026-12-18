@@ -47,6 +47,12 @@ class PublicQrLeadController extends Controller
             return response()->view('public.qr-unavailable', [], 503);
         }
 
+        $lookupProvider = match (config('udo.vahan.driver')) {
+            'cashfree' => 'Cashfree',
+            'stampmitra' => app()->environment('local', 'testing') ? 'StampMitra' : null,
+            default => null,
+        };
+
         return response()->view('public.qr-form', [
             'token' => $token,
             'stand' => $qrCode->stand,
@@ -55,6 +61,7 @@ class PublicQrLeadController extends Controller
                 : collect(),
             'consentText' => $consentText,
             'submissionKey' => (string) Str::uuid(),
+            'lookupProvider' => $lookupProvider,
         ]);
     }
 

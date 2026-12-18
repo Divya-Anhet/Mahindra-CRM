@@ -16,6 +16,10 @@ return [
             'sandbox_registrations' => array_filter(array_map('trim', explode(',', (string) env('UDO_VAHAN_CASHFREE_TEST_REGISTRATIONS', '')))),
             'live_authorized' => (bool) env('UDO_VAHAN_CASHFREE_LIVE_AUTHORIZED', false),
         ],
+        'stampmitra' => [
+            'api_key' => env('UDO_VAHAN_STAMPMITRA_SANDBOX_KEY'),
+            'sandbox_registrations' => array_filter(array_map('trim', explode(',', (string) env('UDO_VAHAN_STAMPMITRA_TEST_REGISTRATIONS', '')))),
+        ],
     ],
     'vehicle_brands' => array_values(array_filter(array_map('trim', explode(',', (string) env('UDO_VEHICLE_BRANDS', ''))))),
     'order_status_source' => env('UDO_ORDER_STATUS_SOURCE'),
