@@ -1,5 +1,6 @@
 class StaffSession {
   const StaffSession({
+    this.id,
     required this.token,
     required this.name,
     required this.mobile,
@@ -9,6 +10,7 @@ class StaffSession {
   factory StaffSession.fromJson(Map<String, dynamic> data) {
     final user = data['user'] as Map<String, dynamic>;
     return StaffSession(
+      id: (user['id'] as num?)?.toInt(),
       token: data['token'] as String,
       name: user['name'] as String,
       mobile: user['mobile'] as String,
@@ -16,6 +18,7 @@ class StaffSession {
     );
   }
 
+  final int? id;
   final String token;
   final String name;
   final String mobile;
@@ -224,8 +227,7 @@ class LeadRecord {
     this.classificationLabel,
     this.driverVehicleDetails,
     this.locationDescription,
-    this.latitude,
-    this.longitude,
+    this.coordinates,
     this.phoneFollowUpStatus,
     required this.id,
     required this.name,
@@ -236,6 +238,7 @@ class LeadRecord {
     this.standId,
     this.standName,
     this.standLocality,
+    this.salespersonId,
     this.visitId,
     this.modelName,
     this.referrerName,
@@ -252,13 +255,20 @@ class LeadRecord {
     final stand = json['stand'] as Map<String, dynamic>?;
     final model = json['model'] as Map<String, dynamic>?;
     final drive = json['test_drive'] as Map<String, dynamic>?;
+    final latitude = _leadCoordinate(json['latitude'], 90);
+    final longitude = _leadCoordinate(json['longitude'], 180);
     return LeadRecord(
       classificationLabel: json['classification_label'] as String?,
       driverVehicleDetails: (json['driver_vehicle_details'] as Map?)
           ?.cast<String, dynamic>(),
-      locationDescription: json['location_description'] as String?,
-      latitude: double.tryParse(json['latitude']?.toString() ?? ''),
-      longitude: double.tryParse(json['longitude']?.toString() ?? ''),
+      locationDescription: switch (json['location_description']) {
+        final String description when description.trim().isNotEmpty =>
+          description.trim(),
+        _ => null,
+      },
+      coordinates: latitude != null && longitude != null
+          ? (latitude: latitude, longitude: longitude)
+          : null,
       phoneFollowUpStatus: json['phone_follow_up_status'] as String?,
       id: (json['id'] as num).toInt(),
       name: json['name'] as String,
@@ -269,6 +279,7 @@ class LeadRecord {
       standId: (json['stand_id'] as num?)?.toInt(),
       standName: stand?['name'] as String?,
       standLocality: stand?['locality'] as String?,
+      salespersonId: (json['salesperson_id'] as num?)?.toInt(),
       visitId: (json['visit_id'] as num?)?.toInt(),
       modelName: model?['display_name'] as String?,
       referrerName: json['referrer_name'] as String?,
@@ -291,6 +302,7 @@ class LeadRecord {
   final int? standId;
   final String? standName;
   final String? standLocality;
+  final int? salespersonId;
   final int? visitId;
   final String? modelName;
   final String? referrerName;
@@ -304,9 +316,19 @@ class LeadRecord {
   final String? classificationLabel;
   final Map<String, dynamic>? driverVehicleDetails;
   final String? locationDescription;
-  final double? latitude;
-  final double? longitude;
+  final ({double latitude, double longitude})? coordinates;
   final String? phoneFollowUpStatus;
+
+  static double? _leadCoordinate(Object? input, double limit) {
+    final value = switch (input) {
+      final num number => number.toDouble(),
+      final String text => double.tryParse(text),
+      _ => null,
+    };
+    return value != null && value.isFinite && value.abs() <= limit
+        ? value
+        : null;
+  }
 }
 
 class FollowUpTask {
@@ -392,6 +414,7 @@ class StaffNotification {
     required this.subject,
     required this.createdAt,
     required this.isRead,
+    this.callbackPhone,
   });
 
   factory StaffNotification.fromJson(Map<String, dynamic> json) =>
@@ -402,6 +425,7 @@ class StaffNotification {
         subject: json['subject'] as String,
         createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
         isRead: json['read_at'] != null,
+        callbackPhone: json['callback_phone'] as String?,
       );
 
   final int id;
@@ -410,6 +434,7 @@ class StaffNotification {
   final String subject;
   final DateTime? createdAt;
   final bool isRead;
+  final String? callbackPhone;
 }
 
 class DashboardStandOption {

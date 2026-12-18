@@ -67,7 +67,7 @@ class PublicAssistanceController extends Controller
                 'data' => [
                     'messages' => [$state['sales']['info']],
                     'options' => [
-                        ['id' => 'select_service', 'label' => 'Service'],
+                        ...($state['service']['enabled'] ? [['id' => 'select_service', 'label' => 'Service']] : []),
                         ['id' => 'welcome', 'label' => 'Main menu'],
                     ],
                     'form' => $state['sales']['can_request_callback'] ? 'sales' : null,
@@ -90,7 +90,7 @@ class PublicAssistanceController extends Controller
                 'data' => [
                     'messages' => $messages,
                     'options' => [
-                        ['id' => 'select_sales', 'label' => 'Sales'],
+                        ...($state['sales']['enabled'] ? [['id' => 'select_sales', 'label' => 'Sales']] : []),
                         ['id' => 'welcome', 'label' => 'Main menu'],
                     ],
                     'form' => $state['service']['can_request_callback'] ? 'service' : null,
@@ -109,7 +109,7 @@ class PublicAssistanceController extends Controller
 
             return response()->json([
                 'data' => [
-                    'messages' => ['Thank you. Your sales enquiry has been received by Mahindra Sales.'],
+                    'messages' => [$state['sales']['notice'] ?? 'Thank you. Your sales enquiry has been received.'],
                     'options' => $state['options'],
                     'form' => null,
                     'contact' => null,
@@ -122,7 +122,7 @@ class PublicAssistanceController extends Controller
 
         return response()->json([
             'data' => [
-                'messages' => ['Thank you. Your service callback request has been received by Mahindra Service.'],
+                'messages' => [$chatbot->serviceCallbackConfirmation()],
                 'options' => $state['options'],
                 'form' => null,
                 'contact' => null,

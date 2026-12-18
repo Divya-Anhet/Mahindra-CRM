@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/udo_models.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_theme.dart';
+import '../ui/udo_time.dart';
 
 class StandMapScreen extends StatefulWidget {
   const StandMapScreen({
@@ -198,12 +199,7 @@ class _StandMapScreenState extends State<StandMapScreen> {
   }
 
   String _standSummary(BuildContext context, AutoStand stand) {
-    final visited = DateTime.tryParse(stand.lastVisitAt ?? '');
-    final date = visited?.toUtc().add(const Duration(hours: 5, minutes: 30));
-    return [
-      stand.locality,
-      if (date != null)
-        'Last visit ${MaterialLocalizations.of(context).formatShortDate(date)} (IST)',
-    ].join(' · ');
+    final date = formatIstTimestamp(context, stand.lastVisitAt);
+    return [stand.locality, if (date != null) 'Last visit $date'].join(' · ');
   }
 }

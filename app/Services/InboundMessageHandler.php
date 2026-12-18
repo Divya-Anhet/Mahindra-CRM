@@ -50,13 +50,18 @@ class InboundMessageHandler
 
         if ($lead === null) {
             $chatbot = app(ChatbotFlowService::class);
-            if ($chatbot->whatsappEnabled()) {
+            $isStop = $this->isStopKeyword($payload);
+            if ($isStop || $chatbot->whatsappEnabled()) {
                 $strictProvider = (bool) ($payload['provider_event'] ?? false) || config('udo.whatsapp_driver') === 'cloud';
                 if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
                     return 'ignored';
                 }
 
-                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId);
+                if ($isStop) {
+                    return $this->withdrawals->withdrawUnknownNumber($normalized, $providerMessageId);
+                }
+
+                $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId, $receivedAt);
                 if ($outcome !== 'unknown_lead') {
                     return $outcome;
                 }
@@ -80,7 +85,8 @@ class InboundMessageHandler
                 $duplicate = MessageLog::where('direction', 'in')
                     ->where('provider_id', $providerMessageId)
                     ->exists()
-                    || Cache::has('wa_bot_msg:'.hash('sha256', $providerMessageId));
+                    || Cache::has('wa_bot_msg:'.hash('sha256', $providerMessageId))
+                    || ($this->isStopKeyword($payload) && $this->withdrawals->hasUnknownStop($normalized, $providerMessageId));
 
                 if ($duplicate) {
                     return 'duplicate_provider_id';
@@ -335,7 +341,7 @@ class InboundMessageHandler
         ];
 
         foreach ($candidates as $candidate) {
-            if (is_string($candidate) && in_array(strtolower(trim($candidate)), ['stop', 'unsubscribe'], true)) {
+            if (is_string($candidate) && in_array(strtolower(trim($candidate)), ['stop', 'unsubscribe', 'optout', 'opt-out', 'opt out'], true)) {
                 return true;
             }
         }

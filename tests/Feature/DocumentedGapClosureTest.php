@@ -846,6 +846,7 @@ class DocumentedGapClosureTest extends TestCase
 
         $this->post($qrUrl.'/plate', [
             'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+            'vehicle_lookup_consent' => '1',
         ], ['Accept' => 'application/json'])
             ->assertOk()
             ->assertExactJson([
@@ -877,6 +878,7 @@ class DocumentedGapClosureTest extends TestCase
 
         $this->post($qrUrl.'/plate', [
             'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+            'vehicle_lookup_consent' => '1',
         ], ['Accept' => 'application/json'])
             ->assertOk()
             ->assertJsonPath('data.vahan_status', 'unavailable')
@@ -885,6 +887,7 @@ class DocumentedGapClosureTest extends TestCase
         // 4. Rate limit protects provider quota and keeps registration unblocked.
         $this->post($qrUrl.'/plate', [
             'photo' => UploadedFile::fake()->createWithContent('plate.png', $png),
+            'vehicle_lookup_consent' => '1',
         ], ['Accept' => 'application/json'])
             ->assertOk()
             ->assertJsonPath('data.vahan_status', 'rate_limited');

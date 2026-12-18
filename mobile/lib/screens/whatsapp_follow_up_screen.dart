@@ -9,10 +9,12 @@ class WhatsAppFollowUpScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.token,
+    this.staffId,
   });
 
   final UdoApi api;
   final String token;
+  final int? staffId;
 
   @override
   State<WhatsAppFollowUpScreen> createState() => _WhatsAppFollowUpScreenState();
@@ -75,6 +77,7 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
           lead: lead,
           api: widget.api,
           token: widget.token,
+          staffId: widget.staffId,
           pollInterval: const Duration(seconds: 15),
         ),
       ),

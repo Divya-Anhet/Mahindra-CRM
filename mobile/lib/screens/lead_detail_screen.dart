@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../api/udo_api.dart';
+import '../ui/lead_contact_actions.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_theme.dart';
+import '../ui/udo_time.dart';
 import 'manual_lead_screen.dart';
 
 class LeadDetailScreen extends StatefulWidget {
@@ -16,12 +17,14 @@ class LeadDetailScreen extends StatefulWidget {
     required this.api,
     required this.token,
     required this.pollInterval,
+    this.staffId,
   });
 
   final LeadRecord lead;
   final UdoApi api;
   final String token;
   final Duration? pollInterval;
+  final int? staffId;
 
   @override
   State<LeadDetailScreen> createState() => _LeadDetailScreenState();
@@ -33,19 +36,6 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
   bool _refreshing = false;
   bool _unavailable = false;
   String? _error;
-
-  Future<void> _openContact(Uri uri) async {
-    try {
-      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
-    } on PlatformException {
-      // Android can throw when no installed app handles the link.
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No app could open this contact.')),
-      );
-    }
-  }
 
   @override
   void initState() {
@@ -157,20 +147,23 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
 
     final lead = _lead;
     final drive = lead.testDrive;
-    final latitude = lead.latitude;
-    final longitude = lead.longitude;
-    final hasCoordinates = latitude != null && longitude != null;
-    final hasFullNumber = RegExp(r'^\+[1-9][0-9]{7,14}$')
-        .hasMatch(lead.waNumber);
+    final coordinates = lead.coordinates;
+    final location =
+        lead.locationDescription ??
+        (coordinates == null
+            ? 'Unrecorded'
+            : '${coordinates.latitude.toStringAsFixed(6)}, ${coordinates.longitude.toStringAsFixed(6)}');
+    final hasFullNumber = visibleLeadPhone(lead) != null;
     final phoneOnly = lead.source == 'manual' || lead.source == 'website';
-    final contactBlocked =
-        lead.status == 'lost' || lead.consentWithdrawnAtIst != null;
+    final contactBlocked = isLeadContactBlocked(lead);
+    final ownsLead =
+        widget.staffId != null && widget.staffId == lead.salespersonId;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(lead.name),
         actions: [
-          if (phoneOnly && hasFullNumber && !contactBlocked)
+          if (phoneOnly && ownsLead && !contactBlocked)
             IconButton(
               tooltip: 'Edit phone lead',
               icon: const Icon(Icons.edit_outlined),
@@ -179,7 +172,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                   final dashboard = await widget.api.fetchDashboard(
                     widget.token,
                   );
-                  if (!context.mounted) return;
+                  if (!context.mounted ||
+                      _unavailable ||
+                      _lead.salespersonId != widget.staffId ||
+                      isLeadContactBlocked(_lead)) {
+                    return;
+                  }
                   final updated = await Navigator.of(context).push<LeadRecord>(
                     MaterialPageRoute(
                       builder: (_) => ManualLeadScreen(
@@ -270,6 +268,15 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               _ => 'Unknown source',
                             },
                           ),
+                          DetailRow(
+                            label: 'Last activity',
+                            value:
+                                formatIstTimestamp(
+                                  context,
+                                  lead.lastActivityAt,
+                                ) ??
+                                'Not recorded',
+                          ),
                           if (lead.classificationLabel case final label?)
                             DetailRow(label: 'Classification', value: label),
                           if (lead.phoneFollowUpStatus case final status?)
@@ -279,11 +286,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                             ),
                           DetailRow(
                             label: 'Location',
-                            value:
-                                lead.locationDescription ??
-                                (hasCoordinates
-                                    ? 'GPS location recorded'
-                                    : 'Unrecorded'),
+                            value: location,
                             trailing: contactBlocked
                                 ? null
                                 : IconButton(
@@ -321,47 +324,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               label: 'Referred by',
                               value: lead.referrerName!,
                             ),
-                          if (hasFullNumber || contactBlocked) ...[
-                            Wrap(
-                              spacing: 12,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: contactBlocked
-                                      ? null
-                                      : () => _openContact(
-                                          Uri(
-                                            scheme: 'tel',
-                                            path: lead.waNumber,
-                                          ),
-                                        ),
-                                  icon: const Icon(Icons.call_outlined),
-                                  label: const Text('Call'),
-                                ),
-                                if (!phoneOnly ||
-                                    lead.consentGrantedAtIst != null)
-                                  OutlinedButton.icon(
-                                    onPressed:
-                                        contactBlocked ||
-                                            lead.consentGrantedAtIst == null
-                                        ? null
-                                        : () => _openContact(
-                                            Uri.https(
-                                              'wa.me',
-                                              lead.waNumber.substring(1),
-                                            ),
-                                          ),
-                                    icon: const Icon(Icons.chat_outlined),
-                                    label: const Text('Open WhatsApp'),
-                                  ),
-                              ],
-                            ),
-                            if (contactBlocked)
-                              Text(
-                                lead.consentWithdrawnAtIst != null
-                                    ? 'Contact is unavailable because consent was withdrawn.'
-                                    : 'Contact is unavailable because this lead is closed.',
-                              ),
-                          ],
+                          LeadContactActions(
+                            key: ValueKey(lead.id),
+                            lead: lead,
+                            api: widget.api,
+                            token: widget.token,
+                          ),
                           if (lead.consentGrantedAtIst != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(
@@ -423,10 +391,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               const Divider(color: UdoTheme.line),
                               DetailRow(
                                 label: 'Slot',
-                                value: [
-                                  if (drive.date != null) drive.date!,
-                                  if (drive.timeSlot != null) drive.timeSlot!,
-                                ].join(' · '),
+                                value: formatIndiaSlot(
+                                  drive.date,
+                                  drive.timeSlot,
+                                  separator: ' · ',
+                                ),
                               ),
                             ],
                             if (drive.attendance != null) ...[

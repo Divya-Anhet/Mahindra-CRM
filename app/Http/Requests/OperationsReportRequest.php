@@ -20,6 +20,7 @@ class OperationsReportRequest extends FormRequest
             'reached_status' => ['nullable', Rule::enum(LeadStatus::class)],
             'test_drive_stage' => ['nullable', Rule::in(['requested', 'confirmed', 'scheduled', 'pending', 'attended'])],
             'drive_period' => ['nullable', 'boolean'],
+            'dashboard_metric' => ['nullable', Rule::in(['vehicle_bookings', 'retail_conversions', 'referral_leads', 'referral_conversions'])],
             'purchase_interest' => ['nullable', Rule::in(['yes', 'no'])],
             'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'source' => ['nullable', Rule::in(['qr', 'general_qr', 'manual', 'website', 'whatsapp', 'referral'])],

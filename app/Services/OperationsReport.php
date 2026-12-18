@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AutoStand;
@@ -44,9 +45,8 @@ class OperationsReport
             if ($stage === 'confirmed') {
                 $leads->withConfirmedTestDriveInterest();
             }
-            $leads->whereHas('testDrives', fn (Builder $drive) => $this->within($drive
-                ->when($stage === 'scheduled', fn (Builder $scheduled) => $scheduled->whereNotNull('date')->whereNotNull('showroom_id')),
-                $stage === 'requested' ? 'created_at' : 'booked_at', $filters));
+            $events = fn (Builder $drive) => $this->dashboardDriveEvents($drive, $stage, $filters);
+            $leads->whereHas('testDrives', $events)->withCount(['testDrives as matching_drive_events_count' => $events]);
         } elseif ($stage !== null) {
             match ($filters['test_drive_stage']) {
                 'confirmed' => $leads->withConfirmedTestDriveInterest()->whereHas('testDrives'),
@@ -65,7 +65,32 @@ class OperationsReport
             $leads->whereIn('salesperson_id', $filters['team_salesperson_ids'] ?: [-1]);
         }
 
-        return $drivePeriod ? $leads : $this->within($leads, 'created_at', $filters);
+        $metric = $filters['dashboard_metric'] ?? null;
+
+        return $drivePeriod && $metric === null ? $leads : $this->applyDashboardMetric($leads, $metric, $filters);
+    }
+
+    public function dashboardDriveEvents(Builder $drives, string $stage, array $filters): Builder
+    {
+        $drives->when($stage === 'scheduled', fn (Builder $query) => $query->whereNotNull('date')->whereNotNull('showroom_id'));
+
+        return $this->within($drives, $stage === 'requested' ? 'created_at' : 'booked_at', $filters);
+    }
+
+    private function applyDashboardMetric(Builder $leads, ?string $metric, array $filters): Builder
+    {
+        return match ($metric) {
+            'vehicle_bookings' => $leads->where(fn (Builder $query) => $query
+                ->where(fn (Builder $current) => $this->within($current->where('classification', LeadClassification::Booked), 'created_at', $filters))
+                ->orWhereHas('statusHistory', fn (Builder $history) => $this->within($history->where('action', 'lead.classification')
+                    ->where('after_json->classification', LeadClassification::Booked->value), 'created_at', $filters))),
+            'referral_leads' => $leads->whereHas('receivedReferral', fn (Builder $referral) => $this->within(
+                $referral->where('status', 'accepted'), 'created_at', $filters)),
+            'referral_conversions' => $leads->where('source', 'referral')->whereHas('purchase',
+                fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
+            'retail_conversions' => $this->within($leads->where('status', LeadStatus::Purchased), 'created_at', $filters),
+            default => $this->within($leads, 'created_at', $filters),
+        };
     }
 
     public function funnelStages(Builder $leads): array

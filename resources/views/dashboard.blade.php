@@ -89,7 +89,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--amber" href="{{ route('admin.leads.index', ['status' => 'purchased', ...$leadDrilldownFilters]) }}">
+            <a class="kpi-card kpi-card--amber" href="{{ route('admin.leads.index', ['dashboard_metric' => 'retail_conversions', ...$leadDrilldownFilters]) }}">
                 <span class="kpi-icon"><x-ui.icon name="building" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Retail Conversions</span>
@@ -98,7 +98,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--rose" href="{{ route('admin.leads.index', ['referral' => 'yes', ...\Illuminate\Support\Arr::except($leadDrilldownFilters, ['from'])]) }}">
+            <a class="kpi-card kpi-card--rose" href="{{ route('admin.leads.index', ['dashboard_metric' => 'referral_leads', ...$leadDrilldownFilters]) }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Referral Leads</span>
@@ -109,11 +109,11 @@
             @foreach([
                 ['test_drives_confirmed', 'Test Drives Confirmed', route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, ...$leadDrilldownFilters])],
                 ['test_drives_scheduled', 'Test Drives Scheduled', route('admin.leads.index', ['test_drive_stage' => 'scheduled', 'drive_period' => 1, ...$leadDrilldownFilters])],
-                ['vehicle_bookings', 'Total Bookings', route('admin.leads.index', ['classification' => 'B'])],
+                ['vehicle_bookings', 'Total Bookings', route('admin.leads.index', ['dashboard_metric' => 'vehicle_bookings', ...$leadDrilldownFilters])],
                 ['pending_tasks', 'Pending Follow-up Tasks', route('admin.tasks.index', ['status' => 'open', ...$leadDrilldownFilters])],
                 ['d1_tasks', 'D+1 Follow-ups', route('admin.tasks.index', ['status' => 'd1', ...$leadDrilldownFilters])],
                 ['d2_tasks', 'D+2 Escalations', route('admin.tasks.index', ['status' => 'd2', ...$leadDrilldownFilters])],
-                ['referral_conversions', 'Successful Referral Conversions', route('admin.leads.index', ['source' => 'referral', 'status' => 'purchased'])],
+                ['referral_conversions', 'Successful Referral Conversions', route('admin.leads.index', ['dashboard_metric' => 'referral_conversions', ...$leadDrilldownFilters])],
             ] as [$stat, $label, $link])
                 <a class="kpi-card kpi-card--blue" href="{{ $link }}">
                     <span class="kpi-icon"><x-ui.icon name="check" /></span>

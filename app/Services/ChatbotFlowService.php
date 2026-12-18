@@ -6,7 +6,6 @@ use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Lead;
-use App\Models\StaffNotification;
 use App\Models\Suppression;
 use App\Models\User;
 use App\Support\MobileNumber;
@@ -14,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class ChatbotFlowService
@@ -82,6 +82,11 @@ class ChatbotFlowService
         return is_string($notice) && trim($notice) !== '' ? trim($notice) : null;
     }
 
+    public function serviceCallbackConfirmation(): string
+    {
+        return $this->serviceNotice() ?? 'Thank you. Your service callback request has been received.';
+    }
+
     public function salesAssignee(): ?User
     {
         $id = filter_var(config('udo.website_sales_assignee_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -99,7 +104,9 @@ class ChatbotFlowService
             return null;
         }
 
-        return User::where('active', true)->find($id);
+        $assignee = User::find($id);
+
+        return $assignee?->canSignIn() ? $assignee : null;
     }
 
     /**
@@ -161,7 +168,10 @@ class ChatbotFlowService
         $assignee = $this->serviceAssignee();
         abort_if($assignee === null, 503, 'Service callbacks are temporarily unavailable.');
 
-        $number = MobileNumber::normalizeDriver((string) $input['wa_number']);
+        $number = MobileNumber::normalizeDriver($existingLead?->wa_number ?? ($input['wa_number'] ?? null));
+        if ($number === null) {
+            throw ValidationException::withMessages(['wa_number' => 'Enter a valid Indian mobile number.']);
+        }
         $hash = MobileNumber::hashForSuppression($number);
         if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return ['outcome' => 'acknowledged'];
@@ -170,16 +180,13 @@ class ChatbotFlowService
         $key = 'service_callback:'.hash('sha256', (string) $input['submission_key']);
 
         DB::transaction(function () use ($assignee, $channel, $existingLead, $input, $key, $number): void {
-            $lead = $existingLead ?? Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
-            $subject = $channel === 'whatsapp'
-                ? 'Service callback requested via WhatsApp'
-                : 'Service callback requested via website';
-            $before = StaffNotification::where('user_id', $assignee->id)->where('event_key', $key)->exists();
-            if ($before) {
+            $lead = Lead::where('wa_number', $number)->whereNull('anonymized_at')->lockForUpdate()->first();
+            if (($existingLead !== null && $lead?->id !== $existingLead->id)
+                || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()
+                || ! $this->notifications->serviceCallback($assignee, $channel, $key, $number, $lead)) {
                 return;
             }
 
-            $this->notifications->serviceCallback($assignee, $channel, $key, $lead);
             AuditLog::record(null, $lead ?? $assignee, null, [
                 'channel' => $channel,
                 'lead_id' => $lead?->id,
@@ -196,22 +203,13 @@ class ChatbotFlowService
     /**
      * @param  array<string, mixed>  $payload
      */
-    public function handleUnknownWhatsApp(string $normalizedNumber, string $type, array $payload, string $providerMessageId): string
+    public function handleUnknownWhatsApp(string $normalizedNumber, string $type, array $payload, string $providerMessageId, ?CarbonImmutable $receivedAt = null): string
     {
         if (! $this->whatsappEnabled()) {
             return 'unknown_lead';
         }
 
         $hash = MobileNumber::hashForSuppression($normalizedNumber);
-        if ($this->isStop($payload)) {
-            Suppression::firstOrCreate(
-                ['number_hash' => $hash],
-                ['reason' => 'whatsapp_stop_unknown', 'source_lead_id' => null, 'created_at' => CarbonImmutable::now('UTC')],
-            );
-
-            return 'opted_out';
-        }
-
         if (Suppression::active()->where('number_hash', $hash)->exists()) {
             return 'suppressed';
         }
@@ -229,25 +227,16 @@ class ChatbotFlowService
             return 'unknown_lead';
         }
 
-        if (! Cache::add('wa_bot_msg:'.hash('sha256', $providerMessageId), true, CarbonImmutable::now('UTC')->addDay())) {
+        $eventKey = 'wa_bot_msg:'.hash('sha256', $providerMessageId);
+        if ($isGreeting) {
+            return $this->sendWelcome($normalizedNumber, $hash, $eventKey, $stateKey, $receivedAt);
+        }
+
+        if (! Cache::add($eventKey, true, CarbonImmutable::now('UTC')->addDay())) {
             return 'duplicate_provider_id';
         }
 
         $gateway = app(WhatsAppGateway::class);
-
-        if ($isGreeting) {
-            Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
-            $gateway->sendReplyButtons(
-                $normalizedNumber,
-                $this->welcomeMessage(),
-                [
-                    ['id' => 'chat:sales', 'title' => 'Sales'],
-                    ['id' => 'chat:service', 'title' => 'Service'],
-                ],
-            );
-
-            return 'chat_welcome_sent';
-        }
 
         if ($input === 'chat:sales') {
             $lines = [$this->salesInfo()];
@@ -302,6 +291,9 @@ class ChatbotFlowService
 
                 return 'chat_service_unconfigured';
             }
+            if (! MobileNumber::isValidDriver($normalizedNumber)) {
+                return 'ignored';
+            }
 
             Cache::put($stateKey, ['step' => 'awaiting_service_name'], now('UTC')->addMinutes(30));
             $gateway->sendText(
@@ -340,7 +332,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Our sales team has received your enquiry.",
+                    $this->salesNotice() ?? "Thank you, {$name}. Our sales team has received your enquiry.",
                 );
 
                 return 'chat_sales_captured';
@@ -356,7 +348,7 @@ class ChatbotFlowService
 
                 $gateway->sendText(
                     $normalizedNumber,
-                    "Thank you, {$name}. Mahindra Service has received your callback request.",
+                    $this->serviceCallbackConfirmation(),
                 );
 
                 return 'chat_service_callback_requested';
@@ -364,6 +356,56 @@ class ChatbotFlowService
         }
 
         return 'unknown_lead';
+    }
+
+    private function sendWelcome(string $number, string $hash, string $eventKey, string $stateKey, ?CarbonImmutable $receivedAt): string
+    {
+        if ($receivedAt !== null && $receivedAt->lte(now('UTC')->subDay())) {
+            return 'ignored';
+        }
+
+        $lock = Cache::lock($eventKey.':welcome_lock', 60);
+        if (! $lock->get()) {
+            return 'retry_welcome';
+        }
+
+        try {
+            if (Cache::has($eventKey)) {
+                return 'duplicate_provider_id';
+            }
+            if (Suppression::active()->where('number_hash', $hash)->exists()) {
+                return 'suppressed';
+            }
+
+            $expiresAt = now('UTC')->addDay();
+            $attemptKey = $eventKey.':attempts';
+            $attempt = (int) Cache::get($attemptKey, 0) + 1;
+            Cache::put($attemptKey, $attempt, $expiresAt);
+            // Reserve the event before sending. A crash or ambiguous provider response must not cause a second send.
+            Cache::put($eventKey, 'dispatching', $expiresAt);
+            $result = app(WhatsAppGateway::class)->sendReplyButtons($number, $this->welcomeMessage(), [
+                ['id' => 'chat:sales', 'title' => 'Sales'],
+                ['id' => 'chat:service', 'title' => 'Service'],
+            ]);
+
+            if ($result->accepted) {
+                Cache::put($eventKey, 'accepted', $expiresAt);
+                Cache::put($stateKey, ['step' => 'menu'], now('UTC')->addMinutes(30));
+
+                return 'chat_welcome_sent';
+            }
+            if ($result->isTransientFailure() && ! $result->outcomeUncertain && $attempt < 4) {
+                Cache::forget($eventKey);
+
+                return 'retry_welcome';
+            }
+
+            Cache::put($eventKey, $result->outcomeUncertain ? 'outcome_unknown' : 'failed', $expiresAt);
+
+            return $result->outcomeUncertain ? 'chat_welcome_outcome_unknown' : 'chat_welcome_failed';
+        } finally {
+            $lock->release();
+        }
     }
 
     /**
@@ -378,16 +420,6 @@ class ChatbotFlowService
         }
 
         return '';
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function isStop(array $payload): bool
-    {
-        $text = strtolower(trim((string) ($payload['text'] ?? '')));
-
-        return in_array($text, ['stop', 'unsubscribe', 'optout', 'opt-out', 'opt out'], true);
     }
 
     public function deterministicUuid(string $seed): string

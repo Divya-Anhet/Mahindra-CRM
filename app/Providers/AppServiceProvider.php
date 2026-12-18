@@ -8,7 +8,9 @@ use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Listeners\QueueFirstContactWhatsApp;
 use App\Models\User;
+use App\Services\Vahan\CashfreeVahanLookupGateway;
 use App\Services\Vahan\NullVahanLookupGateway;
+use App\Services\Vahan\StampMitraSandboxLookupGateway;
 use App\Services\WhatsApp\CloudWhatsAppGateway;
 use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
@@ -35,6 +37,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(VahanLookupGateway::class, function (): VahanLookupGateway {
             return match (config('udo.vahan.driver', 'disabled')) {
                 'disabled', 'null' => new NullVahanLookupGateway,
+                'cashfree' => new CashfreeVahanLookupGateway,
+                'stampmitra' => new StampMitraSandboxLookupGateway,
                 default => throw new InvalidArgumentException('Unsupported UDO_VAHAN_DRIVER configured.'),
             };
         });

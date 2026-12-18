@@ -11,14 +11,17 @@ use App\Models\ConsentText;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\StaffNotification;
+use App\Models\Suppression;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
 use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Services\WhatsApp\WhatsAppSendResult;
+use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use Mockery;
 use Tests\TestCase;
 
@@ -73,9 +76,12 @@ class ChatbotTest extends TestCase
         ]);
 
         $gateway = Mockery::mock(WhatsAppGateway::class);
-        $gateway->shouldReceive('sendText')->twice()
-            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560011' && ! str_contains($body, 'Reply STOP'))
+        $gateway->shouldReceive('sendText')->once()
+            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560011' && str_contains($body, 'Reply with your full name') && ! str_contains($body, 'Reply STOP'))
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales'));
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560011', 'Our sales representative will call you back.')
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.sales.confirmed'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $inbound = app(InboundMessageHandler::class);
@@ -93,6 +99,57 @@ class ChatbotTest extends TestCase
         // Duplicate replay does not create a second lead.
         $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.sales.name', '9876560011', 'text', ['text' => 'Karthik Driver']));
         $this->assertDatabaseCount('leads', 1);
+    }
+
+    public function test_first_time_welcome_retries_only_an_explicit_temporary_failure(): void
+    {
+        config(['udo.whatsapp_app_secret' => 'test-webhook-secret']);
+        $gateway = new FakeWhatsAppGateway;
+        $gateway->failNextTransient();
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $message = [
+            'id' => 'wamid.welcome.retry',
+            'from' => '919876560051',
+            'type' => 'text',
+            'timestamp' => now('UTC')->timestamp,
+            'text' => ['body' => 'Hi'],
+        ];
+        $payload = json_encode(['entry' => [['changes' => [['value' => ['messages' => [$message]]]]]]], JSON_THROW_ON_ERROR);
+        $deliver = fn () => $this->call('POST', '/api/v1/webhooks/whatsapp', server: [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $payload, 'test-webhook-secret'),
+        ], content: $payload);
+
+        $deliver()->assertStatus(503);
+        $this->assertSame([], $gateway->sent());
+        $deliver()->assertOk();
+        $deliver()->assertOk();
+        $this->assertCount(1, $gateway->sent());
+        $this->assertSame(['Sales', 'Service'], array_column($gateway->sent()[0]['payload']['buttons'], 'title'));
+    }
+
+    public function test_welcome_stops_retrying_after_permanent_rejection_opt_out_or_four_attempts(): void
+    {
+        $gateway = new FakeWhatsAppGateway;
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $inbound = app(InboundMessageHandler::class);
+        $greet = fn (string $id, string $number) => $inbound->handle($id, $number, 'text', ['text' => 'Hi']);
+
+        $gateway->failNextPermanent();
+        $this->assertSame('chat_welcome_failed', $greet('wamid.permanent', '9876560052'));
+        $this->assertSame('duplicate_provider_id', $greet('wamid.permanent', '9876560052'));
+
+        $gateway->failNextTransient();
+        $this->assertSame('retry_welcome', $greet('wamid.after.stop', '9876560053'));
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.between.retries', '9876560053', 'text', ['text' => 'STOP']));
+        $this->assertSame('suppressed', $greet('wamid.after.stop', '9876560053'));
+
+        foreach (['retry_welcome', 'retry_welcome', 'retry_welcome', 'chat_welcome_failed'] as $expected) {
+            $gateway->failNextTransient();
+            $this->assertSame($expected, $greet('wamid.exhausted', '9876560054'));
+        }
+        $this->assertSame('duplicate_provider_id', $greet('wamid.exhausted', '9876560054'));
+        $this->assertSame([], $gateway->sent());
     }
 
     public function test_whatsapp_service_does_not_fabricate_contacts_and_supports_configured_callback(): void
@@ -117,9 +174,12 @@ class ChatbotTest extends TestCase
                 && ! str_contains($body, 'Reply STOP')
                 && $buttons === [['id' => 'chat:service_callback', 'title' => 'Request callback']])
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.1'));
-        $gateway->shouldReceive('sendText')->twice()
-            ->withArgs(fn (string $to, string $body): bool => $to === '+919876560022' && ! str_contains($body, 'Reply STOP'))
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560022', 'Reply with your full name so the Mahindra Service team can call you back.')
             ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.2'));
+        $gateway->shouldReceive('sendText')->once()
+            ->with('+919876560022', 'Mahindra Service will contact you.')
+            ->andReturn(WhatsAppSendResult::accepted('wamid.bot.svc.3'));
         $this->app->instance(WhatsAppGateway::class, $gateway);
 
         $this->assertSame('chat_service_sent', $inbound->handle('wamid.svc.menu', '9876560022', 'interactive', ['button_id' => 'chat:service']));
@@ -133,6 +193,8 @@ class ChatbotTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
         $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560022']);
         $this->assertDatabaseCount('consents', 0);
+        $this->actingAs($serviceAssignee, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertSee('tel:+919876560022');
     }
 
     public function test_unknown_whatsapp_stop_creates_suppression_and_blocks_subsequent_chatbot_messages(): void
@@ -141,6 +203,30 @@ class ChatbotTest extends TestCase
         $this->assertSame('opted_out', $inbound->handle('wamid.stop.unknown', '9876560031', 'text', ['text' => 'STOP']));
         $this->assertDatabaseCount('suppressions', 1);
         $this->assertSame('suppressed', $inbound->handle('wamid.hi.after.stop', '9876560031', 'text', ['text' => 'Hi']));
+    }
+
+    public function test_new_stop_reactivates_released_suppression_without_a_lead_or_enabled_chatbot(): void
+    {
+        $gateway = new FakeWhatsAppGateway;
+        $this->app->instance(WhatsAppGateway::class, $gateway);
+        $inbound = app(InboundMessageHandler::class);
+        $number = '+919876560032';
+        $hash = MobileNumber::hashForSuppression($number);
+
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.old', $number, 'text', ['text' => 'STOP']));
+        Suppression::where('number_hash', $hash)->update(['released_at' => now('UTC')]);
+        config(['udo.chatbot.enabled' => false]);
+
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.stop.old', $number, 'text', ['text' => 'STOP']));
+        $this->assertFalse(Suppression::active()->where('number_hash', $hash)->exists());
+        $this->assertSame('opted_out', $inbound->handle('wamid.stop.new', $number, 'text', ['text' => 'STOP']));
+        $this->assertTrue(Suppression::active()->where('number_hash', $hash)->exists());
+        $this->assertSame('duplicate_provider_id', $inbound->handle('wamid.stop.new', $number, 'text', ['text' => 'STOP']));
+        $this->assertDatabaseCount('suppressions', 1);
+
+        config(['udo.chatbot.enabled' => true]);
+        $this->assertSame('suppressed', $inbound->handle('wamid.hi.suppressed', $number, 'text', ['text' => 'Hi']));
+        $this->assertSame([], $gateway->sent());
     }
 
     public function test_existing_lead_chatbot_preserves_active_journey_state_and_rejects_future_timestamps(): void
@@ -189,6 +275,19 @@ class ChatbotTest extends TestCase
 
         $this->assertSame('Welcome to Mahindra! How can we assist you today?', $gateway->sent()[0]['payload']['body']);
         $this->assertSame(['Sales', 'Service'], array_column($gateway->sent()[0]['payload']['buttons'], 'title'));
+
+        $service = $this->staff(StaffRole::Admin, '9876560042', 'Service Coordinator');
+        config([
+            'udo.chatbot.service_assignee_id' => $service->id,
+            'udo.chatbot.service_notice' => 'Mahindra Service will contact you.',
+        ]);
+        $this->assertSame('chat_service_callback_requested', $inbound->handle(
+            'wamid.existing.service', $lead->wa_number, 'interactive', ['button_id' => 'chat:service_callback'], CarbonImmutable::now('UTC'),
+        ));
+        $callback = $lead->messageLogs()->where('template_name', 'chat_service_callback')->sole();
+        app()->call([new SendWhatsAppMessageJob($callback->id), 'handle']);
+        $this->assertSame('Mahindra Service will contact you.', $gateway->sent()[1]['payload']['body']);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $service->id, 'lead_id' => $lead->id, 'type' => 'service_callback']);
     }
 
     public function test_website_interactive_chatbot_shares_backend_flow_and_records_sales_and_service_requests(): void
@@ -237,26 +336,104 @@ class ChatbotTest extends TestCase
             'wa_number' => '9876560052',
             'submission_key' => (string) Str::uuid(),
             'phone_contact_requested' => 1,
-        ])->assertOk();
+        ])->assertOk()->assertJsonPath('data.messages.0', 'Sales callback consent notice.');
 
         $salesLead = Lead::where('wa_number', '+919876560052')->sole();
         $this->assertSame('website', $salesLead->source);
         $this->assertSame($sales->id, $salesLead->salesperson_id);
         $this->assertDatabaseMissing('consents', ['lead_id' => $salesLead->id]);
 
-        $this->postJson(route('public.assistance.chat'), [
+        $callback = [
             'action' => 'submit_service_callback',
             'name' => 'Service Caller',
             'wa_number' => '9876560053',
             'submission_key' => (string) Str::uuid(),
             'phone_contact_requested' => 1,
-        ])->assertOk();
+        ];
+        $this->postJson(route('public.assistance.chat'), [...$callback, 'wa_number' => '123'])
+            ->assertUnprocessable()->assertJsonValidationErrors('wa_number');
+        $this->postJson(route('public.assistance.chat'), $callback)->assertOk()
+            ->assertJsonPath('data.messages.0', 'Service callback notice.');
+        $this->postJson(route('public.assistance.chat'), $callback)->assertOk();
 
         $notification = StaffNotification::where('user_id', $serviceAdmin->id)->where('type', 'service_callback')->sole();
         $this->assertNull($notification->lead_id);
+        $this->assertNotSame('+919876560053', $notification->getRawOriginal('callback_phone'));
+        $this->assertArrayNotHasKey('callback_phone', $notification->toArray());
         $this->assertDatabaseHas('audit_logs', ['action' => 'chatbot.service_callback']);
         $this->assertDatabaseMissing('leads', ['wa_number' => '+919876560053']);
         $this->assertDatabaseCount('consents', 0);
+        $this->actingAs($serviceAdmin, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertSee('tel:+919876560053');
+        $otherAdmin = $this->staff(StaffRole::Admin, '9876560055', 'Unassigned Admin');
+        $this->actingAs($otherAdmin, 'web')->get(route('notifications.index'))
+            ->assertOk()->assertDontSee('+919876560053');
+    }
+
+    public function test_assigned_salesperson_can_retrieve_service_callback_number_on_mobile(): void
+    {
+        $assignee = $this->staff(StaffRole::Salesperson, '9876560060', 'Service Assignee');
+        $other = $this->staff(StaffRole::Salesperson, '9876560061', 'Other Salesperson');
+        config([
+            'udo.chatbot.service_assignee_id' => $assignee->id,
+            'udo.chatbot.service_notice' => 'Synthetic callback notice.',
+        ]);
+        $this->postJson(route('public.assistance.chat'), [
+            'action' => 'submit_service_callback',
+            'name' => 'Synthetic Caller',
+            'wa_number' => '9876560062',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => 1,
+        ])->assertOk();
+        $url = '/api/v1/notifications';
+        $this->getJson($url)->assertUnauthorized();
+        Sanctum::actingAs($assignee);
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.0.callback_phone', '+919876560062');
+        Sanctum::actingAs($other);
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'data')->assertDontSee('+919876560062');
+    }
+
+    public function test_website_chatbot_only_offers_reachable_destinations(): void
+    {
+        config([
+            'udo.sales_contact' => '+919800000057',
+            'udo.service_contact' => null,
+            'udo.website_sales_assignee_id' => null,
+            'udo.chatbot.service_assignee_id' => null,
+        ]);
+        $route = route('public.assistance.chat');
+        $this->postJson($route, ['action' => 'select_sales'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'welcome', 'label' => 'Main menu']]);
+        $this->postJson($route, ['action' => 'select_service'])->assertNotFound();
+
+        config(['udo.sales_contact' => null, 'udo.service_contact' => '+919800000058']);
+        $this->postJson($route, ['action' => 'select_service'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'welcome', 'label' => 'Main menu']]);
+        $this->postJson($route, ['action' => 'select_sales'])->assertNotFound();
+    }
+
+    public function test_website_service_callback_rejects_staff_who_cannot_sign_in(): void
+    {
+        $showroomStaff = $this->staff(StaffRole::ShowroomStaff, '9876560063', 'Disabled showroom role');
+        config([
+            'udo.showroom_staff_enabled' => false,
+            'udo.sales_contact' => '+919800000057',
+            'udo.service_contact' => null,
+            'udo.chatbot.service_assignee_id' => $showroomStaff->id,
+            'udo.chatbot.service_notice' => 'Synthetic callback notice.',
+        ]);
+        $route = route('public.assistance.chat');
+        $this->postJson($route, ['action' => 'welcome'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'sales', 'label' => 'Sales']]);
+        $this->postJson($route, [
+            'action' => 'submit_service_callback',
+            'name' => 'Synthetic Caller',
+            'wa_number' => '9876560064',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => true,
+        ])->assertStatus(503);
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $showroomStaff->id, 'type' => 'service_callback']);
     }
 
     private function staff(StaffRole $role, string $number, string $name): User

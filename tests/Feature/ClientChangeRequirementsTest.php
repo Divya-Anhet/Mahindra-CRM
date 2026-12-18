@@ -20,6 +20,7 @@ use App\Models\User;
 use App\Models\VehicleModel;
 use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
+use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
 use App\Support\MobileNumber;
@@ -95,6 +96,15 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertTrue($lead->exchange_follow_up);
         $this->assertSame('TN01AB1234', $lead->driver_vehicle_details['registration_number']);
         $this->assertSame(11.0023, $lead->latitude);
+        $this->getJson("/api/v1/leads/{$lead->id}")->assertOk()
+            ->assertJsonPath('data.latitude', 11.0023)
+            ->assertJsonPath('data.longitude', 76.9921)
+            ->assertJsonPath('data.location_description', null);
+        $this->patchJson("/api/v1/leads/{$lead->id}/location", ['location_description' => 'Near the east gate'])
+            ->assertOk()
+            ->assertJsonPath('data.latitude', 11.0023)
+            ->assertJsonPath('data.longitude', 76.9921)
+            ->assertJsonPath('data.location_description', 'Near the east gate');
 
         $visitId = $this->postJson("/api/v1/stands/{$stand->id}/visits")->assertCreated()->json('data.id');
         $standUrl = $this->postJson("/api/v1/visits/{$visitId}/qr")->assertCreated()->json('data.qr_url');
@@ -112,11 +122,19 @@ class ClientChangeRequirementsTest extends TestCase
         $this->deleteJson('/api/v1/qr/general')->assertOk()->assertJsonPath('data.revoked_count', 1);
         $this->get($url)->assertGone();
         $this->get($standUrl)->assertOk();
+
+        $otherSeller = $this->staff(StaffRole::Salesperson, '9876543106');
+        Sanctum::actingAs($otherSeller);
+        $this->getJson("/api/v1/leads/{$lead->id}")->assertNotFound();
+        $this->actingAs($this->staff(StaffRole::Admin, '9876543107'), 'web')
+            ->get(route('admin.leads.show', $lead))
+            ->assertOk()->assertSee('Near the east gate')->assertSee('11.0023, 76.9921');
     }
 
     public function test_manual_lead_never_creates_whatsapp_consent_and_only_its_owner_can_edit_it(): void
     {
         Queue::fake();
+        config(['udo.lead_number_visibility' => 'masked']);
         $seller = $this->staff(StaffRole::Salesperson, '9876543110');
         $other = $this->staff(StaffRole::Salesperson, '9876543111');
         $admin = $this->staff(StaffRole::Admin, '9876543112');
@@ -127,8 +145,10 @@ class ClientChangeRequirementsTest extends TestCase
         $id = $this->postJson('/api/v1/leads', $input)->assertCreated()->assertJsonPath('data.classification', 'E')->json('data.id');
         $this->postJson('/api/v1/leads', $input)->assertOk()->assertJsonPath('data.id', $id);
         $this->postJson('/api/v1/leads', [...$input, 'submission_key' => (string) Str::uuid()])->assertConflict();
-        $this->patchJson("/api/v1/leads/{$id}/manual", [...$input, 'phone_follow_up_status' => 'contacted', 'location_description' => 'Test locality'])
-            ->assertOk()->assertJsonPath('data.phone_follow_up_status', 'contacted');
+        $this->patchJson("/api/v1/leads/{$id}/manual", ['phone_follow_up_status' => 'contacted', 'location_description' => 'Test locality'])
+            ->assertOk()->assertJsonPath('data.phone_follow_up_status', 'contacted')
+            ->assertJsonPath('data.wa_number', '+91********13');
+        $this->assertDatabaseHas('leads', ['id' => $id, 'wa_number' => '+919876543113']);
         $this->patchJson("/api/v1/leads/{$id}/location", ['location_description' => 'Updated locality'])
             ->assertOk()->assertJsonPath('data.location_description', 'Updated locality');
         $this->assertDatabaseMissing('consents', ['lead_id' => $id]);
@@ -269,6 +289,48 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertNotNull($lead->fresh()->order_confirmed_at);
         $this->assertSame(LeadStatus::New, $lead->fresh()->status);
         $this->assertDatabaseHas('audit_logs', ['record_id' => $lead->id, 'actor_id' => $admin->id, 'action' => 'lead.order_confirmed']);
+    }
+
+    public function test_commercial_events_resume_once_after_mapping_without_replaying_disabled_events(): void
+    {
+        Queue::fake();
+        $admin = $this->staff(StaffRole::Admin, '9876543172');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543173');
+        $lead = $this->lead($seller, '9876543174');
+        $this->grantConsent($lead);
+        $historical = $this->lead($seller, '9876543175');
+        $this->grantConsent($historical);
+        config(['udo.order_status_source' => 'staff', 'udo.client_whatsapp_journey' => false]);
+        $settings = AppSetting::singleton();
+        $settings->update(['template_map' => []]);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/v1/admin/leads/{$historical->id}/order-status", ['event' => 'order_confirmed'])->assertOk();
+        config(['udo.client_whatsapp_journey' => true]);
+
+        $url = "/api/v1/admin/leads/{$lead->id}/order-status";
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $this->postJson($url, ['event' => 'order_confirmed'])->assertOk();
+        $original = $lead->fresh()->advance_payment_received_at->toIso8601String();
+        $this->assertSame(2, $lead->messageLogs()->where('error_code', OutboundMessageService::COMMERCIAL_MAPPING_PENDING)->count());
+
+        $settings->update(['template_map' => [
+            'advance_payment_received' => ['name' => 'advance_notice', 'language' => 'en'],
+            'order_confirmed' => ['name' => 'order_notice', 'language' => 'en'],
+        ]]);
+        $this->travel(1)->minutes();
+        $this->postJson($url, ['event' => 'advance_payment_received'])->assertOk();
+        $outbound = app(OutboundMessageService::class);
+        $outbound->resumeCommercialMessages();
+        $outbound->resumeCommercialMessages();
+
+        $this->assertSame($original, $lead->fresh()->advance_payment_received_at->toIso8601String());
+        $this->assertSame(['advance_notice', 'order_notice'], $lead->messageLogs()->whereNull('error_code')->orderBy('template_name')->pluck('template_name')->all());
+        $this->assertFalse($historical->messageLogs()->exists());
+        foreach ($lead->messageLogs()->get() as $message) {
+            app()->call([(new SendWhatsAppMessageJob($message->id))->withFakeQueueInteractions(), 'handle']);
+            app()->call([(new SendWhatsAppMessageJob($message->id))->withFakeQueueInteractions(), 'handle']);
+        }
+        $this->assertCount(2, app(WhatsAppGateway::class)->sent());
     }
 
     #[TestWith([true, false])]

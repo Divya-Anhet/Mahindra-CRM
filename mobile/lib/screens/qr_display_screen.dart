@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -6,6 +8,7 @@ import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
+import '../ui/udo_time.dart';
 
 class QrDisplayScreen extends StatefulWidget {
   const QrDisplayScreen({
@@ -26,6 +29,8 @@ class QrDisplayScreen extends StatefulWidget {
 }
 
 class _QrDisplayScreenState extends State<QrDisplayScreen> {
+  final _scanKey = GlobalKey();
+  final _detailsKey = GlobalKey();
   QrTokenIssue? _qr;
   String? _error;
   bool _loading = true;
@@ -48,7 +53,6 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     setState(() {
       _loading = true;
       _error = null;
-      _revoked = false;
     });
 
     try {
@@ -57,7 +61,12 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
           ? await widget.api.issueGeneralQr(widget.session.token)
           : await widget.api.issueVisitQr(widget.session.token, visit.id);
       if (!mounted) return;
-      setState(() => _qr = issued);
+      final reissued = _qr != null;
+      setState(() {
+        _qr = issued;
+        _revoked = false;
+      });
+      if (reissued) _scrollTo(_scanKey);
     } on UdoApiException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
@@ -119,168 +128,226 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     );
   }
 
+  void _scrollTo(GlobalKey key) {
+    if (key.currentContext case final target?) {
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 250),
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final qr = _qr;
 
     return Scaffold(
+      backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(widget.visit == null ? 'General QR Code' : 'Visit QR Code'),
       ),
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(UdoTheme.space4),
+        child: LayoutBuilder(
+          builder: (context, viewport) {
+            if (qr == null) {
+              return Padding(
+                padding: const EdgeInsets.all(UdoTheme.space4),
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ErrorStateCard(message: _error!, onRetry: _issueQr),
+              );
+            }
+
+            return SingleChildScrollView(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_loading && qr == null)
-                    const Card(
-                      child: Padding(
-                        padding: EdgeInsets.all(UdoTheme.space8),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    )
-                  else if (_error != null && qr == null)
-                    ErrorStateCard(message: _error!, onRetry: _issueQr)
-                  else if (qr != null) ...[
-                    if (_error != null) ...[
-                      UdoNotice(_error!, isError: true),
-                      const SizedBox(height: UdoTheme.space3),
-                    ],
-                    if (_revoked) ...[
-                      const UdoNotice(
-                        'This QR code has been revoked. Reissue a fresh QR to continue.',
-                        isError: true,
-                      ),
-                      const SizedBox(height: UdoTheme.space3),
-                    ],
-                    Card(
-                      color: Colors.white,
-                      child: Padding(
-                        padding: const EdgeInsets.all(UdoTheme.space5),
-                        child: Column(
-                          children: [
-                            Text(
-                              'CAI Mahindra',
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(color: UdoTheme.accent),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _standTitle,
-                              style: Theme.of(context).textTheme.headlineSmall,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: UdoTheme.space4),
-                            Container(
-                              padding: const EdgeInsets.all(UdoTheme.space4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(
-                                  UdoTheme.radius,
+                  ConstrainedBox(
+                    key: _scanKey,
+                    constraints: BoxConstraints(minHeight: viewport.maxHeight),
+                    child: Padding(
+                      padding: const EdgeInsets.all(UdoTheme.space4),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            'CAI Mahindra',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(color: UdoTheme.accent),
+                          ),
+                          Text(
+                            _standTitle,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: UdoTheme.space2),
+                          if (_error != null) UdoNotice(_error!, isError: true),
+                          if (_revoked)
+                            const UdoNotice(
+                              'This QR code has been revoked. Reissue a fresh QR to continue.',
+                              isError: true,
+                            )
+                          else if (_loading)
+                            const CircularProgressIndicator()
+                          else ...[
+                            _ScanCode(
+                              url: qr.qrUrl,
+                              size: math.min(
+                                math.max(
+                                  0.0,
+                                  viewport.maxWidth - 2 * UdoTheme.space4,
                                 ),
-                                border: Border.all(color: UdoTheme.line),
-                              ),
-                              child: QrImageView(
-                                data: qr.qrUrl,
-                                version: QrVersions.auto,
-                                size: 240,
-                                backgroundColor: Colors.white,
-                                eyeStyle: const QrEyeStyle(
-                                  eyeShape: QrEyeShape.square,
-                                  color: Colors.black,
-                                ),
-                                dataModuleStyle: const QrDataModuleStyle(
-                                  dataModuleShape: QrDataModuleShape.square,
-                                  color: Colors.black,
-                                ),
+                                viewport.maxHeight * 0.76,
                               ),
                             ),
-                            const SizedBox(height: UdoTheme.space4),
                             const Text(
-                              'Ask the driver to scan this code to view the Mahindra UDO catalog on WhatsApp.',
+                              'Ask the driver to scan this code.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: UdoTheme.muted),
                             ),
                           ],
-                        ),
+                          TextButton.icon(
+                            onPressed: () => _scrollTo(_detailsKey),
+                            icon: const Icon(Icons.keyboard_arrow_down),
+                            label: const Text('QR details'),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: UdoTheme.space4),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(UdoTheme.space4),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            DetailRow(
-                              label: 'Salesperson',
-                              value: widget.session.name,
-                            ),
-                            const Divider(color: UdoTheme.line),
-                            if (widget.visit case final visit?) ...[
-                              DetailRow(
-                                label: 'Stand ID',
-                                value: visit.standId.toString(),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(UdoTheme.space4),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Card(
+                            key: _detailsKey,
+                            child: Padding(
+                              padding: const EdgeInsets.all(UdoTheme.space4),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  DetailRow(
+                                    label: 'Salesperson',
+                                    value: widget.session.name,
+                                  ),
+                                  const Divider(color: UdoTheme.line),
+                                  if (widget.visit case final visit?) ...[
+                                    DetailRow(
+                                      label: 'Stand ID',
+                                      value: visit.standId.toString(),
+                                    ),
+                                  ],
+                                  if ((widget.visit?.startedAtIst ??
+                                          formatIstTimestamp(
+                                            context,
+                                            widget.visit?.startedAt,
+                                          ))
+                                      case final started?) ...[
+                                    const Divider(color: UdoTheme.line),
+                                    DetailRow(
+                                      label: 'Checked in (IST)',
+                                      value: started,
+                                    ),
+                                  ],
+                                  const Divider(color: UdoTheme.line),
+                                  DetailRow(label: 'QR ID', value: qr.publicId),
+                                  const Divider(color: UdoTheme.line),
+                                  DetailRow(
+                                    label: 'Issued (IST)',
+                                    value:
+                                        qr.issuedAtIst ??
+                                        formatIstTimestamp(
+                                          context,
+                                          qr.issuedAt,
+                                        ) ??
+                                        'Not recorded',
+                                  ),
+                                  const Divider(color: UdoTheme.line),
+                                  DetailRow(
+                                    label: 'Expires (IST)',
+                                    value:
+                                        qr.expiresAtIst ??
+                                        formatIstTimestamp(
+                                          context,
+                                          qr.expiresAt,
+                                        ) ??
+                                        'Not recorded',
+                                  ),
+                                  const Divider(color: UdoTheme.line),
+                                  DetailRow(
+                                    label: 'QR URL',
+                                    value: qr.qrUrl,
+                                    trailing: IconButton(
+                                      tooltip: 'Copy QR URL',
+                                      onPressed: _loading || _revoked
+                                          ? null
+                                          : () => _copyUrl(qr.qrUrl),
+                                      icon: const Icon(Icons.copy),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                            if (widget.visit?.startedAtIst
-                                case final started?) ...[
-                              const Divider(color: UdoTheme.line),
-                              DetailRow(
-                                label: 'Checked in (IST)',
-                                value: started,
-                              ),
-                            ],
-                            const Divider(color: UdoTheme.line),
-                            DetailRow(label: 'QR ID', value: qr.publicId),
-                            const Divider(color: UdoTheme.line),
-                            DetailRow(
-                              label: 'Issued (IST)',
-                              value: qr.issuedAtIst ?? qr.issuedAt,
                             ),
-                            const Divider(color: UdoTheme.line),
-                            DetailRow(
-                              label: 'Expires (IST)',
-                              value: qr.expiresAtIst ?? qr.expiresAt,
+                          ),
+                          const SizedBox(height: UdoTheme.space4),
+                          FilledButton.icon(
+                            onPressed: _loading ? null : _issueQr,
+                            icon: const Icon(Icons.refresh),
+                            label: Text(
+                              _loading ? 'Refreshing QR…' : 'Reissue fresh QR',
                             ),
-                            const Divider(color: UdoTheme.line),
-                            DetailRow(
-                              label: 'QR URL',
-                              value: qr.qrUrl,
-                              trailing: IconButton(
-                                tooltip: 'Copy QR URL',
-                                onPressed: () => _copyUrl(qr.qrUrl),
-                                icon: const Icon(Icons.copy),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: UdoTheme.space3),
+                          OutlinedButton.icon(
+                            onPressed: (_loading || _revoked)
+                                ? null
+                                : _revokeQr,
+                            icon: const Icon(Icons.block),
+                            label: const Text('Revoke QR'),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: UdoTheme.space4),
-                    FilledButton.icon(
-                      onPressed: _loading ? null : _issueQr,
-                      icon: const Icon(Icons.refresh),
-                      label: Text(
-                        _loading ? 'Refreshing QR…' : 'Reissue fresh QR',
-                      ),
-                    ),
-                    const SizedBox(height: UdoTheme.space3),
-                    OutlinedButton.icon(
-                      onPressed: (_loading || _revoked) ? null : _revokeQr,
-                      icon: const Icon(Icons.block),
-                      label: const Text('Revoke QR'),
-                    ),
-                  ],
+                  ),
                 ],
               ),
-            ),
-          ),
+            );
+          },
         ),
+      ),
+    );
+  }
+}
+
+class _ScanCode extends StatelessWidget {
+  const _ScanCode({required this.url, required this.size});
+
+  final String url;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final qr = QrValidator.validate(data: url).qrCode;
+    if (qr == null) {
+      return const UdoNotice('Unable to display this QR code.', isError: true);
+    }
+    // Four white modules on each edge, independent of the QR version or screen size.
+    final quietZone = size * 4 / (qr.moduleCount + 8);
+    return QrImageView.withQr(
+      qr: qr,
+      size: size,
+      padding: EdgeInsets.all(quietZone),
+      backgroundColor: Colors.white,
+      semanticsLabel: 'Registration QR code',
+      eyeStyle: const QrEyeStyle(
+        eyeShape: QrEyeShape.square,
+        color: Colors.black,
+      ),
+      dataModuleStyle: const QrDataModuleStyle(
+        dataModuleShape: QrDataModuleShape.square,
+        color: Colors.black,
       ),
     );
   }

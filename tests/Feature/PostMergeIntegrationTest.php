@@ -344,21 +344,23 @@ class PostMergeIntegrationTest extends TestCase
         $this->assertSame(1, $leadFallback->messageLogs()->where('payload_redacted->logical_template', 'vehicle_purchased')->where('status', 'queued')->count());
         $this->assertSame(0, $leadFallback->messageLogs()->where('error_code', 'template_unmapped')->count());
 
-        // 3. Documented enabled + neither mapped => logs single template_unmapped failure; after mapping, manual queue succeeds once.
+        // 3. The original purchase notification waits for a mapping, then resumes in place.
         $settings->update(['template_map' => []]);
         $leadUnmapped = $completedLead('9876543244');
         $purchases->recordVerifiedPurchase($leadUnmapped, $admin, 'Unmapped');
-        $this->assertSame(1, $leadUnmapped->messageLogs()->where('status', 'failed')->where('error_code', 'template_unmapped')->count());
+        $pending = $leadUnmapped->messageLogs()->where('error_code', OutboundMessageService::COMMERCIAL_MAPPING_PENDING)->sole();
         $settings->update(['template_map' => [TemplateRegistry::PURCHASE_UPDATE => ['name' => 'doc_purchase_tpl', 'language' => 'en']]]);
-        app(OutboundMessageService::class)->queuePurchaseNotification($leadUnmapped->fresh());
-        $this->assertSame(1, $leadUnmapped->messageLogs()->where('status', 'queued')->where('payload_redacted->logical_template', TemplateRegistry::PURCHASE_UPDATE)->count());
+        app(OutboundMessageService::class)->resumeCommercialMessages();
+        $this->assertSame('doc_purchase_tpl', $pending->fresh()->template_name);
+        $this->assertNull($pending->fresh()->error_code);
+        $this->assertSame(1, $leadUnmapped->messageLogs()->count());
 
-        // 4. Client-only unmapped => silent no-op; client-only mapped => queues vehicle_purchased once.
+        // 4. Client-only purchases wait for a mapping or queue the mapped template.
         config(['udo.whatsapp_documented_journey' => false, 'udo.client_whatsapp_journey' => true]);
         $settings->update(['template_map' => []]);
         $leadClientSilent = $completedLead('9876543245');
         $purchases->recordVerifiedPurchase($leadClientSilent, $admin);
-        $this->assertSame(0, $leadClientSilent->messageLogs()->count());
+        $this->assertSame(1, $leadClientSilent->messageLogs()->where('error_code', OutboundMessageService::COMMERCIAL_MAPPING_PENDING)->count());
 
         $settings->update(['template_map' => ['vehicle_purchased' => ['name' => 'client_purchase_tpl', 'language' => 'en']]]);
         $leadClientSent = $completedLead('9876543246');

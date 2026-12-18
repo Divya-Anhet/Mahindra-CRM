@@ -47,6 +47,9 @@
                             @if($lead->exchange_follow_up)
                                 <br>Exchange follow-up
                             @endif
+                            @if(isset($lead->matching_drive_events_count))
+                                <br>{{ $lead->matching_drive_events_count }} {{ \Illuminate\Support\Str::plural('matching test-drive record', $lead->matching_drive_events_count) }}
+                            @endif
                         </td>
                         <td data-label="Dates (IST)">Created {{ \App\Support\DisplayTime::format($lead->created_at) }}<br>Activity {{ \App\Support\DisplayTime::format($lead->last_activity_at) }}</td>
                     </tr>

@@ -8,6 +8,18 @@ return [
         'driver' => env('UDO_VAHAN_DRIVER', 'disabled'),
         'timeout_seconds' => (int) env('UDO_VAHAN_TIMEOUT_SECONDS', 5),
         'rate_per_minute' => filter_var(env('UDO_VAHAN_RATE_PER_MINUTE', 30), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 30,
+        'global_rate_per_minute' => (int) env('UDO_VAHAN_GLOBAL_RATE_PER_MINUTE', 60),
+        'cashfree' => [
+            'environment' => env('UDO_VAHAN_CASHFREE_ENVIRONMENT', 'sandbox'),
+            'client_id' => env('UDO_VAHAN_CASHFREE_CLIENT_ID'),
+            'client_secret' => env('UDO_VAHAN_CASHFREE_CLIENT_SECRET'),
+            'sandbox_registrations' => array_filter(array_map('trim', explode(',', (string) env('UDO_VAHAN_CASHFREE_TEST_REGISTRATIONS', '')))),
+            'live_authorized' => (bool) env('UDO_VAHAN_CASHFREE_LIVE_AUTHORIZED', false),
+        ],
+        'stampmitra' => [
+            'api_key' => env('UDO_VAHAN_STAMPMITRA_SANDBOX_KEY'),
+            'sandbox_registrations' => array_filter(array_map('trim', explode(',', (string) env('UDO_VAHAN_STAMPMITRA_TEST_REGISTRATIONS', '')))),
+        ],
     ],
     'vehicle_brands' => array_values(array_filter(array_map('trim', explode(',', (string) env('UDO_VEHICLE_BRANDS', ''))))),
     'order_status_source' => env('UDO_ORDER_STATUS_SOURCE'),

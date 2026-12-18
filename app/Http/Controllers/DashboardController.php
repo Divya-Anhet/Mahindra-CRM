@@ -8,10 +8,9 @@ use App\Enums\StaffRole;
 use App\Models\AutoStand;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
-use App\Models\Referral;
 use App\Models\TestDrive;
 use App\Models\User;
-use App\Models\WhatsAppFollowUpTask;
+use App\Services\OperationsReport;
 use App\Services\TestDriveFeedback;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -84,22 +83,24 @@ class DashboardController extends Controller
 
         $driveBase = TestDrive::query()->whereHas('lead', $scopeLeads);
 
-        $testDrivesBooked = (clone $driveBase)
-            ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
-            ->count();
+        $reports = app(OperationsReport::class);
+        $testDrivesBooked = $reports->dashboardDriveEvents(clone $driveBase, 'requested', [
+            'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
+        ])->count();
         $todayTestDrives = (clone $driveBase)
             ->where('created_at', '>=', $todayStartUtc)
             ->count();
 
-        $purchasedCount = (clone $filteredLeads)
-            ->where('status', LeadStatus::Purchased)
-            ->count();
-
-        $totalReferrals = Referral::query()
-            ->where('status', 'accepted')
-            ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
-            ->when($teamIds !== null || $standId || $salespersonId || $classification, fn ($q) => $q->whereHas('referred', $scopeLeads))
-            ->count();
+        $leadDrilldownFilters = array_filter([
+            'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
+            'stand_id' => $standId,
+            'salesperson_id' => $salespersonId,
+            'classification' => $classification,
+        ], fn ($value) => $value !== null);
+        $reportFilters = $leadDrilldownFilters + ($teamIds === null ? [] : ['team_salesperson_ids' => $teamIds]);
+        $countMetric = fn (string $metric) => $reports->leads($reportFilters + ['dashboard_metric' => $metric])->count();
+        $purchasedCount = $countMetric('retail_conversions');
+        $totalReferrals = $countMetric('referral_leads');
 
         $pendingTasks = FollowUpTask::open()
             ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at')
@@ -117,18 +118,13 @@ class DashboardController extends Controller
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 
-        $bookingCount = (clone $leadBase)->where(fn ($query) => $query
-            ->where(fn ($classified) => $classified->where('classification', LeadClassification::Booked)
-                ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc)))
-            ->orWhereHas('statusHistory', fn ($audit) => $audit->where('action', 'lead.classification')
-                ->where('after_json->classification', LeadClassification::Booked->value)
-                ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))))->count();
-        $confirmedDriveCount = (clone $driveBase)->whereHas('lead', fn ($query) => $query->withConfirmedTestDriveInterest())
-            ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
-        $scheduledDriveCount = (clone $driveBase)->whereNotNull('date')->whereNotNull('showroom_id')
-            ->when($rangeStartUtc, fn ($query) => $query->where('booked_at', '>=', $rangeStartUtc))->count();
-        $referralConversions = (clone $leadBase)->where('source', 'referral')->whereHas('purchase',
-            fn ($query) => $query->when($rangeStartUtc, fn ($purchase) => $purchase->where('verified_at', '>=', $rangeStartUtc)))->count();
+        $bookingCount = $countMetric('vehicle_bookings');
+        $confirmedDriveCount = $reports->dashboardDriveEvents(
+            (clone $driveBase)->whereHas('lead', fn ($query) => $query->withConfirmedTestDriveInterest()),
+            'confirmed', $leadDrilldownFilters,
+        )->count();
+        $scheduledDriveCount = $reports->dashboardDriveEvents(clone $driveBase, 'scheduled', $leadDrilldownFilters)->count();
+        $referralConversions = $countMetric('referral_conversions');
 
         // Trend chart series (last 7 days or 30 days)
         $trendDays = $range === '30d' ? 30 : 7;
@@ -245,12 +241,7 @@ class DashboardController extends Controller
                 'salesperson_id' => $salespersonId,
                 'classification' => $classification,
             ],
-            'leadDrilldownFilters' => array_filter([
-                'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
-                'stand_id' => $standId,
-                'salesperson_id' => $salespersonId,
-                'classification' => $classification,
-            ], fn ($value) => $value !== null),
+            'leadDrilldownFilters' => $leadDrilldownFilters,
             'filterOptions' => [
                 'stands' => AutoStand::where('active', true)->orderBy('name')->get(['id', 'name']),
                 'salespeople' => User::when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),

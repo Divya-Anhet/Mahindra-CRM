@@ -21,6 +21,8 @@ class OutboundMessageService
 {
     public const FAQ_REPLY = 'faq_reply';
 
+    public const COMMERCIAL_MAPPING_PENDING = 'commercial_mapping_pending';
+
     public function __construct(
         private readonly TemplateRegistry $templates,
         private readonly FaqKnowledge $faqKnowledge,
@@ -202,6 +204,52 @@ class OutboundMessageService
             });
     }
 
+    public function resumeCommercialMessages(): void
+    {
+        MessageLog::where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')
+            ->where('error_code', self::COMMERCIAL_MAPPING_PENDING)->with('lead')
+            ->eachById(function (MessageLog $log): void {
+                $lead = $log->lead;
+                $payload = $log->payload_redacted;
+                $logical = $payload['logical_template'];
+                $pending = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
+                    ->where('error_code', self::COMMERCIAL_MAPPING_PENDING);
+                if ($this->canSendToLead($lead) !== null
+                    || ! $lead->consents()->whereKey($payload['consent_id'])->whereNull('withdrawn_at')->exists()) {
+                    $pending->update(['status' => 'failed', 'error_code' => 'commercial_consent_ended']);
+
+                    return;
+                }
+                $candidates = in_array($logical, [TemplateRegistry::PURCHASE_UPDATE, 'vehicle_purchased'], true)
+                    ? [TemplateRegistry::PURCHASE_UPDATE, 'vehicle_purchased'] : [$logical];
+                foreach ($candidates as $candidate) {
+                    if (! $this->commercialEnabled($candidate)
+                        || ($template = $this->templates->resolve($candidate, $lead->language)) === null) {
+                        continue;
+                    }
+                    DB::transaction(function () use ($pending, $log, $template, $payload, $candidate): void {
+                        $updated = $pending->update([
+                            'template_name' => $template['name'],
+                            'payload_redacted' => json_encode([...$payload, 'language' => $template['language'], 'logical_template' => $candidate], JSON_THROW_ON_ERROR),
+                            'error_code' => null,
+                            'error' => null,
+                        ]);
+                        if ($updated === 1) {
+                            SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                        }
+                    }, 3);
+
+                    return;
+                }
+            });
+    }
+
+    public function commercialEnabled(string $logical): bool
+    {
+        return (bool) config($logical === TemplateRegistry::PURCHASE_UPDATE
+            ? 'udo.whatsapp_documented_journey' : 'udo.client_whatsapp_journey');
+    }
+
     public function queueReturningWelcome(Lead $lead, int $consentId): ?MessageLog
     {
         return $this->createFirstContact($lead, transitionKey: "lead_reenrolled:{$consentId}");
@@ -305,6 +353,7 @@ class OutboundMessageService
             placeholders: [],
             allowSession: $purpose !== TemplateRegistry::PURCHASE_UPDATE && $retryAfter?->error_code !== '131047',
             feedbackDriveId: $drive?->id,
+            commercial: $purpose === TemplateRegistry::PURCHASE_UPDATE,
         );
     }
 
@@ -417,29 +466,26 @@ class OutboundMessageService
                 if ($clientEnabled && $clientTemplate !== null) {
                     $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
 
-                    return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+                    return $this->queueSend($locked, 'vehicle_purchased', $eventKey, [], commercial: true);
                 }
 
                 return $this->queueJourneyMessage($locked, TemplateRegistry::PURCHASE_UPDATE);
             }
 
-            if ($clientTemplate === null) {
-                return null;
-            }
-
             $eventKey = $purchase !== null ? 'purchase:'.$purchase->id : 'purchase_lead:'.$locked->id;
 
-            return $this->queueSend($locked, 'vehicle_purchased', $eventKey, []);
+            return $this->queueSend($locked, 'vehicle_purchased', $eventKey, [], commercial: true);
         }, 3);
     }
 
     public function queueCustomerTemplate(Lead $lead, string $logical, string $eventKey): ?MessageLog
     {
-        if (! config('udo.client_whatsapp_journey') || $this->templates->resolve($logical, $lead->language) === null) {
+        $commercial = in_array($logical, ['vehicle_booking_question', 'advance_payment_received', 'order_confirmed'], true);
+        if (! config('udo.client_whatsapp_journey') || (! $commercial && $this->templates->resolve($logical, $lead->language) === null)) {
             return null;
         }
 
-        return $this->queueSend($lead, $logical, $eventKey, []);
+        return $this->queueSend($lead, $logical, $eventKey, [], commercial: $commercial);
     }
 
     public function queuePurchaseInterestAcknowledgement(Lead $lead): ?MessageLog
@@ -502,6 +548,7 @@ class OutboundMessageService
         ?array $templateOverride = null,
         ?int $feedbackDriveId = null,
         ?int $slotDriveId = null,
+        bool $commercial = false,
     ): ?MessageLog {
         $blockedReason = $this->canSendToLead($lead);
         if ($blockedReason !== null) {
@@ -538,8 +585,9 @@ class OutboundMessageService
 
         $preferredLanguage = $lead->language ?: 'en';
         $template = $templateOverride ?? $this->templates->resolve($logicalName, $preferredLanguage, $asset?->file_type);
+        $waitingForMapping = $commercial && $template === null;
         $sessionOnly = $template === null && $allowSession && $this->hasOpenCustomerWindow($lead);
-        if ($template === null && ! $sessionOnly) {
+        if ($template === null && ! $sessionOnly && ! $waitingForMapping) {
             return MessageLog::create([
                 'lead_id' => $lead->id,
                 'direction' => 'out',
@@ -559,7 +607,7 @@ class OutboundMessageService
             ]);
         }
 
-        $template ??= ['name' => $logicalName.'_session', 'language' => $preferredLanguage];
+        $template ??= ['name' => $logicalName.($waitingForMapping ? '_mapping_pending' : '_session'), 'language' => $preferredLanguage];
 
         $existing = MessageLog::where('lead_id', $lead->id)
             ->where('template_name', $template['name'])
@@ -574,13 +622,14 @@ class OutboundMessageService
             ? $lead->consents()->whereNull('withdrawn_at')->max('id')
             : null;
         try {
-            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId, $activeConsentId, $renewal): MessageLog {
+            $log = DB::transaction(function () use ($lead, $template, $logicalName, $transitionKey, $placeholders, $asset, $allowSession, $sessionOnly, $targetStatusOnAccept, $testDriveId, $feedbackDriveId, $slotDriveId, $bookingConsentId, $activeConsentId, $renewal, $commercial, $waitingForMapping): MessageLog {
                 return MessageLog::create([
                     'lead_id' => $lead->id,
                     'direction' => 'out',
                     'template_name' => $template['name'],
                     'message_type' => $allowSession ? 'session_or_template' : 'template',
                     'status' => 'queued',
+                    'error_code' => $waitingForMapping ? self::COMMERCIAL_MAPPING_PENDING : null,
                     'payload_redacted' => [
                         'logical_template' => $logicalName,
                         'language' => $template['language'],
@@ -590,6 +639,7 @@ class OutboundMessageService
                         'session_only' => $sessionOnly,
                         'target_status' => $targetStatusOnAccept?->value,
                         'test_drive_id' => $testDriveId,
+                        ...($commercial ? ['commercial' => true] : []),
                         ...($slotDriveId === null ? [] : ['slot_drive_id' => $slotDriveId]),
                         ...($bookingConsentId === null ? [] : ['booking_consent_id' => $bookingConsentId]),
                         ...($activeConsentId === null ? [] : ['consent_id' => $activeConsentId]),
@@ -606,7 +656,9 @@ class OutboundMessageService
                 ->first();
         }
 
-        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+        if (! $waitingForMapping) {
+            SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+        }
 
         return $log;
     }

@@ -7,6 +7,7 @@ use App\Models\AutoStand;
 use App\Services\LeadCaptureService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
+use App\Services\Vahan\VahanLookupService;
 use App\Support\LeadIntakeFields;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,24 @@ use Illuminate\Validation\ValidationException;
 
 class PublicQrLeadController extends Controller
 {
+    public function lookupVehicle(Request $request, string $token, QrTokenService $tokens, VahanLookupService $lookup): JsonResponse
+    {
+        $qrCode = $tokens->resolve($token);
+        abort_if($qrCode === null, 410, 'This QR link is no longer valid.');
+
+        $input = $request->validate([
+            'registration_number' => ['required', 'string', 'max:20', 'regex:/\A[A-Za-z0-9 -]+\z/'],
+            'vehicle_lookup_consent' => ['required', 'accepted'],
+        ]);
+        $result = $lookup->lookupForQr($input['registration_number'], $qrCode, $request->ip(), true);
+
+        return response()->json(['data' => [
+            'registration_number' => LeadIntakeFields::normalizeRegistrationNumber($input['registration_number']),
+            'vahan_status' => $result->status,
+            'vehicle' => $result->vehicleFields,
+        ]]);
+    }
+
     public function show(string $token, QrTokenService $qrTokens, LeadCaptureService $capture): Response
     {
         $qrCode = $qrTokens->resolve($token);
@@ -28,6 +47,12 @@ class PublicQrLeadController extends Controller
             return response()->view('public.qr-unavailable', [], 503);
         }
 
+        $lookupProvider = match (config('udo.vahan.driver')) {
+            'cashfree' => 'Cashfree',
+            'stampmitra' => app()->environment('local', 'testing') ? 'StampMitra' : null,
+            default => null,
+        };
+
         return response()->view('public.qr-form', [
             'token' => $token,
             'stand' => $qrCode->stand,
@@ -36,6 +61,7 @@ class PublicQrLeadController extends Controller
                 : collect(),
             'consentText' => $consentText,
             'submissionKey' => (string) Str::uuid(),
+            'lookupProvider' => $lookupProvider,
         ]);
     }
 

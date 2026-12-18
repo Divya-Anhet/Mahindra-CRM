@@ -3,12 +3,16 @@
 namespace Tests\Feature;
 
 use App\Enums\FollowUpTrigger;
+use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Models\AuditLog;
 use App\Models\AutoStand;
 use App\Models\ConsentText;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
+use App\Models\Purchase;
+use App\Models\Referral;
 use App\Models\StaffNotification;
 use App\Models\TestDrive;
 use App\Models\User;
@@ -288,12 +292,16 @@ class ManagerRoleTest extends TestCase
             $lead->forceFill(['test_drive_response' => true, 'created_at' => $beforeMidnight])->save();
             TestDrive::create(['lead_id' => $lead->id, 'booked_at' => $booked]);
         }
+        $inRange = Lead::where('name', 'Drive in range')->sole();
+        TestDrive::where('lead_id', $inRange->id)->update(['attendance' => 'no_show']);
+        TestDrive::create(['lead_id' => $inRange->id, 'booked_at' => $atMidnight->addHour()]);
 
         $this->actingAs($manager, 'web');
         $url = route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1, 'from' => '2026-12-17']);
         $overview = $this->get(route('dashboard', ['range' => 'today']))->assertOk()->assertSee($url);
-        $this->assertSame(1, $overview->viewData('stats')['test_drives_confirmed']);
-        $this->get($url)->assertOk()->assertSee('Drive in range')->assertDontSee('Drive out of range')->assertDontSee('Outside team drive');
+        $this->assertSame(2, $overview->viewData('stats')['test_drives_confirmed']);
+        $this->get($url)->assertOk()->assertSee('Drive in range')->assertSee('2 matching test-drive records')
+            ->assertDontSee('Drive out of range')->assertDontSee('Outside team drive');
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
@@ -411,6 +419,45 @@ class ManagerRoleTest extends TestCase
         $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => 1]));
         $this->assertSame(0, Artisan::call('migrate'));
         $this->assertSame(0, Artisan::call('migrate'));
+    }
+
+    public function test_dashboard_booking_and_referral_drilldowns_match_the_filtered_counts(): void
+    {
+        $this->freezeTime();
+        $admin = $this->staff(StaffRole::Admin, '9876570160', 'Dashboard Admin');
+        $manager = $this->staff(StaffRole::Manager, '9876570161', 'Dashboard Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570162', 'Team Sales', $manager->id);
+        $outside = $this->staff(StaffRole::Salesperson, '9876570163', 'Outside Sales');
+        $referrer = $this->lead($seller, '9876570164', 'Referrer');
+        $retail = $this->lead($seller, '9876570165', 'Booked then retail');
+        $other = $this->lead($outside, '9876570166', 'Outside retail');
+        foreach ([$retail, $other] as $lead) {
+            $lead->forceFill(['status' => LeadStatus::Purchased, 'classification' => LeadClassification::Retail, 'source' => 'referral'])->save();
+            AuditLog::record($admin, $lead, ['classification' => 'T'], ['classification' => 'B'], action: 'lead.classification');
+            Purchase::create(['lead_id' => $lead->id, 'verified_by' => $admin->id, 'verified_at' => now('UTC')]);
+            Referral::create([
+                'referred_lead_id' => $lead->id, 'referrer_lead_id' => $referrer->id,
+                'number_hash' => hash('sha256', $lead->wa_number), 'status' => 'accepted',
+            ]);
+        }
+        $filters = ['stand_id' => $retail->stand_id, 'classification' => 'R'];
+        foreach ([$admin, $manager] as $viewer) {
+            $scope = $viewer->is($admin) ? $filters + ['salesperson_id' => $seller->id] : $filters;
+            $dashboard = $this->actingAs($viewer, 'web')->get(route('dashboard', $scope + ['range' => 'today']))->assertOk();
+            $drilldown = $dashboard->viewData('leadDrilldownFilters');
+            $this->assertSame(now('Asia/Kolkata')->toDateString(), $drilldown['from']);
+            $this->assertEquals($scope, array_diff_key($drilldown, ['from' => null]));
+            foreach ([
+                'vehicle_bookings' => 'vehicle_bookings', 'retail_conversions' => 'purchased_count',
+                'referral_leads' => 'total_referrals', 'referral_conversions' => 'referral_conversions',
+            ] as $metric => $stat) {
+                $url = route('admin.leads.index', ['dashboard_metric' => $metric, ...$drilldown]);
+                $dashboard->assertSee($url);
+                $rows = $this->get($url)->assertOk()->viewData('leads');
+                $this->assertSame(1, $dashboard->viewData('stats')[$stat]);
+                $this->assertSame([$retail->id], $rows->pluck('id')->all());
+            }
+        }
     }
 
     private function staff(StaffRole $role, string $number, string $name, ?int $managerId = null): User

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AuditLog;
 use App\Models\Lead;
+use App\Models\StaffNotification;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -68,6 +69,7 @@ class LeadDataRights
             $locked->forceFill(['purchase_interest' => null, 'test_drive_response' => null, 'finance_assistance' => null]);
             $locked->save();
             $locked->consents()->update(['whatsapp_journey_answers' => null]);
+            StaffNotification::where('lead_id', $locked->id)->whereNotNull('callback_phone')->update(['callback_phone' => null]);
 
             $locked->messageLogs()->where('status', 'queued')->where('payload_redacted->catalog_dispatch_authorized', true)->update([
                 'status' => 'failed', 'error_code' => 'catalog_dispatch_outcome_unknown', 'error' => null,

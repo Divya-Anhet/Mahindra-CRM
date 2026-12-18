@@ -96,16 +96,19 @@ class OperationsNotifications
         $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
     }
 
-    public function serviceCallback(User $assignee, string $channel, string $eventKey, ?Lead $lead = null): void
+    public function serviceCallback(User $assignee, string $channel, string $eventKey, string $phone, ?Lead $lead = null): bool
     {
         if (! $assignee->active) {
-            return;
+            return false;
         }
 
         $subject = $channel === 'whatsapp'
             ? 'Service callback requested via WhatsApp'
             : 'Service callback requested via website';
-        $this->write($assignee->id, 'service_callback', $subject, $eventKey, $lead?->id);
+
+        return StaffNotification::firstOrCreate(['user_id' => $assignee->id, 'event_key' => $eventKey], [
+            'type' => 'service_callback', 'subject' => $subject, 'lead_id' => $lead?->id, 'callback_phone' => $phone,
+        ])->wasRecentlyCreated;
     }
 
     /** @return Collection<int, int> */

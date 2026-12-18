@@ -10,6 +10,9 @@
                 <div>
                     <h2>{{ $notification->subject }}</h2>
                     <p>{{ \App\Support\DisplayTime::format($notification->created_at) }}</p>
+                    @if($notification->type === 'service_callback' && $notification->callback_phone)
+                        <a href="tel:{{ $notification->callback_phone }}">Call {{ $notification->callback_phone }}</a>
+                    @endif
                     @if($notification->type === 'bonus_pending' && auth()->user()->can('manage-master-data'))
                         <a href="{{ route('admin.referrals.tree', ['status' => 'pending']).'#bonus-approvals' }}">Review bonuses</a>
                     @elseif($notification->lead_id && auth()->user()->can('manage-test-drives'))

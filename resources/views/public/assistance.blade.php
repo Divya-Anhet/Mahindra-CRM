@@ -13,10 +13,10 @@
         </div>
 
         @if(session('sales_enquiry_received'))
-            <x-ui.feedback type="success">Thank you. Your sales enquiry has been received.</x-ui.feedback>
+            <x-ui.feedback type="success">{{ $state['sales']['notice'] ?? 'Thank you. Your sales enquiry has been received.' }}</x-ui.feedback>
         @endif
         @if(session('service_callback_received'))
-            <x-ui.feedback type="success">Thank you. Your service callback request has been received.</x-ui.feedback>
+            <x-ui.feedback type="success">{{ $state['service']['notice'] ?? 'Thank you. Your service callback request has been received.' }}</x-ui.feedback>
         @endif
 
         <div

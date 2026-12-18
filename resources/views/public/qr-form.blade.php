@@ -82,6 +82,19 @@
                     <div class="field" data-plate-check="{{ route('public.qr.plate-check', $token) }}">
                         <p role="status" class="field-help" hidden></p>
                     </div>
+                    @if(config('udo.vahan.enabled') && $lookupProvider)
+                        <div class="field" data-vehicle-lookup="{{ route('public.qr.vehicle-lookup', $token) }}">
+                            <label class="checkbox-row">
+                                <input type="checkbox" data-vehicle-lookup-consent>
+                                I am the registered owner or have their permission. I allow CAI Mahindra to send this registration number to {{ $lookupProvider }} to retrieve vehicle details for this enquiry.
+                            </label>
+                            @if($lookupProvider === 'StampMitra' || config('udo.vahan.cashfree.environment') === 'sandbox')
+                                <p class="field-help">Sandbox testing only. Use an approved test registration. Returned details are test data.</p>
+                            @endif
+                            <button type="button" class="btn btn-outline">Look up vehicle details</button>
+                            <p role="status" class="field-help">Optional. You can enter and edit vehicle details directly.</p>
+                        </div>
+                    @endif
                     @if(config('udo.plate_ocr_executable'))
                         <div class="field" data-plate-scan="{{ route('public.qr.plate', $token) }}">
                             <label for="plate-photo">Scan vehicle registration plate</label>

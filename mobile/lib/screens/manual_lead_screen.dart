@@ -146,8 +146,10 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
     try {
       final lead = await widget.api.saveManualLead(widget.token, {
         'name': _name,
-        'wa_number': _mobile,
-        'submission_key': _submissionKey,
+        if (widget.lead == null) ...{
+          'wa_number': _mobile,
+          'submission_key': _submissionKey,
+        },
         'stand_id': _standId,
         'location_description': _location?.trim(),
         'driver_vehicle_details': _details,
@@ -340,16 +342,20 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                           keyboardType: TextInputType.phone,
                           textInputAction: TextInputAction.next,
                           readOnly: edit,
-                          validator: (value) => (value ?? '').trim().isEmpty
+                          validator: (value) =>
+                              !edit && (value ?? '').trim().isEmpty
                               ? 'Enter the mobile number.'
                               : null,
-                          onSaved: (value) => _mobile = value!.trim(),
+                          onSaved: edit
+                              ? null
+                              : (value) => _mobile = value!.trim(),
                         ),
                         _field('driver_age', 'Driver age', number: true),
                         _choice('owner_or_driver'),
                       ],
-                      description:
-                          'Driver name and mobile number are required.',
+                      description: edit
+                          ? 'Driver name is required.'
+                          : 'Driver name and mobile number are required.',
                     ),
                     _section('Location', [
                       DropdownButtonFormField<int>(

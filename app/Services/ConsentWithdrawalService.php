@@ -6,6 +6,7 @@ use App\Enums\LeadStatus;
 use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Lead;
+use App\Models\MessageLog;
 use App\Models\Suppression;
 use App\Models\User;
 use App\Support\MobileNumber;
@@ -15,6 +16,50 @@ use Illuminate\Support\Facades\DB;
 class ConsentWithdrawalService
 {
     public function __construct(private readonly LeadStateMachine $stateMachine) {}
+
+    public function withdrawUnknownNumber(string $number, string $providerMessageId): string
+    {
+        if (MessageLog::where('direction', 'in')->where('provider_id', $providerMessageId)->exists()) {
+            return 'duplicate_provider_id';
+        }
+
+        return DB::transaction(function () use ($number, $providerMessageId): string {
+            $hash = MobileNumber::hashForSuppression($number);
+            $eventHash = hash('sha256', $providerMessageId);
+            $reason = 'whatsapp_stop_unknown';
+            // The unique number row serializes STOP against another STOP or a consent release.
+            Suppression::upsert([
+                'number_hash' => $hash,
+                'reason' => $reason,
+                'created_at' => now('UTC'),
+            ], ['number_hash'], ['number_hash']);
+            $suppression = Suppression::where('number_hash', $hash)->lockForUpdate()->firstOrFail();
+            if ($this->hasUnknownStop($number, $providerMessageId)) {
+                return 'duplicate_provider_id';
+            }
+
+            $releasedAt = $suppression->released_at;
+            if ($releasedAt !== null) {
+                $suppression->released_at = null;
+                $suppression->reason = $reason;
+                $suppression->save();
+            }
+            AuditLog::record(null, $suppression, ['released_at' => $releasedAt?->toIso8601String()], [
+                'released_at' => null, 'reason' => $reason, 'provider_event_hash' => $eventHash,
+            ], action: 'suppression.stop_received');
+
+            return 'opted_out';
+        }, 3);
+    }
+
+    public function hasUnknownStop(string $number, string $providerMessageId): bool
+    {
+        return AuditLog::where('record_type', 'suppressions')
+            ->whereIn('record_id', Suppression::select('id')->where('number_hash', MobileNumber::hashForSuppression($number)))
+            ->where('action', 'suppression.stop_received')
+            ->where('after_json->provider_event_hash', hash('sha256', $providerMessageId))
+            ->exists();
+    }
 
     public function withdraw(Lead $lead, string $reason, ?User $actor = null): Lead
     {

@@ -10,6 +10,7 @@ class QrPlateScanRequest extends FormRequest
     {
         return [
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240', 'dimensions:max_width=6000,max_height=6000'],
+            'vehicle_lookup_consent' => ['sometimes', 'boolean'],
         ];
     }
 }
