@@ -16,6 +16,12 @@ class VahanLookupResult
 
     public const STATUS_FOUND = 'found';
 
+    public const STATUS_SANDBOX_FOUND = 'sandbox_found';
+
+    public const STATUS_CONSENT_REQUIRED = 'consent_required';
+
+    public const STATUS_AUTHENTICATION_FAILED = 'authentication_failed';
+
     /**
      * @param  array<string, int|string>  $vehicleFields
      */

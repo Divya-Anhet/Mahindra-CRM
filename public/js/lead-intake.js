@@ -110,23 +110,117 @@ async function preparePlateUploadFile(file) {
     }
 }
 
+const vehiclePrefills = new WeakMap();
+
+function normalizeVehicleRegistration(value) {
+    return value.toUpperCase().replace(/[\s-]+/g, '');
+}
+
+function prefillVehicleFields(form, vehicle) {
+    const registration = form.elements['driver_vehicle_details[registration_number]'];
+    const brandField = form.elements['driver_vehicle_details[brand]'];
+    const otherInput = form.elements['driver_vehicle_details[brand_other]'];
+    if (!vehiclePrefills.has(form)) {
+        const state = { registration: normalizeVehicleRegistration(registration.value), fields: new Map() };
+        vehiclePrefills.set(form, state);
+        const clearPreviousPrefill = () => {
+            const current = normalizeVehicleRegistration(registration.value);
+            if (state.registration === current) return;
+            for (const [field, value] of state.fields) {
+                if (field.value === value) {
+                    field.value = '';
+                    field.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }
+            state.fields.clear();
+            state.registration = current;
+        };
+        registration.addEventListener('input', clearPreviousPrefill);
+        registration.addEventListener('change', clearPreviousPrefill);
+        form.addEventListener('input', (event) => {
+            state.fields.delete(event.target);
+            if (event.target === brandField || event.target === otherInput) {
+                state.fields.delete(brandField);
+                state.fields.delete(otherInput);
+            }
+        });
+    }
+    const state = vehiclePrefills.get(form);
+    const fill = (field, value) => {
+        field.value = String(value);
+        state.fields.set(field, field.value);
+    };
+    if (vehicle.brand && brandField && !brandField.value) {
+        if (brandField.tagName === 'SELECT') {
+            if (Array.from(brandField.options).some((opt) => opt.value === vehicle.brand)) {
+                fill(brandField, vehicle.brand);
+                brandField.dispatchEvent(new Event('change', { bubbles: true }));
+            } else if (Array.from(brandField.options).some((opt) => opt.value === '__other__')) {
+                fill(brandField, '__other__');
+                brandField.dispatchEvent(new Event('change', { bubbles: true }));
+                if (otherInput && !otherInput.value) {
+                    fill(otherInput, vehicle.brand);
+                }
+            }
+        } else {
+            fill(brandField, vehicle.brand);
+        }
+    }
+    for (const key of ['fuel_type', 'vehicle_age', 'usage']) {
+        const target = form.elements[`driver_vehicle_details[${key}]`];
+        if (target && !target.value && vehicle[key] != null) {
+            fill(target, vehicle[key]);
+        }
+    }
+}
+
+function vehicleLookupMessage(data, plateRead = false) {
+    const prefix = plateRead ? 'Plate read. ' : '';
+    switch (data.vahan_status) {
+        case 'sandbox_found':
+            return prefix + 'Sandbox test data only. Review the editable fields.';
+        case 'found':
+            return prefix + 'Vehicle details received. Review and edit the fields as needed.';
+        case 'consent_required':
+            return prefix + 'You can allow a vehicle lookup or enter the details manually.';
+        case 'not_found':
+            return prefix + 'No vehicle details found. Please enter the details manually.';
+        case 'rate_limited':
+            return prefix + 'Vehicle lookup is busy. Try again later or enter the details manually.';
+        case 'invalid_plate':
+            return prefix + 'Check the registration number and try again.';
+        case 'disabled':
+            return prefix + 'Please check the registration number and enter vehicle details manually.';
+        default:
+            return prefix + 'Vehicle lookup is unavailable. Please enter the details manually.';
+    }
+}
+
 document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
     const form = scan.closest('form');
     const photo = scan.querySelector('input[type=file]');
     const button = scan.querySelector('button');
     const status = scan.querySelector('[role=status]');
+    const regInput = form.elements['driver_vehicle_details[registration_number]'];
+    const consent = form.querySelector('[data-vehicle-lookup-consent]');
     button.addEventListener('click', async () => {
         if (!photo.files.length) {
             status.textContent = 'Take a photo or select a plate image first.';
             return;
         }
         button.disabled = true;
+        const originalPhoto = photo.files[0];
+        const originalRegistration = regInput.value;
         status.textContent = 'Reading the plate…';
         try {
-            const uploadFile = await preparePlateUploadFile(photo.files[0]);
+            const uploadFile = await preparePlateUploadFile(originalPhoto);
             const data = new FormData();
             data.append('photo', uploadFile, uploadFile.name || 'plate.jpg');
             data.append('_token', form.elements._token.value);
+            const lookupAllowed = consent?.checked;
+            if (lookupAllowed) {
+                data.append('vehicle_lookup_consent', '1');
+            }
 
             const response = await fetch(scan.dataset.plateScan, {
                 method: 'POST',
@@ -149,41 +243,67 @@ document.querySelectorAll('[data-plate-scan]').forEach((scan) => {
                 status.textContent = result?.message || 'Enter the registration number manually.';
                 return;
             }
-            const regInput = form.elements['driver_vehicle_details[registration_number]'];
+            if (photo.files[0] !== originalPhoto || regInput.value !== originalRegistration) {
+                status.textContent = 'Plate photo or registration changed. Check your entries before reading again.';
+                return;
+            }
             regInput.value = result.data.registration_number;
             regInput.dispatchEvent(new Event('change', { bubbles: true }));
-            const vehicle = result.data.vehicle || {};
-            const populatedKeys = Object.keys(vehicle);
-            populatedKeys.forEach((key) => {
-                if (key === 'brand') {
-                    const brandField = form.elements['driver_vehicle_details[brand]'];
-                    if (!brandField) return;
-                    if (brandField.tagName === 'SELECT') {
-                        const match = Array.from(brandField.options).some((opt) => opt.value === vehicle.brand);
-                        if (match) {
-                            brandField.value = vehicle.brand;
-                            brandField.dispatchEvent(new Event('change', { bubbles: true }));
-                        } else if (Array.from(brandField.options).some((opt) => opt.value === '__other__')) {
-                            brandField.value = '__other__';
-                            brandField.dispatchEvent(new Event('change', { bubbles: true }));
-                            const otherInput = form.elements['driver_vehicle_details[brand_other]'];
-                            if (otherInput && !otherInput.value) otherInput.value = vehicle.brand;
-                        }
-                    } else if (!brandField.value) {
-                        brandField.value = vehicle.brand;
-                    }
-                    return;
-                }
-                const target = form.elements[`driver_vehicle_details[${key}]`];
-                if (target && !target.value) {
-                    target.value = String(vehicle[key]);
-                }
-            });
-            status.textContent = populatedKeys.length > 0
-                ? 'Plate read and available vehicle details prefilled. Review and edit if needed.'
-                : 'Plate read. Please check the registration number.';
+            if (lookupAllowed && !consent.checked) {
+                status.textContent = 'Plate read. Please enter vehicle details manually.';
+                return;
+            }
+            prefillVehicleFields(form, result.data.vehicle || {});
+            status.textContent = vehicleLookupMessage(result.data, true);
         } catch {
             status.textContent = 'Could not read the plate. Enter the registration number manually.';
+        } finally {
+            button.disabled = false;
+        }
+    });
+});
+
+document.querySelectorAll('[data-vehicle-lookup]').forEach((box) => {
+    const form = box.closest('form');
+    const input = form.elements['driver_vehicle_details[registration_number]'];
+    const consent = box.querySelector('[data-vehicle-lookup-consent]');
+    const button = box.querySelector('button');
+    const status = box.querySelector('[role=status]');
+
+    button.addEventListener('click', async () => {
+        const registration = input.value.trim();
+        if (!registration || !consent.checked) {
+            status.textContent = 'Enter a registration number and allow the optional lookup first.';
+            return;
+        }
+        button.disabled = true;
+        status.textContent = 'Looking up vehicle details…';
+        try {
+            const data = new FormData();
+            data.append('_token', form.elements._token.value);
+            data.append('registration_number', registration);
+            data.append('vehicle_lookup_consent', '1');
+            const response = await fetch(box.dataset.vehicleLookup, {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                credentials: 'same-origin',
+                body: data,
+            });
+            const result = await response.json();
+            if (!response.ok || !result?.data) {
+                status.textContent = response.status === 429
+                    ? 'Vehicle lookup is busy. Try again later or enter the details manually.'
+                    : 'Vehicle lookup is unavailable. Please enter the details manually.';
+                return;
+            }
+            if (input.value.trim() !== registration || !consent.checked) {
+                status.textContent = 'Registration or permission changed. Check your entries before looking up again.';
+                return;
+            }
+            prefillVehicleFields(form, result.data.vehicle || {});
+            status.textContent = vehicleLookupMessage(result.data);
+        } catch {
+            status.textContent = 'Vehicle lookup is unavailable. Please enter the details manually.';
         } finally {
             button.disabled = false;
         }

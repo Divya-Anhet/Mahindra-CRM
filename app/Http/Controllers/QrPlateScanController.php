@@ -56,7 +56,7 @@ class QrPlateScanController extends Controller
             }
 
             $plate = reset($plates);
-            $vahan = $vahanLookup->lookupForQr($plate, $qrCode, $request->ip());
+            $vahan = $vahanLookup->lookupForQr($plate, $qrCode, $request->ip(), $request->boolean('vehicle_lookup_consent'));
 
             return response()->json([
                 'data' => [

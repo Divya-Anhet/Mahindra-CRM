@@ -13,7 +13,7 @@ class VahanLookupService
 {
     public function __construct(private readonly VahanLookupGateway $gateway) {}
 
-    public function lookupForQr(string $rawRegistrationNumber, QrCode $qrCode, ?string $ip = null): VahanLookupResult
+    public function lookupForQr(string $rawRegistrationNumber, QrCode $qrCode, ?string $ip = null, bool $consent = false): VahanLookupResult
     {
         $normalized = LeadIntakeFields::normalizeRegistrationNumber($rawRegistrationNumber);
         if ($normalized === null || preg_match('/\A(?:[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})\z/', $normalized) !== 1) {
@@ -23,18 +23,26 @@ class VahanLookupService
         if (! config('udo.vahan.enabled', false) || config('udo.vahan.driver', 'disabled') === 'disabled') {
             return VahanLookupResult::disabled();
         }
+        if (! $consent) {
+            return new VahanLookupResult(VahanLookupResult::STATUS_CONSENT_REQUIRED);
+        }
 
         $rateLimit = max(1, (int) config('udo.vahan.rate_per_minute', 30));
         $bucket = 'vahan-lookup:'.hash_hmac('sha256', (string) ($ip ?? 'cli'), (string) config('app.key'));
 
-        if (RateLimiter::tooManyAttempts($bucket, $rateLimit)) {
+        if (RateLimiter::hit($bucket, 60) > $rateLimit
+            || RateLimiter::hit('vahan-lookup:global', 60) > max(1, (int) config('udo.vahan.global_rate_per_minute', 60))) {
             $this->audit($qrCode, $ip, VahanLookupResult::STATUS_RATE_LIMITED, []);
 
             return VahanLookupResult::rateLimited();
         }
-        RateLimiter::hit($bucket, 60);
-
         $timeout = max(1, min(15, (int) config('udo.vahan.timeout_seconds', 5)));
+
+        AuditLog::record(null, $qrCode, null, [
+            'provider' => config('udo.vahan.driver'),
+            'lookup_consent' => true,
+            'notice_version' => 'vehicle-details-lookup-v1',
+        ], $ip, action: 'vahan.lookup_requested');
 
         try {
             $result = $this->gateway->lookup($normalized, $timeout);
@@ -44,13 +52,14 @@ class VahanLookupService
             return VahanLookupResult::unavailable();
         }
 
-        $sanitized = $result->status === VahanLookupResult::STATUS_FOUND
+        $found = in_array($result->status, [VahanLookupResult::STATUS_FOUND, VahanLookupResult::STATUS_SANDBOX_FOUND], true);
+        $sanitized = $found
             ? $this->sanitizeFields($result->vehicleFields)
             : [];
 
-        $finalResult = $result->status === VahanLookupResult::STATUS_FOUND && $sanitized !== []
-            ? VahanLookupResult::found($sanitized)
-            : ($result->status === VahanLookupResult::STATUS_FOUND ? VahanLookupResult::notFound() : $result);
+        $finalResult = $found && $sanitized === []
+            ? VahanLookupResult::notFound()
+            : new VahanLookupResult($result->status, $sanitized);
 
         $this->audit($qrCode, $ip, $finalResult->status, array_keys($sanitized));
 
@@ -103,6 +112,9 @@ class VahanLookupService
     {
         AuditLog::record(null, $qrCode, null, [
             'status' => $status,
+            'provider' => config('udo.vahan.driver'),
+            'lookup_consent' => true,
+            'notice_version' => 'vehicle-details-lookup-v1',
             'populated_fields' => $populatedFields,
         ], $ip, action: 'vahan.lookup');
     }

@@ -40,6 +40,8 @@ Route::post('p/q/{token}/plate', QrPlateScanController::class)
     ->middleware('throttle:qr-plate-scan')->name('public.qr.plate');
 Route::post('p/q/{token}/plate-check', [PublicQrLeadController::class, 'checkPlate'])
     ->middleware('throttle:qr-lead-capture')->name('public.qr.plate-check');
+Route::post('p/q/{token}/vehicle-lookup', [PublicQrLeadController::class, 'lookupVehicle'])
+    ->middleware('throttle:qr-plate-scan')->name('public.qr.vehicle-lookup');
 
 Route::get('p/q/{token}', [PublicQrLeadController::class, 'show'])->name('public.qr.show');
 Route::post('p/q/{token}/leads', [PublicQrLeadController::class, 'store'])
