@@ -1,13 +1,13 @@
 # CAI Mahindra UDO implementation compliance
 
-**Local provider integration checkpoint `5ec9377`; last verified staging runtime `7c41363`.** The [93 inventory rows](REQUIREMENTS_TRACEABILITY_MATRIX.md) give **84/84 mandatory implementation controls (100%)** and **89/90 applicable implementation controls (98.9%)**. The denominator excludes two undecided options and one client acceptance decision. The final change request has 16 functional sections, with 15 implemented and Section 2 partial. The Cashfree RC adapter is implemented and locally verified with simulated responses. Actual authorized retrieval, approval of the alternative and live acceptance remain open. The user requested local simulation with deployment disabled.
+**Local provider integration `8ba40af`; last verified staging runtime `7c41363`.** The [93 inventory rows](REQUIREMENTS_TRACEABILITY_MATRIX.md) give **84/84 mandatory implementation controls (100%)** and **89/90 applicable implementation controls (98.9%)**. The denominator excludes two undecided options and one client acceptance decision. The final change request has 16 functional sections, with 15 implemented and Section 2 partial. The Cashfree adapter has simulated verification; StampMitra's actual developer sandbox has passed the local QR workflow using synthetic provider responses. Authorized live retrieval, complete required vehicle-field coverage, approval of the alternative and live acceptance remain open. Deployment stays disabled.
 
 ## Final client PDF by section
 
 | Section | Implementation and remaining dependency |
 | --- | --- |
 | 1. Classification | Implemented. E/T/B/R, automatic promotions, Admin forward editing and history are supported. The optional reversal allowlist is empty by default. Confirm live reversal rules and any delegation. |
-| 2. APK QR registration | Partial. General and stand-specific QR, editable OCR and optional location exist. Cashfree RC retrieval is implemented in the local gated adapter and verified against synthetic responses. Confirm General QR stand policy, approval of the third-party VAHAN-based alternative, authorized sandbox credentials/test registrations and actual retrieval. [Provider assessment](vehicle-lookup-provider.md). |
+| 2. APK QR registration | Partial. General and stand-specific QR, editable OCR and optional location exist. StampMitra's real developer sandbox passed QR lookup, but its contract does not supply fuel type or manufacturing date or name the upstream source. Complete authorized VAHAN-based retrieval and field coverage, confirm General QR stand policy and stakeholder acceptance. [Provider assessment](vehicle-lookup-provider.md). |
 | 3. Driver and vehicle fields | Implemented. Driver, ownership, plate, brand, fuel, usage, condition and purchase/payment preferences feed central intake. Configure approved master values. |
 | 4. Manual APK lead entry | Implemented. Sales staff can register a phone lead and record follow-up. |
 | 5. Test drives and escalations | Implemented. Confirm booking policy, D+1/D+2 timing, channels and escalation recipients. |

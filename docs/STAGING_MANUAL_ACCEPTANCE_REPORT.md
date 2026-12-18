@@ -2,16 +2,16 @@
 
 ## Current local vehicle integration evidence
 
-Checkpoint `5ec9377` adds the Cashfree Secure ID adapter and optional consented vehicle lookup in the QR form. The user confirmed that no Cashfree sandbox account is available and requested local simulation with deployment disabled. The previous EC2 runtime evidence below is therefore the last verified staging baseline, dated 18 December 2026. No new EC2 changes, provider calls or live WhatsApp tests were made for this local checkpoint.
+Checkpoint `5ec9377` adds the Cashfree Secure ID adapter and optional consented vehicle lookup in the QR form. Local checkpoint `8ba40af` adds StampMitra's authenticated developer sandbox. An approved synthetic RC lookup and failure scenarios have been verified through the QR route (33 assertions). The test data supplied manufacturer but no fuel or manufacturing date. The previous EC2 runtime evidence below is the last verified staging baseline, dated 18 December 2026. No new EC2 changes, real vehicle queries or live WhatsApp tests were made. Deployment remains disabled.
 
 | Local verification | Result |
 | --- | --- |
-| Laravel full regression | 210 tests, 2,784 assertions, zero failures or errors on isolated MySQL. |
+| Laravel full regression | 223 tests, 2,829 assertions, zero failures or errors on isolated MySQL. |
 | Provider simulation | Synthetic RC success, invalid/not-found results, mismatches, consent/QR authorization, credential failure, timeouts, outage recovery and rate limits tested with stray HTTP requests blocked. |
 | JavaScript prefill | 2/2 passed. Manual input is preserved and stale untouched prefilled values clear when the registration changes. |
-| Flutter | Static analysis passed; 26/26 widget tests passed. APK rebuilt, installed and cold-launched on the local Android emulator. SHA-256 matches the APK recorded below. |
+| Flutter | At the preceding local checkpoint, static analysis passed; 26/26 widget tests passed. APK rebuilt, installed and cold-launched on the local Android emulator. Mobile source and build configuration are unchanged in the StampMitra checkpoint. |
 | Database and hygiene | 40/40 applied migrations on the isolated test schema; rollback preflight, targeted Pint, PHP syntax, JS syntax and diff checks passed. No schema change was introduced by the provider integration. |
-| Actual provider acceptance | Pending access and stakeholder/provider authorization. See [provider assessment](vehicle-lookup-provider.md). |
+| Actual provider sandbox acceptance | Passed for StampMitra synthetic test records through the QR route. Authorized real-data retrieval and complete required field coverage remain pending. See [provider assessment](vehicle-lookup-provider.md). |
 
 ## Last verified EC2 deployment
 
