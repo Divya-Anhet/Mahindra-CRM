@@ -1,6 +1,18 @@
 # Mahindra UDO staging acceptance
 
-## Current reviewed staging release
+## Callback closure release
+
+Checkpoint `e47ca28753399fceb259f913a48d0c1b731bfe91` is deployed to EC2. SSM command `9049e83a-790d-4663-87e2-f3887d79f332` completed after the validated database and runtime backup at `/var/backups/mahindra-e47ca28753399fceb259f913a48d0c1b731bfe91.rSRILO`. All 32 runtime hashes and the before/after historical fingerprint matched. The 40 applied migrations were unchanged. HTTPS login returned 200 and invalid QR returned 410.
+
+The read-only inventory found seven active salesperson accounts eligible for mobile sign-in and two active administrator accounts eligible for web sign-in. Neither callback recipient has an approved designation in the available configuration. The public website assistant returns 404 while both destinations are unconfigured. Its effective welcome is “Welcome to Mahindra! How can we assist you today?”
+
+With process-local synthetic recipients, the deployed assistant returned HTTP 200, showed Sales and Service, validated numbers and callback permission, routed one central Sales lead and one encrypted Service notification, and deduplicated replayed submissions. Unauthorized notification access was rejected. The owner could retrieve the callback number, and another staff account could not. The test blocked outbound messaging, granted no WhatsApp consent and rolled back its records. A configured destination with no eligible recipient is omitted from the menu.
+
+Relevant regression selection passed 27 tests and 311 assertions, and the full isolated MySQL suite passed 227 tests and 2,884 assertions. Flutter and the APK were verified at the preceding checkpoint. This release changed two PHP runtime files and no mobile source.
+
+To activate both callbacks, confirm an active Salesperson ID, an eligible Service recipient ID and approved callback notices for each. The Service assignee and notice are shared with the WhatsApp path. Approved company phone numbers are needed only for direct-call options. Set `UDO_WEBSITE_SALES_ASSIGNEE_ID`, `UDO_WEBSITE_SALES_NOTICE`, `UDO_SERVICE_CALLBACK_ASSIGNEE_ID` and `UDO_SERVICE_CALLBACK_NOTICE` after those assignments are approved. Optional direct contacts use `UDO_SALES_CONTACT` and `UDO_SERVICE_CONTACT`.
+
+## Previous vehicle sandbox release
 
 Checkpoint `d4c30a1312bf3c1bfd873baa6846b3093b1c39d9` was deployed to EC2 `i-0768efb8735b21ab0` after backing up the runtime, caches and MySQL. The six physical and live WhatsApp checks remain deferred.
 
