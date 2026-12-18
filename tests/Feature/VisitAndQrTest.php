@@ -6,15 +6,18 @@ use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\AutoStand;
+use App\Models\ConsentText;
 use App\Models\Lead;
 use App\Models\QrCode;
 use App\Models\Showroom;
+use App\Models\Suppression;
 use App\Models\User;
 use App\Models\Visit;
 use App\Services\LeadStateMachine;
 use App\Services\QrTokenService;
 use App\Services\VisitService;
 use App\Support\DisplayTime;
+use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use DomainException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -287,7 +290,7 @@ class VisitAndQrTest extends TestCase
         $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()
             ->assertJsonPath('data.wa_number', '+91********01');
         config(['udo.lead_number_visibility' => 'full']);
-        $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()->assertJsonPath('data.wa_number', '+919888888801');
+        $this->getJson("/api/v1/leads/{$leadA->id}")->assertOk()->assertJsonPath('data.wa_number', '+91********01');
         $this->getJson("/api/v1/leads/{$leadB->id}")->assertNotFound();
         config(['udo.lead_number_visibility' => 'masked']);
 
@@ -337,6 +340,63 @@ class VisitAndQrTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $leadB->id);
+    }
+
+    public function test_salesperson_lead_detail_unmasks_contactable_leads_only(): void
+    {
+        config(['udo.lead_number_visibility' => 'masked']);
+        $salesperson = $this->staff(StaffRole::Salesperson, '+919111111121');
+        $other = $this->staff(StaffRole::Salesperson, '+919111111122');
+        $lead = Lead::create([
+            'name' => 'Contactable driver',
+            'wa_number' => '+919888888821',
+            'source' => 'qr',
+            'salesperson_id' => $salesperson->id,
+            'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+        $terms = ConsentText::create([
+            'version' => 'mobile-contact', 'purpose' => 'Sales enquiry', 'controller_name' => 'CAI',
+            'body' => 'Test consent.', 'active' => true,
+        ]);
+        $url = "/api/v1/leads/{$lead->id}";
+        $this->authenticate($salesperson);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.wa_number', '+91********21');
+
+        $consent = $lead->consents()->create([
+            'consent_text_id' => $terms->id, 'purpose' => $terms->purpose,
+            'text_version' => $terms->version, 'channel' => 'qr_form', 'granted_at' => now('UTC'),
+        ]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.wa_number', $lead->wa_number);
+        $this->getJson('/api/v1/leads')->assertOk()->assertJsonPath('data.0.wa_number', '+91********21');
+
+        $this->authenticate($other);
+        $this->getJson($url)->assertNotFound();
+        $this->authenticate($salesperson);
+
+        $lead->update(['status' => LeadStatus::Lost]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.wa_number', '+91********21');
+        $lead->update(['status' => LeadStatus::New]);
+        $consent->update(['withdrawn_at' => now('UTC')]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.wa_number', '+91********21');
+
+        $manual = Lead::create([
+            'name' => 'Phone follow-up driver',
+            'wa_number' => '+919888888822',
+            'source' => 'manual',
+            'salesperson_id' => $salesperson->id,
+            'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(),
+            'last_activity_at' => now('UTC'),
+        ]);
+        $manualUrl = "/api/v1/leads/{$manual->id}";
+        $this->getJson($manualUrl)->assertOk()->assertJsonPath('data.wa_number', $manual->wa_number);
+        Suppression::create([
+            'number_hash' => MobileNumber::hashForSuppression($manual->wa_number),
+            'reason' => 'stop', 'created_at' => now('UTC'),
+        ]);
+        $this->getJson($manualUrl)->assertOk()->assertJsonPath('data.wa_number', '+91********22');
     }
 
     public function test_lead_state_machine_enforces_spec_transitions_and_writes_audit_log(): void

@@ -872,7 +872,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Dashboard'), findsOneWidget);
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.byTooltip('Profile'));
     await tester.pumpAndSettle();
 
     expect(find.text('Field Staff'), findsOneWidget);
@@ -900,7 +900,7 @@ void main() {
       expect(find.text('Dashboard'), findsOneWidget);
       expect(find.byType(TextFormField), findsNothing);
 
-      await tester.tap(find.text('Profile'));
+      await tester.tap(find.byTooltip('Profile'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
@@ -1503,6 +1503,34 @@ void main() {
     expect(find.text('Mahindra Motors - Marathahalli'), findsOneWidget);
   });
 
+  testWidgets('shows the lead source and recorded coordinates', (tester) async {
+    final lead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Synthetic Driver',
+      'source': 'whatsapp',
+      'latitude': '11.012345',
+      'longitude': 76.123456,
+    });
+    final api = FakeUdoApi()..updatedLead = lead;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LeadDetailScreen(
+          lead: lead,
+          api: api,
+          token: 'test-token',
+          pollInterval: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('WhatsApp chatbot'), findsOneWidget);
+    expect(find.text('Stand QR'), findsNothing);
+    await tester.ensureVisible(find.text('Coordinates'));
+    expect(find.text('GPS location recorded'), findsOneWidget);
+    expect(find.text('11.012345, 76.123456'), findsOneWidget);
+  });
+
   testWidgets(
     'refreshes WhatsApp delivery and consent while lead detail is open',
     (tester) async {
@@ -1812,10 +1840,16 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
     await _signInAsTestStaff(tester, FakeUdoApi());
+    final navigation = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(
+      navigation.destinations.map(
+        (item) => (item as NavigationDestination).label,
+      ),
+      ['Dashboard', 'Visits', 'My leads'],
+    );
     for (final (tab, label) in [
       ('Visits', 'Marathahalli Auto Stand'),
       ('My leads', 'Ramesh Driver'),
-      ('Profile', 'Mobile number'),
     ]) {
       final destination = find.descendant(
         of: find.byType(NavigationBar),
@@ -1826,6 +1860,22 @@ void main() {
       expect(find.text(label).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    final profile = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byTooltip('Profile'),
+    );
+    expect(
+      tester.getCenter(profile).dx,
+      greaterThan(tester.getCenter(find.byTooltip('Notifications')).dx),
+    );
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.text('Mobile number').hitTestable(), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Ramesh Driver').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('normalizes 10-digit Indian mobile inputs and rejects invalid ones', () {

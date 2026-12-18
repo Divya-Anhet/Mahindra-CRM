@@ -66,7 +66,6 @@ return [
     'warm_category_enabled' => (bool) env('UDO_WARM_CATEGORY_ENABLED', false),
     'display_timezone' => env('UDO_DISPLAY_TIMEZONE', 'Asia/Kolkata'),
     'trusted_proxies' => env('TRUSTED_PROXIES'),
-    'token_lifetime_minutes' => 480,
     'hash_key' => env('UDO_HASH_KEY'),
     'public_url' => env('UDO_PUBLIC_URL'),
     'hsts_max_age' => (int) env('UDO_HSTS_MAX_AGE', 15552000),

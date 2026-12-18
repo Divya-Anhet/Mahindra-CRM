@@ -165,6 +165,10 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['actor_id' => $admin->id, 'record_id' => $id, 'action' => 'lead.classification']);
         $this->actingAs($admin, 'web')->get(route('admin.leads.show', $id))->assertOk()->assertSee('Phone follow-up')->assertSee('Assign follow-up task');
         $this->get(route('dashboard', ['classification' => 'B']))->assertOk()->assertSee('Total Bookings');
+        config(['udo.lead_number_visibility' => 'masked', 'udo.whatsapp_bulk.enabled' => true]);
+        $this->get(route('admin.leads.index', ['classification' => 'B']))->assertOk()
+            ->assertSee('Manual lead')->assertSee('Manual entry')->assertSee('Booked')
+            ->assertSee('name="lead_ids[]"', false)->assertDontSee($input['wa_number']);
     }
 
     public function test_classification_edits_require_admin_and_explicit_backward_permission(): void

@@ -110,6 +110,12 @@ class DashboardController extends Controller
             ->when($salespersonId, fn ($query) => $query->where('salesperson_id', $salespersonId))
             ->fromTaskDate($rangeStartUtc);
 
+        $pendingWhatsAppTasks = WhatsAppFollowUpTask::query()->where('status', 'pending')
+            ->whereHas('lead', fn ($query) => $scopeLeads($query)->whereNull('anonymized_at'))
+            ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->when($rangeStartUtc, fn ($query) => $query->where('created_at', '>=', $rangeStartUtc))
+            ->count();
+
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 
         $bookingCount = $countMetric('vehicle_bookings');
@@ -255,7 +261,7 @@ class DashboardController extends Controller
                 'test_drives_confirmed' => $confirmedDriveCount,
                 'test_drives_scheduled' => $scheduledDriveCount,
                 'vehicle_bookings' => $bookingCount,
-                'pending_tasks' => (clone $pendingTasks)->count(),
+                'pending_tasks' => (clone $pendingTasks)->count() + $pendingWhatsAppTasks,
                 'd1_tasks' => (clone $pendingTasks)->whereNotNull('reminded_at')->count(),
                 'd2_tasks' => (clone $pendingTasks)->where('escalation_trigger', 'd2')->count(),
                 'referral_conversions' => $referralConversions,

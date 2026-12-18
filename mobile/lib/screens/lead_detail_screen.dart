@@ -263,7 +263,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                               'general_qr' => 'General QR',
                               'manual' => 'Manual entry',
                               'website' => 'Website sales enquiry',
-                              _ => 'Stand QR',
+                              'whatsapp' => 'WhatsApp chatbot',
+                              'qr' => 'Stand QR',
+                              _ => 'Unknown source',
                             },
                           ),
                           DetailRow(
@@ -295,6 +297,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                                     ),
                                   ),
                           ),
+                          if (hasCoordinates)
+                            DetailRow(
+                              label: 'Coordinates',
+                              value:
+                                  '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}',
+                            ),
                           if (lead.standName != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(

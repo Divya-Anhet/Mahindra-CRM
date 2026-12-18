@@ -37,7 +37,7 @@ Routes below use the `/api/v1` prefix. Send JSON bodies and use `Authorization: 
 
 | Method and path | Access and payload |
 | --- | --- |
-| `POST /auth/login` | Salesperson mobile sign-in in local/test only. Admin and showroom staff sign in on the web. Send `mobile` (10-digit Indian number normalized to `+91`, or E.164) and `password`. Returns a bearer token, expiry, and staff profile. Sign-in is rate-limited and returns 503 while production authentication is pending. |
+| `POST /auth/login` | Salesperson mobile sign-in in local/test only. Admin and showroom staff sign in on the web. Send `mobile` (10-digit Indian number normalized to `+91`, or E.164) and `password`. Returns a persistent bearer token, `expires_at: null`, and staff profile. Sign-in is rate-limited and returns 503 while production authentication is pending. |
 | `GET /me`, `POST /auth/logout` | Authenticated staff profile and token revocation. Logout returns 204. |
 | `GET /stands`, `GET /stands/{id}` | Administrators and salespeople can read active stands. The list supports `query` (`search` alias) by name/locality, `category` (`weak`, `hot`, plus `warm` when `UDO_WARM_CATEGORY_ENABLED=true`), and `page`. |
 | `GET /admin/users`, `GET /admin/users/{id}`, `POST /admin/users`, `PATCH /admin/users/{id}` | Admin only. Fields include `name`, `mobile` (normalized to E.164), `role`, optional `showroom_id`, and `active`. Local/test password provisioning also accepts `password` and `password_confirmation`. |

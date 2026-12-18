@@ -129,11 +129,11 @@ class OperationsCompletionTest extends TestCase
         $this->actingAs($seller)->get(route('admin.analytics'))->assertRedirect('/login');
         $this->actingAs($admin);
         $this->get(route('admin.leads.index', ['query' => '9333435022']))->assertOk()->assertSee($lead->name);
-        $this->get(route('admin.funnel'))->assertOk()->assertSee('1 leads');
+        $this->get(route('admin.funnel'))->assertOk()->assertSee('1 lead in scope');
         $this->get(route('admin.performance'))->assertOk()->assertSee($seller->name);
         $this->get(route('admin.analytics', ['stand_id' => $lead->stand_id]))
             ->assertOk()
-            ->assertSeeInOrder(['Lead funnel', '1 leads', 'Salesperson performance', 'Visits', 'Leads', 'Test Drives', 'Attended', 'Purchased', $seller->name])
+            ->assertSeeInOrder(['Lead funnel', '1 lead in scope', 'Salesperson performance', 'Visits', 'Leads', 'Test Drives', 'Attended', 'Purchased', $seller->name])
             ->assertDontSee('data-label="Referrals"', false)
             ->assertViewHas('people', fn ($people) => $people->first()->leads_count === 1);
         $otherStand = AutoStand::create(['name' => 'Empty reporting stand', 'locality' => 'Test locality', 'auto_count' => 0, 'active' => true]);
@@ -176,9 +176,11 @@ class OperationsCompletionTest extends TestCase
         [$sent] = Http::recorded()->sole();
         $code = $sent['otp'];
         $data = ['mobile' => $seller->mobile, 'otp' => $code];
-        $token = $this->postJson('/api/v1/auth/otp/verify', $data)->assertOk()->json('data.token');
-        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
+        $token = $this->postJson('/api/v1/auth/otp/verify', $data)->assertOk()
+            ->assertJsonPath('data.expires_at', null)->json('data.token');
         $this->postJson('/api/v1/auth/otp/verify', $data)->assertUnprocessable();
+        $this->travel(30)->days();
+        $this->withToken($token)->getJson('/api/v1/me')->assertOk();
         $this->postJson('/api/v1/auth/logout')->assertNoContent();
         auth()->forgetGuards();
         $this->withToken($token)->getJson('/api/v1/me')->assertUnauthorized();

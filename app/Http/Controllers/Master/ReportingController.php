@@ -53,8 +53,11 @@ class ReportingController extends Controller
     {
         $filters = $this->scopedFilters($request, $request->validated());
 
+        $funnelLeads = $reports->leads(Arr::except($filters, ['status', 'reached_status', 'source', 'query', 'test_drive_stage']));
+
         return view('master.reports.analytics', [
-            'counts' => $this->funnelCounts($reports, $filters),
+            'counts' => collect($reports->funnelStages($funnelLeads)),
+            'funnelLeadCount' => $funnelLeads->count(),
             'people' => $this->performancePage($reports, $filters),
             'standPerformance' => $this->standPerformancePage($reports, $filters),
             'geography' => $reports->geography($filters)->paginate(25, ['*'], 'geo_page')->withQueryString()->fragment('lead-geography'),
@@ -162,7 +165,7 @@ class ReportingController extends Controller
 
     private function funnelCounts(OperationsReport $reports, array $filters)
     {
-        $counts = $reports->leads(Arr::except($filters, ['status', 'source', 'query', 'test_drive_stage']))
+        $counts = $reports->leads(Arr::except($filters, ['status', 'reached_status', 'source', 'query', 'test_drive_stage']))
             ->select('status', DB::raw('COUNT(*) AS total'))->groupBy('status')->toBase()->pluck('total', 'status');
 
         return collect(LeadStatus::cases())->mapWithKeys(fn (LeadStatus $status) => [$status->value => (int) ($counts[$status->value] ?? 0)]);

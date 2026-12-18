@@ -2,8 +2,13 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
+use App\Models\Consent;
+use App\Models\Suppression;
 use App\Services\TestDriveFeedback;
 use App\Support\DisplayTime;
+use App\Support\MobileNumber;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -16,11 +21,16 @@ class LeadResource extends JsonResource
         $consentGrantedAt = $consent?->granted_at;
         $latestDrive = $this->whenLoaded('latestTestDrive', fn () => $this->latestTestDrive);
         $latestOutbound = $this->whenLoaded('latestOutboundMessage', fn () => $this->latestOutboundMessage);
+        $isAssignedSalespersonDetail = $request->routeIs('api.v1.leads.show')
+            && $user?->role === StaffRole::Salesperson
+            && $this->salesperson_id === $user->id;
 
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'wa_number' => $this->resource->visibleWhatsAppNumber($user),
+            'wa_number' => $isAssignedSalespersonDetail
+                ? $this->salespersonContactNumber($consent)
+                : $this->resource->visibleWhatsAppNumber($user),
             'language' => $this->language,
             'source' => $this->source,
             'referrer_name' => $this->whenLoaded('referrer', fn () => $this->referrer?->name),
@@ -77,5 +87,19 @@ class LeadResource extends JsonResource
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function salespersonContactNumber(?Consent $consent): ?string
+    {
+        $number = $this->wa_number;
+        $phoneOnly = in_array($this->source, ['manual', 'website'], true);
+
+        if ($number === null || $this->anonymized_at !== null || $this->status === LeadStatus::Lost
+            || $consent?->withdrawn_at !== null || (! $phoneOnly && $consent?->granted_at === null)
+            || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()) {
+            return MobileNumber::mask($number);
+        }
+
+        return $number;
     }
 }
