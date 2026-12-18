@@ -1,19 +1,20 @@
 # Mahindra UDO staging acceptance
 
-## Current local vehicle integration evidence
+## Current reviewed staging release
 
-Checkpoint `5ec9377` adds the Cashfree Secure ID adapter and optional consented vehicle lookup in the QR form. Local checkpoint `8ba40af` adds StampMitra's authenticated developer sandbox. An approved synthetic RC lookup and failure scenarios have been verified through the QR route (33 assertions). The test data supplied manufacturer but no fuel or manufacturing date. The previous EC2 runtime evidence below is the last verified staging baseline, dated 18 December 2026. No new EC2 changes, real vehicle queries or live WhatsApp tests were made. Deployment remains disabled.
+Checkpoint `d4c30a1312bf3c1bfd873baa6846b3093b1c39d9` was deployed to EC2 `i-0768efb8735b21ab0` after backing up the runtime, caches and MySQL. The six physical and live WhatsApp checks remain deferred.
 
-| Local verification | Result |
+| Verification | Result |
 | --- | --- |
-| Laravel full regression | 223 tests, 2,829 assertions, zero failures or errors on isolated MySQL. |
-| Provider simulation | Synthetic RC success, invalid/not-found results, mismatches, consent/QR authorization, credential failure, timeouts, outage recovery and rate limits tested with stray HTTP requests blocked. |
-| JavaScript prefill | 2/2 passed. Manual input is preserved and stale untouched prefilled values clear when the registration changes. |
-| Flutter | At the preceding local checkpoint, static analysis passed; 26/26 widget tests passed. APK rebuilt, installed and cold-launched on the local Android emulator. Mobile source and build configuration are unchanged in the StampMitra checkpoint. |
-| Database and hygiene | 40/40 applied migrations on the isolated test schema; rollback preflight, targeted Pint, PHP syntax, JS syntax and diff checks passed. No schema change was introduced by the provider integration. |
-| Actual provider sandbox acceptance | Passed for StampMitra synthetic test records through the QR route. Authorized real-data retrieval and complete required field coverage remain pending. See [provider assessment](vehicle-lookup-provider.md). |
+| Runtime and backup | 12 changed and 19 inherited hashes matched. Backup `/var/backups/mahindra-d4c30a1312bf3c1bfd873baa6846b3093b1c39d9.YCoRqf` includes a validated compressed MySQL dump. SSM deployment command `6f2a3617-f866-4f08-a4cb-efded8e28f26` succeeded. |
+| Data preservation | 40 migrations applied with no pending migrations or new schema changes. Equal pre/post historical fingerprint covering leads, follow-ups, test drives, referrals and staff notifications. Temporary synthetic QR, stand, visit and staff rows were rolled back. |
+| Actual provider sandbox | Local Laravel smoke passed 33 assertions. Both deployed QR forms and CSRF-protected lookup routes returned a matching synthetic registration and manufacturer in an isolated application process. Returned fields were limited to the permitted set. |
+| Credential handling | Root-only sandbox secret encrypted in transit using an ephemeral receiver key. The staging runtime, caches, public files and logs passed the exact-key scan. Local Git history, source and rebuilt APK passed the RC key-pattern scan. Public lookup remains disabled. |
+| Health | Nginx, PHP-FPM, MySQL and the queue worker active. Public HTTPS login 200, invalid QR 410, website assistant 404 because there are no Sales or Service contacts or valid configured callback assignments. |
+| Local regression | 225 Laravel tests and 2,874 assertions; focused selection 55 tests and 444 assertions. Fresh/upgrade migrations and rollback guards covered, with 40 applied locally. Targeted Pint, PHP lint, JS syntax, two JavaScript prefill tests and Git diff checks passed. |
+| Mobile APK | Flutter analysis and 26 widget tests passed. Rebuilt APK hash `38362C8B5D8DCBC238A4CFB86EC46B75EF6E3D185E4FDD500FAB83A2F546CF0D` matches the previous emulator-tested artifact. |
 
-## Last verified EC2 deployment
+## Previous verified EC2 deployment
 
 | Item | Verified result |
 | --- | --- |

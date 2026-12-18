@@ -1,13 +1,13 @@
 # CAI Mahindra UDO implementation compliance
 
-**Local provider integration `8ba40af`; last verified staging runtime `7c41363`.** The [93 inventory rows](REQUIREMENTS_TRACEABILITY_MATRIX.md) give **84/84 mandatory implementation controls (100%)** and **89/90 applicable implementation controls (98.9%)**. The denominator excludes two undecided options and one client acceptance decision. The final change request has 16 functional sections, with 15 implemented and Section 2 partial. The Cashfree adapter has simulated verification; StampMitra's actual developer sandbox has passed the local QR workflow using synthetic provider responses. Authorized live retrieval, complete required vehicle-field coverage, approval of the alternative and live acceptance remain open. Deployment stays disabled.
+**Reviewed and deployed staging runtime `d4c30a1`.** The [93 inventory rows](REQUIREMENTS_TRACEABILITY_MATRIX.md) give **84/84 mandatory implementation controls (100%)** and **89/90 applicable implementation controls (98.9%)** when the conditional VAHAN integration is included. Two undecided options and one acceptance decision are excluded. Sandbox implementation and staging acceptance are complete for approved synthetic lookups. Operational VAHAN-based retrieval remains the sole incomplete applicable implementation control. The final change request has 16 functional sections, with 15 implemented and Section 2 partial for that dependency.
 
 ## Final client PDF by section
 
 | Section | Implementation and remaining dependency |
 | --- | --- |
 | 1. Classification | Implemented. E/T/B/R, automatic promotions, Admin forward editing and history are supported. The optional reversal allowlist is empty by default. Confirm live reversal rules and any delegation. |
-| 2. APK QR registration | Partial. General and stand-specific QR, editable OCR and optional location exist. StampMitra's real developer sandbox passed QR lookup, but its contract does not supply fuel type or manufacturing date or name the upstream source. Complete authorized VAHAN-based retrieval and field coverage, confirm General QR stand policy and stakeholder acceptance. [Provider assessment](vehicle-lookup-provider.md). |
+| 2. APK QR registration | Both QR paths and editable intake passed locally. Both passed the provider's actual sandbox on EC2 through a controlled process. Section 2 requires available data from an authorized VAHAN source. Fuel and age are captured manually when absent. Section 16 item 1 awaits confirmation of source authorization, eligible use and available fields. [Provider assessment](vehicle-lookup-provider.md). |
 | 3. Driver and vehicle fields | Implemented. Driver, ownership, plate, brand, fuel, usage, condition and purchase/payment preferences feed central intake. Configure approved master values. |
 | 4. Manual APK lead entry | Implemented. Sales staff can register a phone lead and record follow-up. |
 | 5. Test drives and escalations | Implemented. Confirm booking policy, D+1/D+2 timing, channels and escalation recipients. |
