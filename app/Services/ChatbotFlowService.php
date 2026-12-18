@@ -99,7 +99,9 @@ class ChatbotFlowService
             return null;
         }
 
-        return User::where('active', true)->find($id);
+        $assignee = User::find($id);
+
+        return $assignee?->canSignIn() ? $assignee : null;
     }
 
     /**

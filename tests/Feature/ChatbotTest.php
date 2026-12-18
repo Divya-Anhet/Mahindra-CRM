@@ -374,6 +374,48 @@ class ChatbotTest extends TestCase
         $this->getJson($url)->assertOk()->assertJsonCount(0, 'data')->assertDontSee('+919876560062');
     }
 
+    public function test_website_chatbot_only_offers_reachable_destinations(): void
+    {
+        config([
+            'udo.sales_contact' => '+919800000057',
+            'udo.service_contact' => null,
+            'udo.website_sales_assignee_id' => null,
+            'udo.chatbot.service_assignee_id' => null,
+        ]);
+        $route = route('public.assistance.chat');
+        $this->postJson($route, ['action' => 'select_sales'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'welcome', 'label' => 'Main menu']]);
+        $this->postJson($route, ['action' => 'select_service'])->assertNotFound();
+
+        config(['udo.sales_contact' => null, 'udo.service_contact' => '+919800000058']);
+        $this->postJson($route, ['action' => 'select_service'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'welcome', 'label' => 'Main menu']]);
+        $this->postJson($route, ['action' => 'select_sales'])->assertNotFound();
+    }
+
+    public function test_website_service_callback_rejects_staff_who_cannot_sign_in(): void
+    {
+        $showroomStaff = $this->staff(StaffRole::ShowroomStaff, '9876560063', 'Disabled showroom role');
+        config([
+            'udo.showroom_staff_enabled' => false,
+            'udo.sales_contact' => '+919800000057',
+            'udo.service_contact' => null,
+            'udo.chatbot.service_assignee_id' => $showroomStaff->id,
+            'udo.chatbot.service_notice' => 'Synthetic callback notice.',
+        ]);
+        $route = route('public.assistance.chat');
+        $this->postJson($route, ['action' => 'welcome'])->assertOk()
+            ->assertJsonPath('data.options', [['id' => 'sales', 'label' => 'Sales']]);
+        $this->postJson($route, [
+            'action' => 'submit_service_callback',
+            'name' => 'Synthetic Caller',
+            'wa_number' => '9876560064',
+            'submission_key' => (string) Str::uuid(),
+            'phone_contact_requested' => true,
+        ])->assertStatus(503);
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $showroomStaff->id, 'type' => 'service_callback']);
+    }
+
     private function staff(StaffRole $role, string $number, string $name): User
     {
         return User::create([
