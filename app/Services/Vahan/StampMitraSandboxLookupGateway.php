@@ -15,6 +15,20 @@ class StampMitraSandboxLookupGateway implements VahanLookupGateway
 
     private const COOLDOWN_KEY = 'vahan:stampmitra:provider-cooldown';
 
+    private const DOCUMENTED_FIXTURES = [
+        'SB00SA0001', 'SB00SA0002', 'SB00SA0004', 'SB00SA0005', 'SB00SA0006', 'SB00SA0007', 'SB00SA0008',
+    ];
+
+    public function allowsRegistration(string $registration): bool
+    {
+        return app()->environment('local', 'testing')
+            && in_array($registration, self::DOCUMENTED_FIXTURES, true)
+            && in_array($registration, array_map(
+                LeadIntakeFields::normalizeRegistrationNumber(...),
+                config('udo.vahan.stampmitra.sandbox_registrations', []),
+            ), true);
+    }
+
     public function lookup(string $registrationNumber, int $timeoutSeconds): VahanLookupResult
     {
         $registration = LeadIntakeFields::normalizeRegistrationNumber($registrationNumber);
@@ -22,12 +36,10 @@ class StampMitraSandboxLookupGateway implements VahanLookupGateway
             return VahanLookupResult::invalidPlate();
         }
 
-        $settings = config('udo.vahan.stampmitra');
-        $allowed = array_map(LeadIntakeFields::normalizeRegistrationNumber(...), $settings['sandbox_registrations']);
-        if (! app()->environment('local', 'testing') || ! in_array($registration, $allowed, true)) {
+        if (! $this->allowsRegistration($registration)) {
             return VahanLookupResult::disabled();
         }
-        $key = (string) $settings['api_key'];
+        $key = (string) config('udo.vahan.stampmitra.api_key');
         if (! str_starts_with($key, 'sk_test_') || strlen($key) <= strlen('sk_test_')) {
             return new VahanLookupResult(VahanLookupResult::STATUS_AUTHENTICATION_FAILED);
         }

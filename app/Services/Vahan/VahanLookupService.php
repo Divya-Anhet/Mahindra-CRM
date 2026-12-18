@@ -26,6 +26,9 @@ class VahanLookupService
         if (! $consent) {
             return new VahanLookupResult(VahanLookupResult::STATUS_CONSENT_REQUIRED);
         }
+        if ($this->gateway instanceof StampMitraSandboxLookupGateway && ! $this->gateway->allowsRegistration($normalized)) {
+            return VahanLookupResult::disabled();
+        }
 
         $rateLimit = max(1, (int) config('udo.vahan.rate_per_minute', 30));
         $bucket = 'vahan-lookup:'.hash_hmac('sha256', (string) ($ip ?? 'cli'), (string) config('app.key'));
