@@ -11,7 +11,7 @@ Current application behavior for client review. Dashboard periods start at midni
 | Test Drives Scheduled | Test-drive records booked during the period with both a date and a showroom. |
 | Total Bookings | Distinct leads currently classified Booked and created in the period, or with an audited change to Booked during the period. |
 | Retail Conversions | Purchased leads created during the period. |
-| Referral Leads | Accepted referral records created during the period. |
+| Referral Leads | Accepted referral records linked to a lead and created during the period. |
 | Successful Referral Conversions | Leads captured from referrals with a purchase verified during the period. |
 | Pending Follow-up Tasks | Open follow-up tasks due within the period, including delayed and WhatsApp-generated tasks. An unscheduled task uses its creation date for the period filter and appears once. |
 | D+1 Follow-ups | Open follow-up tasks within the due-date scope whose D+1 notification was recorded. |
@@ -19,5 +19,7 @@ Current application behavior for client review. Dashboard periods start at midni
 | Customer Ratings and Feedback | Feedback recorded during the period. The average uses numeric ratings. The list shows the five most recent submissions. |
 
 Analytics uses its own From and To dates. Its Referral leads column counts lead records created through referral intake and attributed to that salesperson. The same filter and count apply to the performance CSV.
+
+Test-drive drilldowns show the number of matching event records on each lead row. Booking drilldowns include audited bookings that later moved to Retail. Referral drilldowns use the referral or purchase event date, as applicable.
 
 Definitions for confirmation, scheduling and sales booking use distinct events. Confirm which event and reporting date should drive each label before changing the calculations.

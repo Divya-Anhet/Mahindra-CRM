@@ -1,6 +1,6 @@
 # Mahindra UDO requirements traceability
 
-Reviewed runtime `1863025`, 17 December 2026. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
+Remediation runtime `7c41363`, 18 December 2026. This revision addresses the five confirmed application defects from the 17 December audit. This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names.
 
 ## Counting method
 
@@ -58,8 +58,8 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-WA-08 | PDF §5, §7 | Slot selection (`driver_picked`), lock-safe assignment & confirmation | Mandatory | Implemented | `InboundMessageHandler.php`, `TestDriveService.php` |
 | AUD-WA-09 | PDF §8 | Post-test-drive rating (1–5) & optional feedback text + timestamp recovery | Mandatory | Implemented | `app/Services/TestDriveFeedback.php`, `WhatsAppJourney.php`, `WhatsAppCustomerJourney.php` |
 | AUD-WA-10 | PDF §8, Plan §6#10 | Low-rating & negative-feedback alerts to salesperson's manager & admins | Mandatory | Implemented | `OperationsNotifications.php`, `WhatsAppJourney.php`, `WhatsAppCustomerJourney.php` |
-| AUD-WA-11 | PDF §9, §16#8 | Booking, advance payment, order & purchase notifications (deduplicated) | Mandatory | Implemented | `PurchaseService.php`, `LeadStateMachine.php`, `LeadOrderStatusController.php`, `LeadClassificationController.php` |
-| AUD-WA-12 | PDF §15, Plan §6#11 | STOP opt-out & global outbound suppression (leads + unknown callers + bulk) | Mandatory | Implemented | `InboundMessageHandler.php`, `ChatbotFlowService.php`, `ConsentWithdrawalService.php`, `OutboundMessageService.php` |
+| AUD-WA-11 | PDF §9, §16#8 | Booking, advance payment, order & purchase notifications (deduplicated) | Mandatory | Implemented - Eligible booking, advance, order and purchase messages wait for a missing mapped template. The scheduled recovery uses the original consent and skips events recorded while the journey was disabled. Covered by ClientChangeRequirementsTest and PostMergeIntegrationTest. | `PurchaseService.php`, `LeadStateMachine.php`, `LeadOrderStatusController.php`, `LeadClassificationController.php` |
+| AUD-WA-12 | PDF §15, Plan §6#11 | STOP opt-out & global outbound suppression (leads + unknown callers + bulk) | Mandatory | Implemented - Fresh STOP reactivates an existing suppression even without a lead or an enabled chatbot. Previously processed provider events do not undo a later authorized release. ChatbotTest covers old replay, new STOP and blocked welcome. | `InboundMessageHandler.php`, `ChatbotFlowService.php`, `ConsentWithdrawalService.php`, `OutboundMessageService.php` |
 | AUD-WA-13 | PDF §17 | Message logging, webhook dedupe, retries & pending receipt reconciliation | Mandatory | Implemented | `InboundMessageHandler.php`, `SendWhatsAppMessageJob.php`, `DeliveryStatuses.php` |
 | AUD-WA-14 | Plan §4.4 | Dual feature-flag safety across all 4 `(documented x client)` flag combinations | Mandatory | Implemented | `tests/Feature/PostMergeIntegrationTest.php`, `WhatsAppJourneyConcurrencyTest.php` |
 | AUD-RF-01 | PDF §10 | Referral capture via WhatsApp `wa.me` & signed web form (`/p/r/{referrer}`) | Mandatory | Implemented | `WhatsAppReferralService.php`, `PublicReferralController.php` |
@@ -75,15 +75,15 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-BK-04 | PDF §11 | Configurable bulk-only queue rate limiter | Mandatory | Implemented | `AppServiceProvider.php`, `SendWhatsAppMessageJob.php`, `config/udo.php` |
 | AUD-BK-05 | PDF §11 | Read-only Admin Campaign History & per-recipient delivery/failure status | Mandatory | Implemented | `BulkWhatsAppController.php`, `WhatsAppCampaign.php`, `resources/views/master/campaigns/` |
 | AUD-BK-06 | PDF §11 | Admin-only RBAC for bulk campaign submission and history | Mandatory | Implemented | `BulkWhatsAppRequest.php`, `BulkWhatsAppController.php`, `routes/web.php` |
-| AUD-CB-01 | PDF §12 | WhatsApp `Hi` welcome (`Welcome to Mahindra! How can we assist you today?`) + `Sales`/`Service` buttons incl. unknown callers without auto-consent | Mandatory | Implemented | `app/Services/ChatbotFlowService.php`, `InboundMessageHandler.php`, `WhatsAppCustomerJourney.php` |
+| AUD-CB-01 | PDF §12 | WhatsApp `Hi` welcome (`Welcome to Mahindra! How can we assist you today?`) + `Sales`/`Service` buttons incl. unknown callers without auto-consent | Mandatory | Implemented - First-time welcome retries explicit temporary provider rejections up to four attempts in the service window. Accepted, permanent and uncertain outcomes do not resend on replay. ChatbotTest exercises the signed webhook retry and opt-out. | `app/Services/ChatbotFlowService.php`, `InboundMessageHandler.php`, `WhatsAppCustomerJourney.php` |
 | AUD-CB-02 | PDF §12 | WhatsApp `Sales` info, enquiry capture, centralized lead creation & dedupe without auto-consent | Mandatory | Implemented | `app/Services/ChatbotFlowService.php`, `LeadCaptureService.php` |
-| AUD-CB-03 | PDF §12, §16#6 | WhatsApp `Service` contact & configurable callback request without fabricated numbers | Mandatory | Implemented | `app/Services/ChatbotFlowService.php`, `OperationsNotifications.php`, `SendWhatsAppMessageJob.php` |
+| AUD-CB-03 | PDF §12, §16#6 | WhatsApp `Service` contact & configurable callback request without fabricated numbers | Mandatory | Implemented - Website and WhatsApp callbacks use a validated number, stored encrypted in an assigned staff notification. ChatbotTest covers both capture paths, duplicate requests, ownership and no implied marketing consent. StaffNotificationController exposes the protected number only in the assigned recipient API; notification_screen.dart renders the mobile call action and the widget suite verifies the visible contact. | `app/Services/ChatbotFlowService.php`, `OperationsNotifications.php`, `SendWhatsAppMessageJob.php` |
 | AUD-CB-04 | PDF §12, Plan §6#14 | Interactive Website Chatbot sharing backend Sales & Service flow | Mandatory | Implemented | `PublicAssistanceController.php`, `ChatbotFlowService.php`, `resources/views/public/assistance.blade.php`, `public/js/chatbot.js` |
 | AUD-CB-05 | Plan §4.7 | Configuration-driven chatbot copy, contacts & assignees (no unapproved AI) | Mandatory | Implemented | `config/udo.php`, `ChatbotFlowService.php`, `PublicAssistanceController.php` |
 | AUD-DB-01 | PDF §14 | Overview KPIs: Enquiries, Today's Leads, TD Requests/Confirmed/Scheduled, Bookings, Retail | Mandatory | Implemented | `app/Http/Controllers/DashboardController.php`, `resources/views/dashboard.blade.php` |
 | AUD-DB-02 | PDF §14 | Task & Referral KPIs: Pending Tasks, D+1, D+2, Referrals, Successful Conversions | Mandatory | Implemented | `app/Http/Controllers/DashboardController.php`, `resources/views/dashboard.blade.php` |
 | AUD-DB-03 | PDF §8, §14 | Customer Ratings & Feedback summary, average & timestamp accuracy | Mandatory | Implemented | `app/Services/TestDriveFeedback.php`, `dashboard.blade.php` |
-| AUD-DB-04 | PDF §14 | Dashboard & Analytics filters: Date, Auto Stand, Salesperson, Classification | Mandatory | Implemented | `DashboardController.php`, `ReportingController.php` |
+| AUD-DB-04 | PDF §14 | Dashboard & Analytics filters: Date, Auto Stand, Salesperson, Classification | Mandatory | Implemented - Booking history, retail, referrals and verified referral conversions share the query used by their lead drilldowns. The test-drive drilldown groups matching records by lead. ManagerRoleTest compares counts and linked results for Admin and Manager scopes. | `DashboardController.php`, `ReportingController.php` |
 | AUD-DB-05 | PDF §14 | Salesperson-wise performance metrics | Mandatory | Implemented | `DashboardController.php`, `OperationsReport.php`, `performance.blade.php` |
 | AUD-DB-06 | PDF §14 | Stand-wise statistics breakdown (`Visits`, `Leads`, `Test Drives`, `Attended`, `Purchased`, `Referrals`) | Mandatory | Implemented | `OperationsReport.php`, `ReportingController.php`, `stand_performance.blade.php` |
 | AUD-DB-07 | Baseline §09, Plan §4.8 | Audited CSV exports (`leads.csv`, `salesperson-performance.csv`) | Mandatory | Implemented | `app/Http/Controllers/Master/ReportExportController.php` |
@@ -99,7 +99,7 @@ Each row represents one implementation control. Receipt of a client signature an
 | AUD-SC-09 | Plan §4.9 | Private catalog & campaign attachment storage (`storage/app/private`) | Mandatory | Implemented | `config/filesystems.php`, `CatalogAssetController.php` |
 | AUD-SC-10 | Plan §1.2#14, §4.9 | Customer data rights: export, correction, anonymization & retention CLI | Mandatory | Implemented | `LeadDataRights.php`, `ReviewLeadRetention.php` |
 | AUD-SC-11 | Plan §4.9 | Webhook HMAC verification, rate limits & Form Request validation | Mandatory | Implemented | `WhatsAppWebhookController.php`, `AppServiceProvider.php` |
-| AUD-SC-12 | AGENTS.md | Resumable MySQL DDL migrations, FK index safety & rollback protection | Mandatory | Implemented | `WhatsAppJourneySchema.php`, `database/migrations/2026_12_14..16_*` |
+| AUD-SC-12 | AGENTS.md | Resumable MySQL DDL migrations, FK index safety & rollback protection | Mandatory | Implemented | `WhatsAppJourneySchema.php`, `database/migrations/2026_12_14..17_*` |
 | AUD-GEO-01 | PDF §13 | Analyze intake source by rounded GPS, manual location or unknown location, including unassigned General QR leads | Mandatory | Implemented | `OperationsReport::geography`, `master/reports/analytics.blade.php` |
 
 ## AUD-QR-07 provider evidence
@@ -108,7 +108,7 @@ The repository, local environment and authorized project resources contain no pr
 
 To close this requirement, obtain provider authorization for registration lookups from the QR intake workflow and an official sandbox contract. It must cover the endpoint and request format, authentication and required scopes, permitted response fields and their formats, timeout and error semantics, quota and retry rules, allowed test registrations, and privacy and retention terms. Provision sandbox credentials through secure configuration and confirm any network allowlisting. Verify authenticated lookup, field mapping and manual fallback against that sandbox before enabling the adapter in staging.
 
-Physical and live WhatsApp acceptance are deferred until implementation closure.
+Provider authorization, approved test registrations and a successful sandbox lookup are still required. The six physical and live WhatsApp acceptance scenarios are deferred.
 
 ## Historical cross-reference
 

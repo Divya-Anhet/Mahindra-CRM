@@ -1,6 +1,8 @@
 # Mahindra UDO independent review verdict
 
-Approve `1863025` for staging. The classification endpoint now rejects backward changes unless the exact pair is configured. The check uses the locked lead's current state. The same rule controls the Admin dropdown. The focused review checked role authorization, invalid and unlisted changes, transaction boundaries, audited changes and idempotent resubmission. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The classification correction was subsequently deployed to staging after backup.
+**Approve runtime `7c41363` for staging.** Deployment matched all 19 changed runtime files. The historical-record fingerprint before and after the additive migration matched, and all nine linked tasks were preserved. The controlled website and fake WhatsApp smoke checks completed successfully. Production acceptance remains open.
+
+The earlier review approved `1863025` for staging. The classification endpoint now rejects backward changes unless the exact pair is configured. The check uses the locked lead's current state. The same rule controls the Admin dropdown. The focused review checked role authorization, invalid and unlisted changes, transaction boundaries, audited changes and idempotent resubmission. The reviewed corrections cover unified task lifecycle and permissions, purchase acknowledgement in both journeys, Manager feedback alerts, geographic analysis and Dashboard accuracy. EC2 fingerprints matched Git for all 24 server files changed from `054d87e` through `68d572c`. The classification correction was subsequently deployed to staging after backup.
 
 | Reviewed issue | Evidence |
 | --- | --- |
@@ -12,9 +14,22 @@ Approve `1863025` for staging. The classification endpoint now rejects backward 
 
 **Scope verdict.** The reviewed release delta maps to client §§5–8 and §§13–14 plus supporting migration, audit and access controls. No unauthorized business feature was identified in that delta. Existing gated OTP, FCM, showroom roles and separately approved FAQ support retain their documented scope. Operational scripts and development tooling are outside the business feature count. This evidence does not establish a numerical repository-wide reverse-scope percentage.
 
-**Completion.** 84/84 mandatory implementation controls (100%) and 89/90 applicable implementation controls (98.9%). Live VAHAN is the remaining external integration. Approved reversal rules and any delegated editing remain operational decisions. Physical and live end-to-end acceptance remains open. See the [section report](FINAL_PROJECT_REQUIREMENTS_COMPLIANCE_REPORT.md) and [control inventory](REQUIREMENTS_TRACEABILITY_MATRIX.md).
+**Completion.** The recomputed control inventory is 84 implemented mandatory controls and five of six conditional controls. VAHAN remains external. The six physical and live checks remain open.
 
-**Section 15 clarification.** The client asked to remove the visible STOP prompt from the chatbot. The local change removes it from the WhatsApp welcome and Sales, Service and callback replies for both first-time callers and existing leads. The welcome still has Sales and Service buttons. Inbound STOP handling and outbound suppression remain in place. Six chatbot regression tests passed, including typed STOP for a first-time caller and verification of the new welcome in both paths. Staging rollout and confirmation of the revised customer-facing behavior with the WhatsApp solution provider remain open. The separate defect reproduced in the newer audit concerns a fresh STOP from an unknown sender whose earlier suppression had been released.
+**Section 15 clarification.** The client asked to remove the visible STOP prompt from chatbot replies. Revision `140dc2b` deployed that copy change. Remediation in `ce101cc` preserves typed STOP and corrects repeat suppression for senders without a lead.
+
+## Remediation review
+
+| Audit finding | Reviewed correction and verification |
+| --- | --- |
+| Repeat STOP after a released suppression | Unknown STOP shares the inbound keyword gate, serializes changes on the unique number row and records the event hash transactionally. Tests verify old-event replay, renewed suppression and a blocked greeting. |
+| Welcome lost after temporary rejection | The signed webhook requests a retry only for explicit transient failures. An event lock, attempt cap and cache state prevent duplicate provider acceptance. Ambiguous sends are closed without automatic resend. |
+| Missing Service contact | The notification records an encrypted, validated number for its assigned staff user. Tests cover both channels, duplicate submissions, role isolation and the guarded additive migration. The final focused review also identified the salesperson-only access path; assigned recipients can read the callback number and use the mobile call action. The staging owner and non-owner API smoke checks passed. |
+| Commercial messaging | Existing business events are authoritative. Eligible notices pause without a mapping and resume in place with the original consent. Historical events recorded while disabled stay unsent. |
+| Dashboard counts and reports | Shared filters cover historical bookings, Retail, accepted referrals, referral purchases and matching test-drive event counts. Tests check Admin and Manager scopes and IST dates. |
+| Website chatbot | Nginx and the deployed routes are valid. The effective staging configuration has neither contact nor callback assignment, so the route deliberately returns 404. With process-local synthetic notices and existing active assignees, the page returned 200 and both flows completed. All synthetic data was rolled back. |
+
+Full Laravel verification passed with 194 tests and 2,720 assertions on isolated MySQL. Flutter analysis and 26 widget tests passed. The updated staging APK rebuilt with the SHA-256 recorded in the staging report and cold-launched on the Android emulator.
 
 ## Historical evidence
 
