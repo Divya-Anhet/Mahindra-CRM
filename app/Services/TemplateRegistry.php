@@ -25,6 +25,8 @@ class TemplateRegistry
 
     public const PURCHASE_INTEREST = 'purchase_interest';
 
+    public const PURCHASE_INTEREST_THANKS = 'purchase_interest_thanks';
+
     public const FINANCE_ASSISTANCE = 'finance_assistance';
 
     public const TEST_DRIVE_FEEDBACK = 'test_drive_feedback';
@@ -116,7 +118,7 @@ class TemplateRegistry
             self::BONUS_PURCHASE,
             self::BONUS_PAYOUT_UPDATE,
             'purchase_interest_question',
-            'purchase_interest_thanks',
+            self::PURCHASE_INTEREST_THANKS,
             'finance_question',
             'test_drive_feedback_question',
             'vehicle_booking_question',

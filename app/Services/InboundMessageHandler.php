@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Models\ChatbotDelivery;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\TestDriveSlot;
@@ -48,9 +49,12 @@ class InboundMessageHandler
                 : 'unknown_lead';
         }
 
-        if ($lead === null) {
-            $chatbot = app(ChatbotFlowService::class);
-            $isStop = $this->isStopKeyword($payload);
+        $chatbot = app(ChatbotFlowService::class);
+        $isStop = $this->isStopKeyword($payload);
+        // A Sales name submission creates a lead before its acknowledgement reaches Meta.
+        $retryConfirmation = $lead !== null && ! $isStop && $type === 'text'
+            && Cache::has($chatbot->confirmationKey($normalized, $providerMessageId));
+        if ($lead === null || $retryConfirmation) {
             if ($isStop || $chatbot->whatsappEnabled()) {
                 $strictProvider = (bool) ($payload['provider_event'] ?? false) || config('udo.whatsapp_driver') === 'cloud';
                 if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
@@ -61,6 +65,9 @@ class InboundMessageHandler
                     return $this->withdrawals->withdrawUnknownNumber($normalized, $providerMessageId);
                 }
 
+                if ($retryConfirmation && $this->outbound->customerReplyBlockReason($lead) !== null) {
+                    return 'ignored';
+                }
                 $outcome = $chatbot->handleUnknownWhatsApp($normalized, $type, $payload, $providerMessageId, $receivedAt);
                 if ($outcome !== 'unknown_lead') {
                     return $outcome;
@@ -86,6 +93,7 @@ class InboundMessageHandler
                     ->where('provider_id', $providerMessageId)
                     ->exists()
                     || Cache::has('wa_bot_msg:'.hash('sha256', $providerMessageId))
+                    || ChatbotDelivery::where('event_hash', hash('sha256', $providerMessageId))->exists()
                     || ($this->isStopKeyword($payload) && $this->withdrawals->hasUnknownStop($normalized, $providerMessageId));
 
                 if ($duplicate) {
@@ -112,6 +120,13 @@ class InboundMessageHandler
                     $this->withdrawals->withdraw($lockedLead, 'whatsapp_stop');
 
                     return 'opted_out';
+                }
+
+                $input = $this->valueFrom($payload);
+                $customerJourney = app(WhatsAppCustomerJourney::class);
+                $chat = $customerJourney->replyToChat($lockedLead, $input, $providerMessageId, $messageAt);
+                if ($chat !== null) {
+                    return $chat;
                 }
 
                 if ($this->outbound->canSendToLead($lockedLead) !== null) {
@@ -148,9 +163,9 @@ class InboundMessageHandler
                     }
                 }
 
-                $response = app(WhatsAppCustomerJourney::class)->reply(
+                $response = $customerJourney->reply(
                     $lockedLead,
-                    $this->valueFrom($payload),
+                    $input,
                     $providerMessageId,
                     $messageAt,
                     $replyTo,
@@ -163,8 +178,21 @@ class InboundMessageHandler
                     return 'ignored';
                 }
 
+                // A customer can tap the welcome before the worker saves its receipt
+                // and advances the lead from new to whatsapp_sent.
+                if (in_array($lockedLead->status, [LeadStatus::New, LeadStatus::WhatsappSent], true)
+                    && in_array($type, ['button', 'interactive'], true)
+                    && ($input === 'open_udo_menu' || str_starts_with($input, 'model_select:'))) {
+                    $prompts = $journey ?? app(WhatsAppJourney::class);
+                    $welcome = $prompts->latestAttempt($lockedLead, TemplateRegistry::FIRST_CONTACT, TemplateRegistry::FIRST_CONTACT_REFERRAL);
+                    if ($welcome === null || ! $prompts->belongsToActiveBookingConsent($lockedLead, $welcome)
+                        || ! $prompts->canAnswer($welcome, $messageAt, $replyTo)) {
+                        return 'ignored';
+                    }
+                }
+
                 if ($lockedLead->status === LeadStatus::WhatsappSent) {
-                    if ($this->valueFrom($payload) === 'open_udo_menu') {
+                    if ($input === 'open_udo_menu') {
                         $this->outbound->queueModelMenu($lockedLead);
 
                         return 'vehicle_menu_requested';
@@ -227,8 +255,15 @@ class InboundMessageHandler
                             app(FollowUpTasks::class)->attachWhatsAppTestDrive($lockedLead, $drive);
                         }
                         if ($journey === null && config('udo.client_whatsapp_journey')) {
-                            app(OperationsNotifications::class)->customerResponse($lockedLead, $lockedLead->salesperson_id,
-                                'test_drive_requested', 'Customer confirmed test-drive interest', 'drive:'.$drive->id);
+                            $notifications = app(OperationsNotifications::class);
+                            $recipient = $notifications->followUpRecipient($lockedLead);
+                            if ($recipient === null || $recipient !== $lockedLead->salesperson_id) {
+                                $task = app(WhatsAppJourney::class)->createFollowUp($lockedLead, 'test_drive_response');
+                                app(FollowUpTasks::class)->attachWhatsAppTestDrive($lockedLead, $drive);
+                                $recipient = $task->assigned_staff_id;
+                            }
+                            $notifications->notifyFollowUp($lockedLead, $recipient,
+                                'test_drive_requested', 'Customer confirmed test-drive interest', 'test_drive_requested:drive:'.$drive->id);
                             $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
                         }
                         if ($drive->showroom_id === null) {

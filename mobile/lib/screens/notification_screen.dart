@@ -184,7 +184,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 trailing: item.callbackPhone == null
                     ? null
                     : IconButton(
-                        tooltip: 'Call service customer',
+                        tooltip: item.type == 'chat_sales'
+                            ? 'Call sales customer'
+                            : 'Call service customer',
                         icon: const Icon(Icons.phone_outlined),
                         onPressed: () => _call(item.callbackPhone!),
                       ),

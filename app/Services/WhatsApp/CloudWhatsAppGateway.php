@@ -161,6 +161,11 @@ class CloudWhatsAppGateway implements WhatsAppGateway
         }
 
         if (! $upload->accepted) {
+            // Uploading a file cannot deliver a message. Retrying preparation is safe.
+            if ($upload->outcomeUncertain || $upload->errorCode === 'cloud_receipt_missing') {
+                return WhatsAppSendResult::transientFailure('media_upload_unconfirmed', 'Media upload could not be confirmed.');
+            }
+
             return $upload;
         }
 

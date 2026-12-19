@@ -150,7 +150,9 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
           'wa_number': _mobile,
           'submission_key': _submissionKey,
         },
-        'stand_id': _standId,
+        // A historical stand can be inactive. Only validate a new assignment.
+        if (widget.lead == null || _standId != widget.lead!.standId)
+          'stand_id': _standId,
         'location_description': _location?.trim(),
         'driver_vehicle_details': _details,
         if (widget.lead != null) 'phone_follow_up_status': _followUp,

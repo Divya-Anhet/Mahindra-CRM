@@ -52,7 +52,19 @@ Final sandbox verification at `e47ca28` ran both complete QR routes in isolated 
 
 ## Local Android candidate before staging approval
 
-The latest local candidate adds the GPS-only Lead Detail fallback, fixes task retry and expired sessions, and restores the owner's phone follow-up editor when number masking is enabled. Flutter analysis passed with zero issues, all 39 widget tests passed, and Laravel passed 227 tests and 2,898 assertions. A local emulator run used the real Laravel API and a disposable MySQL database. It verified both QR types, public consent and duplicate handling, staff scope, GPS and manual location in the same record, the Admin-to-Android task round trip, and the masked phone follow-up. No provider was activated. [Android closure and APK](ANDROID_IMPLEMENTATION_CLOSURE.md) · [Requirements](REQUIREMENTS_TRACEABILITY_MATRIX.md#android-salesperson-implementation-audit).
+The latest local run on 19 December 2026 passed Flutter analysis, 45 Flutter tests, 19 targeted Laravel tests with 291 assertions and a debug APK build. The earlier Pixel emulator checks used synthetic leads and the fake messaging gateway. [Screenshots and APK details](ANDROID_IMPLEMENTATION_CLOSURE.md#local-android-verification-on-19-december-2026).
+
+- [x] Widget and Laravel API tests verified that an unchanged historical stand survives a phone follow-up after deactivation. Assigning an active stand and explicitly clearing the assignment both succeed. A new assignment to an inactive stand is rejected.
+
+- [x] Select Retail with no matching leads and verify the filter guidance. The unfiltered first-use state and a dashboard filter are also covered by widget tests.
+- [x] Open both masked contact prompts in My Leads on the emulator and cancel. Widget tests exercise confirmed handoff with a mock launcher. Physical contact handoff remains pending.
+- [x] Compare the selected stand's two booking totals with the API lists. Open today's card and verify one lead for a no-show followed by a rebooking. The unscheduled request stays out of both totals.
+- [x] Select Retail, open the dashboard, select a stand and open Total Referrals. Confirm the list resets to All classifications and shows the same one referral credited to the referrer's stand.
+- [x] Select Retail again and save a manual lead from the dashboard. Confirm the lead appears in My Leads and the API records no WhatsApp consent.
+
+### Earlier local verification
+
+On 19 December 2026 the local Android build passed Flutter analysis and all 40 tests after fixing the merged Lead Detail coordinate display. The Pixel emulator used Laravel and a disposable MySQL review schema. Both QR types, reissue, consent, replay and duplicate checks, visit attribution and check-out, owner-only lead access, location editing, admin-assigned tasks, manual intake without WhatsApp consent, notification ownership and token revocation passed. The app retained the synthetic GPS coordinates when a manual description was added. The preceding backend run passed 244 tests and 3,120 assertions. No live provider was activated. [Android closure and APK](ANDROID_IMPLEMENTATION_CLOSURE.md) · [Requirements](REQUIREMENTS_TRACEABILITY_MATRIX.md#android-salesperson-implementation-audit).
 
 The earlier emulator evidence below covers the direct My Leads contact actions, full-screen QR and India-time changes retained by this candidate.
 
@@ -69,7 +81,7 @@ The lab run and the staging release have separate acceptance status. The applica
 | My Leads contact actions | Pending manual acceptance | Verify recipient confirmation, dialer handoff, installed WhatsApp handoff, and safe behavior for masked or withdrawn numbers. Use authorized test records and complete no call or message as part of the handoff check. |
 | General and stand-specific QR | Pending manual acceptance | On two phones, scan both codes and verify the intended registration page and attribution. Reissue and confirm the prior token is rejected. Include a scan in sunlight, per original §11. |
 | India date and time | Pending staging acceptance | Verify tasks near Kolkata midnight appear under the correct Due today filter, and compare clocks on lead, visit, QR and notification displays with the stored UTC values. |
-| GPS-only lead location display | Implemented locally. Physical validation pending. | Android displays the saved pair when no manual description is available. On staging, submit a GPS-only lead and compare the APK, admin detail and saved coordinates. See MOB-044. |
+| GPS-only lead location display | Verified locally. Physical validation pending. | Android shows the valid coordinate pair separately from the editable description. On staging, capture an outdoor location and compare the APK, admin detail and database before and after a manual edit. See MOB-044. |
 
 ## Outstanding physical acceptance
 

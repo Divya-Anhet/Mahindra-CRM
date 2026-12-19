@@ -198,7 +198,7 @@ class LeadCaptureService
                 return $existing;
             }
 
-            if ($existing !== null || Suppression::where('number_hash', MobileNumber::hashForSuppression($number))->exists()
+            if ($existing !== null || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()
                 || Lead::where('wa_number', $number)->lockForUpdate()->exists()) {
                 throw new ConflictHttpException('This number is already registered or unavailable.');
             }

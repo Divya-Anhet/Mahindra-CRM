@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Master;
 
+use App\Enums\LeadClassification;
 use App\Enums\StaffRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TestDriveAttendanceRequest;
@@ -10,36 +11,48 @@ use App\Http\Resources\TestDriveResource;
 use App\Models\Showroom;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Services\OperationsReport;
 use App\Services\TestDriveFeedback;
 use App\Services\TestDriveService;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 
 class TestDriveController extends Controller
 {
-    public function index(Request $request, TestDriveFeedback $feedback)
+    public function index(Request $request, TestDriveFeedback $feedback, OperationsReport $reports)
     {
         $user = $request->user();
 
         $filters = $request->validate([
             'filter' => ['nullable', Rule::in(['confirmed', 'scheduled', 'pending', 'd1', 'd2'])],
             'booked_date' => ['nullable', 'date_format:Y-m-d'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', Rule::when($request->filled('from'), 'after_or_equal:from')],
+            'stand_id' => ['nullable', 'integer', 'min:1'],
+            'salesperson_id' => ['nullable', 'integer', 'min:1'],
+            'classification' => ['nullable', Rule::enum(LeadClassification::class)],
         ]);
-        $drives = TestDrive::query()
+        $listScope = array_filter(Arr::except($filters, ['filter', 'booked_date']), fn ($value) => $value !== null);
+        $leadScope = Arr::only($listScope, ['stand_id', 'salesperson_id', 'classification']);
+        $stage = $filters['filter'] ?? null;
+        $query = TestDrive::query()
             ->with(['lead.model:id,code,display_name', 'showroom:id,name,address,active', 'assignedStaff:id,name', 'recordedBy:id,name', 'confirmationMessage:id,status'])
             ->when($user->role === StaffRole::ShowroomStaff, fn ($query) => $query->where('showroom_id', $user->showroom_id))
-            ->when(isset($filters['booked_date']), function ($query) use ($filters): void {
-                $day = CarbonImmutable::parse($filters['booked_date'], 'Asia/Kolkata');
-                $query->where('booked_at', '>=', $day->utc())->where('booked_at', '<', $day->addDay()->utc());
-            })
-            ->when(isset($filters['filter']), fn ($query) => match ($filters['filter']) {
-                'confirmed' => $query->whereHas('lead', fn ($lead) => $lead->withConfirmedTestDriveInterest()),
-                'scheduled' => $query->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance'),
-                'pending' => $query->whereNull('attendance'),
-                'd1' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->whereNotNull('reminded_at')),
-                'd2' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->where('escalation_trigger', 'd2')),
-            })
+            ->when($leadScope, fn ($query) => $query->whereHas('lead', fn ($lead) => $lead->where($leadScope)));
+
+        match ($stage) {
+            'confirmed' => $query->whereHas('lead', fn ($lead) => $lead->withConfirmedTestDriveInterest()),
+            'pending' => $query->whereNull('attendance'),
+            'd1' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->whereNotNull('reminded_at')),
+            'd2' => $query->whereHas('followUpTasks', fn ($tasks) => $tasks->open()->where('escalation_trigger', 'd2')),
+            default => null,
+        };
+        if (isset($filters['booked_date'])) {
+            $reports->testDriveEvents($query, null, ['from' => $filters['booked_date'], 'to' => $filters['booked_date']]);
+        }
+
+        $drives = $reports->testDriveEvents($query, $stage, $filters)
             ->orderByDesc('booked_at')
             ->orderByDesc('id')
             ->paginate(20)->withQueryString();
@@ -60,7 +73,7 @@ class TestDriveController extends Controller
             ? User::testDriveAssignees()->with('showroom:id,name')->orderBy('name')->get(['id', 'name', 'role', 'showroom_id'])
             : collect();
 
-        return view('master.test_drives.index', compact('drives', 'showrooms', 'assignees', 'feedbackByDrive'));
+        return view('master.test_drives.index', compact('drives', 'showrooms', 'assignees', 'feedbackByDrive', 'listScope'));
     }
 
     public function update(TestDriveUpdateRequest $request, TestDrive $testDrive, TestDriveService $service)

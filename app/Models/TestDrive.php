@@ -61,6 +61,16 @@ class TestDrive extends Model
         });
     }
 
+    public function scopeScheduled(Builder $query): Builder
+    {
+        return $query->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance');
+    }
+
+    public function scopeWithBookedSlot(Builder $query): Builder
+    {
+        return $query->whereNotNull('showroom_id')->whereNotNull('date')->where('time_slot', '<>', '');
+    }
+
     public function lead(): BelongsTo
     {
         return $this->belongsTo(Lead::class, 'lead_id');

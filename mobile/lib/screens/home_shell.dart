@@ -334,11 +334,16 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void _showLeads({int? standId, String? dashboardFilter}) {
+  void _showLeads({
+    int? standId,
+    String? dashboardFilter,
+    String? classification,
+  }) {
     setState(() {
       _tabIndex = _leadsTab;
       _leadStandId = standId;
       _leadDashboardFilter = dashboardFilter;
+      _leadClassification = classification;
     });
     _loadLeads(page: 1);
   }
@@ -446,7 +451,7 @@ class _HomeShellState extends State<HomeShell> {
         selectedIndex: _tabIndex,
         onDestinationSelected: (index) {
           if (index == _leadsTab) {
-            _showLeads();
+            _showLeads(classification: _leadClassification);
             return;
           }
           setState(() => _tabIndex = index);
@@ -921,6 +926,10 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildLeadsTab() {
+    final filtered =
+        _leadStandId != null ||
+        _leadClassification != null ||
+        _leadDashboardFilter != null;
     return RefreshIndicator(
       onRefresh: () => _loadLeads(),
       child: ListView(
@@ -941,6 +950,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
           const SizedBox(height: UdoTheme.space3),
           DropdownButtonFormField<String>(
+            key: ValueKey(_leadClassification),
             initialValue: _leadClassification ?? '',
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Lead classification'),
@@ -999,12 +1009,10 @@ class _HomeShellState extends State<HomeShell> {
           else if (_leads.isEmpty)
             EmptyStateCard(
               icon: Icons.people_outline,
-              title: _leadStandId == null
-                  ? 'No leads captured yet'
-                  : 'No matching leads',
-              message: _leadStandId == null
-                  ? 'Leads captured through your visit QR codes will appear here.'
-                  : 'Select another auto stand or choose All Auto Stands.',
+              title: filtered ? 'No matching leads' : 'No leads captured yet',
+              message: filtered
+                  ? 'Change or clear the selected filters to see other leads.'
+                  : 'Your QR, referral and manual leads will appear here.',
             )
           else
             for (final lead in _leads) ...[
@@ -1098,6 +1106,7 @@ class _HomeShellState extends State<HomeShell> {
                       child: LeadContactActions(
                         key: ValueKey(lead.id),
                         lead: lead,
+                        listOwnerId: widget.session.id,
                         api: widget.api,
                         token: widget.session.token,
                       ),

@@ -39,12 +39,18 @@ class LeadController extends Controller
         $tz = (string) config('udo.display_timezone', 'Asia/Kolkata');
         $nowLocal = CarbonImmutable::now($tz);
         $todayStartUtc = $nowLocal->startOfDay()->setTimezone('UTC');
-        $todayDate = $nowLocal->format('Y-m-d');
 
-        $leads = Lead::query()
+        $salespersonId = $user->role === StaffRole::Admin ? null : $user->id;
+        $base = Lead::query();
+        if (($filters['dashboard_filter'] ?? null) === 'referrals') {
+            $base->acceptedReferrals($filters['stand_id'] ?? null, $salespersonId);
+        } else {
+            $base->when($salespersonId !== null, fn ($query) => $query->where('salesperson_id', $salespersonId))
+                ->when(isset($filters['stand_id']), fn ($query) => $query->where('stand_id', $filters['stand_id']));
+        }
+
+        $leads = $base
             ->with(['stand:id,name,locality', 'latestConsent', 'model:id,code,display_name', 'latestTestDrive.showroom:id,name,address', 'latestTestDrive.confirmationMessage:id,status', 'latestOutboundMessage'])
-            ->when($user->role !== StaffRole::Admin, fn ($query) => $query->where('salesperson_id', $user->id))
-            ->when(isset($filters['stand_id']), fn ($query) => $query->where('stand_id', $filters['stand_id']))
             ->when(isset($filters['stand_query']), fn ($query) => $query->whereHas(
                 'stand',
                 fn ($stand) => $stand->whereLike('name', '%'.$filters['stand_query'].'%'),
@@ -52,19 +58,8 @@ class LeadController extends Controller
             ->when(isset($filters['classification']), fn ($query) => $query->where('classification', $filters['classification']))
             ->when(isset($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->when(($filters['dashboard_filter'] ?? null) === 'today', fn ($query) => $query->where('created_at', '>=', $todayStartUtc))
-            ->when(($filters['dashboard_filter'] ?? null) === 'today_drives', fn ($query) => $query->whereHas(
-                'testDrives',
-                fn ($drive) => $drive->where('created_at', '>=', $todayStartUtc),
-            ))
-            ->when(($filters['dashboard_filter'] ?? null) === 'upcoming_drives', fn ($query) => $query
-                ->whereIn('status', [LeadStatus::TestDriveRequested->value, LeadStatus::TestDriveScheduled->value])
-                ->whereHas('testDrives', fn ($drive) => $drive
-                    ->whereNull('attendance')
-                    ->where(fn ($dateQuery) => $dateQuery->whereNull('date')->orWhere('date', '>=', $todayDate))))
-            ->when(($filters['dashboard_filter'] ?? null) === 'referrals', fn ($query) => $query->whereHas(
-                'receivedReferral',
-                fn ($referral) => $referral->where('status', 'accepted'),
-            ))
+            ->when(($filters['dashboard_filter'] ?? null) === 'today_drives', fn ($query) => $query->withDriveBookedOn($nowLocal))
+            ->when(($filters['dashboard_filter'] ?? null) === 'upcoming_drives', fn ($query) => $query->withUpcomingDrive($nowLocal))
             ->when(isset($filters['updated_since']), function ($query) use ($filters): void {
                 $since = CarbonImmutable::parse($filters['updated_since'])->utc();
                 $query->where('updated_at', '>=', $since);

@@ -193,6 +193,7 @@ class FollowUpTasks
                         return;
                     }
                     if ($locked->whatsapp_follow_up_task_id !== null && $locked->salesperson_id !== $lead->salesperson_id
+                        && $this->notifications->followUpRecipient($lead) !== $locked->salesperson_id
                         && ($locked->whatsappFollowUpTask?->purpose !== 'finance_assistance'
                             || $this->notifications->financeRecipient()?->id !== $locked->salesperson_id)) {
                         return;

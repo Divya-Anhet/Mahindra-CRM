@@ -34,11 +34,13 @@ class LeadContactActions extends StatefulWidget {
     required this.lead,
     required this.api,
     required this.token,
+    this.listOwnerId,
   });
 
   final LeadRecord lead;
   final UdoApi api;
   final String token;
+  final int? listOwnerId;
 
   @override
   State<LeadContactActions> createState() => _LeadContactActionsState();
@@ -47,16 +49,25 @@ class LeadContactActions extends StatefulWidget {
 class _LeadContactActionsState extends State<LeadContactActions> {
   bool _opening = false;
 
-  Future<void> _open(_ContactMethod method, String number) async {
+  bool _canResolveMasked(LeadRecord lead) =>
+      widget.listOwnerId != null &&
+      widget.listOwnerId == lead.salespersonId &&
+      RegExp(r'^\+91\*{8}[0-9]{2}$').hasMatch(lead.waNumber) &&
+      (lead.source == 'manual' ||
+          lead.source == 'website' ||
+          lead.consentGrantedAtIst != null);
+
+  Future<void> _open(_ContactMethod method) async {
     if (_opening) return;
     final lead = widget.lead;
+    final masked = _canResolveMasked(lead);
     setState(() => _opening = true);
     try {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text('${method.confirmLabel}?'),
-          content: Text('${lead.name}\n$number'),
+          content: Text('${lead.name}\n${lead.waNumber}'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
@@ -74,7 +85,19 @@ class _LeadContactActionsState extends State<LeadContactActions> {
       // A list row can outlive a consent, ownership or phone number change.
       final latest = await widget.api.fetchLead(widget.token, lead.id);
       if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
-      if (visibleLeadPhone(latest) != number ||
+      // Never put the resolved number into the list, dialog or widget state.
+      final number = visibleLeadPhone(latest);
+      if (latest.id != lead.id ||
+          latest.salespersonId != lead.salespersonId ||
+          number == null ||
+          (masked
+              ? !RegExp(r'^\+91[6-9][0-9]{9}$').hasMatch(number) ||
+                    !number.endsWith(
+                      lead.waNumber.substring(lead.waNumber.length - 2),
+                    ) ||
+                    (method == _ContactMethod.whatsapp &&
+                        latest.consentGrantedAtIst == null)
+              : number != lead.waNumber) ||
           isLeadContactBlocked(latest) ||
           (method == _ContactMethod.whatsapp && !_allowsWhatsApp(latest))) {
         _notify('Contact details or permissions changed. Refresh the lead.');
@@ -107,9 +130,9 @@ class _LeadContactActionsState extends State<LeadContactActions> {
   @override
   Widget build(BuildContext context) {
     final lead = widget.lead;
-    final number = visibleLeadPhone(lead);
+    final available = visibleLeadPhone(lead) != null || _canResolveMasked(lead);
     final blocked = isLeadContactBlocked(lead);
-    if (number == null && !blocked) return const SizedBox.shrink();
+    if (!available && !blocked) return const SizedBox.shrink();
 
     return Padding(
       padding: const EdgeInsets.only(top: UdoTheme.space2),
@@ -123,9 +146,9 @@ class _LeadContactActionsState extends State<LeadContactActions> {
               for (final method in _ContactMethod.values)
                 if (method != _ContactMethod.whatsapp || _allowsWhatsApp(lead))
                   OutlinedButton.icon(
-                    onPressed: blocked || number == null || _opening
+                    onPressed: blocked || !available || _opening
                         ? null
-                        : () => _open(method, number),
+                        : () => _open(method),
                     icon: Icon(method.icon),
                     label: Text(method.label),
                   ),

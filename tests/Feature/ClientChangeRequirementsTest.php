@@ -8,12 +8,14 @@ use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AppSetting;
+use App\Models\AuditLog;
 use App\Models\AutoStand;
 use App\Models\CatalogAsset;
 use App\Models\Consent;
 use App\Models\ConsentText;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
+use App\Models\MessageLog;
 use App\Models\StaffNotification;
 use App\Models\TestDrive;
 use App\Models\User;
@@ -23,6 +25,8 @@ use App\Services\InboundMessageHandler;
 use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
 use App\Services\TemplateRegistry;
+use App\Services\WhatsApp\WhatsAppSendResult;
+use App\Services\WhatsAppJourney;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -129,6 +133,32 @@ class ClientChangeRequirementsTest extends TestCase
         $this->actingAs($this->staff(StaffRole::Admin, '9876543107'), 'web')
             ->get(route('admin.leads.show', $lead))
             ->assertOk()->assertSee('Near the east gate')->assertSee('11.0023, 76.9921');
+    }
+
+    public function test_manual_follow_up_keeps_a_deactivated_stand_and_only_allows_active_reassignments(): void
+    {
+        Queue::fake();
+        Sanctum::actingAs($this->staff(StaffRole::Salesperson, '9876543160'));
+        $original = AutoStand::create(['name' => 'Original', 'locality' => 'East', 'auto_count' => 2, 'active' => true]);
+        $active = AutoStand::create(['name' => 'Current', 'locality' => 'West', 'auto_count' => 3, 'active' => true]);
+        $id = $this->postJson('/api/v1/leads', [
+            'name' => 'Test driver',
+            'wa_number' => '9876543161',
+            'stand_id' => $original->id,
+            'submission_key' => (string) Str::uuid(),
+        ])->assertCreated()->json('data.id');
+        $original->update(['active' => false]);
+        $url = "/api/v1/leads/{$id}/manual";
+
+        $this->patchJson($url, ['phone_follow_up_status' => 'contacted'])
+            ->assertOk()->assertJsonPath('data.stand_id', $original->id);
+        $this->assertDatabaseHas('leads', ['id' => $id, 'stand_id' => $original->id, 'phone_follow_up_status' => 'contacted']);
+        $this->patchJson($url, ['stand_id' => $active->id])->assertOk()->assertJsonPath('data.stand_id', $active->id);
+        $this->patchJson($url, ['stand_id' => $original->id])->assertUnprocessable()->assertJsonValidationErrors('stand_id');
+        $this->assertDatabaseHas('leads', ['id' => $id, 'stand_id' => $active->id]);
+        $this->patchJson($url, ['stand_id' => null])->assertOk()->assertJsonPath('data.stand_id', null);
+        $this->assertDatabaseHas('leads', ['id' => $id, 'stand_id' => null, 'phone_follow_up_status' => 'contacted']);
+        Queue::assertNotPushed(SendWhatsAppMessageJob::class);
     }
 
     public function test_manual_lead_never_creates_whatsapp_consent_and_only_its_owner_can_edit_it(): void
@@ -258,6 +288,171 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertDatabaseHas('suppressions', ['number_hash' => MobileNumber::hashForSuppression($lead->wa_number)]);
     }
 
+    #[TestWith(['yes', true])]
+    #[TestWith(['no', false])]
+    #[TestWith(['yes', false, 'no'])]
+    #[TestWith(['no', true, 'yes'])]
+    public function test_booking_button_waits_for_its_receipt_then_records_once(string $answer, bool $expected, ?string $newer = null): void
+    {
+        Queue::fake();
+        config([
+            'udo.client_whatsapp_journey' => true,
+            'udo.whatsapp_documented_journey' => true,
+            'udo.whatsapp_app_secret' => 'booking-test',
+        ]);
+        $lead = $this->lead($this->staff(StaffRole::Salesperson, '9876543161'), '9876543162');
+        $this->grantConsent($lead);
+        $lead->consents()->update(['granted_at' => now('UTC')->subMinute()]);
+        $this->recordSent($lead, 'vehicle_booking_question', 'previous', 'wamid.previous');
+        $prompt = $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'status' => 'queued',
+            'transition_key' => 'booking:current', 'template_name' => 'vehicle_booking_question',
+            'payload_redacted' => [
+                'logical_template' => 'vehicle_booking_question', 'consent_id' => $lead->consents()->sole()->id,
+                'dispatch_started_at' => now('UTC')->subSeconds(4)->timestamp, 'dispatch_in_flight' => true,
+            ],
+        ]);
+        $timestamp = now('UTC')->subSeconds(3)->timestamp;
+        $post = function (string $id, int $at, string $context = 'wamid.current', ?string $choice = null) use ($lead, $answer) {
+            $message = [
+                'id' => $id, 'from' => $lead->wa_number, 'type' => 'button', 'timestamp' => (string) $at,
+                'context' => ['id' => $context], 'button' => ['payload' => 'booking_response:'.($choice ?? $answer)],
+            ];
+            $raw = json_encode(['entry' => [['changes' => [['value' => ['messages' => [$message]]]]]]], JSON_THROW_ON_ERROR);
+
+            return $this->call('POST', '/api/v1/webhooks/whatsapp', [], [], [], [
+                'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $raw, 'booking-test'),
+                'CONTENT_TYPE' => 'application/json',
+            ], $raw);
+        };
+
+        $post('wamid.stale', $timestamp - 10)->assertOk();
+        $current = $prompt->payload_redacted;
+        $prompt->update(['payload_redacted' => [...$current, 'consent_id' => $current['consent_id'] + 1]]);
+        $post('wamid.wrong-consent', $timestamp)->assertOk();
+        $prompt->update(['payload_redacted' => [...$current, 'dispatch_in_flight' => false]]);
+        $post('wamid.not-started', $timestamp)->assertOk();
+        $prompt->update(['payload_redacted' => $current]);
+        $post('wamid.answer', $timestamp)->assertStatus(503)->assertJsonPath('status', 'retry');
+        $this->assertDatabaseMissing('message_logs', ['provider_id' => 'wamid.answer']);
+        $this->assertNull($lead->fresh()->booking_response);
+        $prompt->update([
+            'status' => 'sent', 'sent_at' => now('UTC'), 'provider_id' => 'wamid.current',
+            'payload_redacted' => [...$prompt->payload_redacted, 'dispatch_in_flight' => false],
+        ]);
+        $post('wamid.unrelated', $timestamp, 'wamid.other')->assertOk();
+        $this->assertNull($lead->fresh()->booking_response);
+        if ($newer !== null) {
+            $post('wamid.newer', $timestamp + 1, choice: $newer)->assertOk();
+            $this->assertSame($expected, $lead->fresh()->booking_response);
+        }
+        $post('wamid.answer', $timestamp)->assertOk();
+        $post('wamid.answer', $timestamp)->assertOk();
+        $this->assertSame($expected, $lead->fresh()->booking_response);
+        $this->assertSame(1, MessageLog::where('provider_id', 'wamid.answer')->count());
+        $this->assertSame(1, AuditLog::where('action', 'lead.customer_response')->where('record_id', $lead->id)->count());
+
+        if ($newer !== null) {
+            $post('wamid.reaffirm', $timestamp + 3, choice: $newer)->assertOk();
+            $post('wamid.late', $timestamp + 2)->assertOk();
+            $post('wamid.tie', $timestamp + 3)->assertOk();
+            $this->assertSame($expected, $lead->fresh()->booking_response);
+            $this->assertSame(1, AuditLog::where('action', 'lead.customer_response')->count());
+            $this->travel(5)->seconds();
+            $post('wamid.superseded', $timestamp + 4, 'wamid.previous')->assertOk();
+            $this->assertSame($expected, $lead->fresh()->booking_response);
+            $post('wamid.changed', $timestamp + 5)->assertOk();
+            $this->assertSame(! $expected, $lead->fresh()->booking_response);
+            $this->assertSame(2, AuditLog::where('action', 'lead.customer_response')->count());
+        }
+    }
+
+    public function test_legacy_booking_timestamp_and_renewed_booking_are_isolated(): void
+    {
+        Queue::fake();
+        config(['udo.client_whatsapp_journey' => true, 'udo.whatsapp_documented_journey' => true]);
+        $lead = $this->lead($this->staff(StaffRole::Salesperson, '9876543161'), '9876543162');
+        $this->grantConsent($lead);
+        $oldConsent = $lead->consents()->sole();
+        $this->recordSent($lead, 'vehicle_booking_question', 'booking:old', 'wamid.old');
+        $handler = app(InboundMessageHandler::class);
+        $reply = fn (string $id, string $choice, string $context, CarbonImmutable $time) => $handler->handle(
+            $id, $lead->wa_number, 'button', ['button_id' => 'booking_response:'.$choice, 'reply_to' => $context, 'provider_event' => true], $time,
+        );
+        $this->travel(10)->seconds();
+        $now = CarbonImmutable::now('UTC');
+        $this->assertSame('booking_response_recorded', $reply('old-yes', 'yes', 'wamid.old', $now->subSeconds(2)));
+        // Existing receipts predate the per-question timestamp.
+        $lead->messageLogs()->where('provider_id', 'wamid.old')->sole()->update([
+            'payload_redacted' => ['logical_template' => 'vehicle_booking_question'],
+        ]);
+        $this->assertSame('ignored', $reply('old-late', 'no', 'wamid.old', $now->subSeconds(4)));
+        $this->assertTrue($lead->fresh()->booking_response);
+
+        $oldConsent->update(['withdrawn_at' => $now]);
+        $this->travel(5)->seconds();
+        $this->grantConsent($lead);
+        $renewal = $lead->consents()->whereNull('withdrawn_at')->sole();
+        $renewal->update(['channel' => 'staging_reenrollment']);
+        $this->recordSent($lead, 'vehicle_booking_question', "renewed:{$renewal->id}:booking", 'wamid.new');
+        $this->travel(5)->seconds();
+        $now = CarbonImmutable::now('UTC');
+        $this->assertSame('ignored', $reply('wrong-consent', 'yes', 'wamid.old', $now));
+        $this->assertSame('booking_response_recorded', $reply('new-no', 'no', 'wamid.new', $now));
+        $this->assertSame('ignored', $reply('new-late', 'yes', 'wamid.new', $now->subSeconds(2)));
+        $this->assertFalse($renewal->fresh()->whatsapp_journey_answers['booking_response']);
+        $this->assertTrue($lead->fresh()->booking_response);
+        $this->assertSame(2, AuditLog::where('action', 'lead.customer_response')->count());
+    }
+
+    #[TestWith([true, 'FEEDBACK 5 poor service'])]
+    #[TestWith([true, 'FEEDBACK 2'])]
+    #[TestWith([false, 'NEGATIVE FEEDBACK poor service'])]
+    #[TestWith([false, 'RATING 2'])]
+    #[TestWith([false, 'RATING 1', 'other_team'])]
+    #[TestWith([false, 'RATING 1', 'invalid_backup'])]
+    #[TestWith([false, 'RATING 1', 'assigned_admin'])]
+    public function test_feedback_escalation_uses_only_authorized_recipients(bool $documented, string $message, string $scenario = 'inactive'): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876543160');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543161');
+        $stale = $this->staff(StaffRole::Manager, '9876543163');
+        $stale->update(['active' => $scenario !== 'inactive']);
+        $expected = [$admin->id];
+        if (in_array($scenario, ['other_team', 'assigned_admin'], true)) {
+            $manager = $this->staff(StaffRole::Manager, '9876543164');
+            $seller->update(['manager_id' => $manager->id]);
+            $expected = $scenario === 'assigned_admin' ? [$manager->id, $admin->id] : [$manager->id];
+        }
+        if (! $documented && $scenario === 'inactive') {
+            $this->staff(StaffRole::Admin, '9876543165');
+        }
+        $lead = $this->lead($seller, '9876543162');
+        $this->grantConsent($lead);
+        config([
+            'udo.client_whatsapp_journey' => true, 'udo.whatsapp_documented_journey' => $documented,
+            'udo.feedback_manager_id' => $scenario === 'invalid_backup' ? $seller->id : $admin->id,
+            'udo.low_rating_threshold' => 2,
+            'udo.whatsapp_feedback_alert_below' => 3, 'udo.negative_feedback_terms' => ['poor service'],
+        ]);
+        $drive = TestDrive::create(['lead_id' => $lead->id, 'booked_at' => now('UTC'), 'attendance' => 'attended']);
+        FollowUpTask::create([
+            'lead_id' => $lead->id, 'test_drive_id' => $drive->id,
+            'manager_id' => $scenario === 'assigned_admin' ? $admin->id : $stale->id,
+            'salesperson_id' => $seller->id, 'subject' => 'Test drive', 'due_at' => now('UTC'),
+        ]);
+        $logical = $documented ? TemplateRegistry::TEST_DRIVE_FEEDBACK : 'test_drive_feedback_question';
+        $this->recordSent($lead, $logical, 'drive:'.$drive->id, 'wamid.feedback');
+        $lead->messageLogs()->sole()->update(['payload_redacted' => [
+            'logical_template' => $logical, 'feedback_drive_id' => $drive->id, 'consent_id' => $lead->consents()->sole()->id,
+        ]]);
+        $handler = app(InboundMessageHandler::class);
+        $payload = ['text' => $message, 'reply_to' => 'wamid.feedback'];
+        $this->assertSame('test_drive_feedback_recorded', $handler->handle('wamid.rating', $lead->wa_number, 'text', $payload));
+        $this->assertSame('duplicate_provider_id', $handler->handle('wamid.rating', $lead->wa_number, 'text', $payload));
+        $this->assertEqualsCanonicalizing($expected, StaffNotification::where('test_drive_id', $drive->id)->pluck('user_id')->all());
+    }
+
     public function test_feedback_and_staff_order_events_are_scoped_and_audited(): void
     {
         $admin = $this->staff(StaffRole::Admin, '9876543160');
@@ -383,6 +578,165 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertSame('opted_out', $handler->handle('interest-ack-stop', $lead->wa_number, 'text', ['text' => 'STOP']));
         $this->assertSame('ignored', $handler->handle('interest-ack-3', $lead->wa_number, 'button', $reply, $received));
         $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', 'purchase_interest_thanks')->count());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_inactive_owner_routes_both_decisions_to_authorized_manager_only(bool $documented): void
+    {
+        Queue::fake();
+        config(['udo.whatsapp_documented_journey' => $documented, 'udo.client_whatsapp_journey' => ! $documented]);
+        $seller = $this->staff(StaffRole::Salesperson, '9876543180');
+        $manager = $this->staff(StaffRole::Manager, '9876543181');
+        $other = $this->staff(StaffRole::Salesperson, '9876543182');
+        config(['udo.website_sales_assignee_id' => $other->id, 'udo.website_sales_notice' => 'Test callback']);
+        $lead = $this->lead($seller, '9876543183');
+        $lead->update(['status' => LeadStatus::CatalogSent]);
+        $this->grantConsent($lead);
+        $seller->forceFill(['active' => false, 'manager_id' => $manager->id])->save();
+        $this->recordSent($lead, $documented ? TemplateRegistry::PURCHASE_INTEREST : 'purchase_interest_question', 'interest', 'ask.interest');
+        $handler = app(InboundMessageHandler::class);
+        $this->assertSame('purchase_interest_recorded', $handler->handle('answer.interest', $lead->wa_number, 'button',
+            ['button_id' => 'purchase_interest:yes', 'reply_to' => 'ask.interest'], CarbonImmutable::now('UTC')));
+        $this->recordSent($lead, TemplateRegistry::TEST_DRIVE_QUESTION, 'drive', 'ask.drive');
+        $reply = fn () => $handler->handle('answer.drive', $lead->wa_number, 'button',
+            ['button_id' => 'test_drive_yes', 'reply_to' => 'ask.drive'], CarbonImmutable::now('UTC'));
+        $this->assertSame('test_drive_requested', $reply());
+        $this->assertSame('duplicate_provider_id', $reply());
+        $this->assertSame(2, $lead->whatsappFollowUpTasks()->where('assigned_staff_id', $manager->id)->count());
+        $this->assertSame(2, $lead->followUpTasks()->visibleTo($manager)->count());
+        $this->assertSame(0, $lead->followUpTasks()->visibleTo($other)->count());
+        $this->assertSame(2, StaffNotification::where('user_id', $manager->id)->where('lead_id', $lead->id)->count());
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $seller->id]);
+        $this->assertDatabaseMissing('staff_notifications', ['user_id' => $other->id]);
+        $this->assertSame($seller->id, $lead->fresh()->salesperson_id);
+        $this->assertSame($lead->testDrives()->sole()->id, $lead->followUpTasks()->whereNotNull('test_drive_id')->sole()->test_drive_id);
+    }
+
+    public function test_unavailable_owner_without_authorized_manager_leaves_admin_actionable_task(): void
+    {
+        $seller = $this->staff(StaffRole::Salesperson, '9876543184');
+        $admin = $this->staff(StaffRole::Admin, '9876543185');
+        $unrelated = $this->staff(StaffRole::Manager, '9876543186');
+        config(['udo.follow_up_automation.manager_id' => $unrelated->id]);
+        $lead = $this->lead($seller, '9876543187');
+        $seller->update(['role' => StaffRole::Manager]);
+        $journey = app(WhatsAppJourney::class);
+        $journey->recordDecision($lead, 'purchase_interest', true);
+        $journey->recordDecision($lead, 'purchase_interest', true);
+        $task = $lead->whatsappFollowUpTasks()->sole();
+        $this->assertNull($task->assigned_staff_id);
+        $this->assertSame($admin->id, StaffNotification::where('type', 'whatsapp_follow_up')->sole()->user_id);
+        app(FollowUpTasks::class)->completeWhatsAppTask($task->id, $admin, allowAdmin: true);
+        $this->assertSame('completed', $task->fresh()->status);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_mapped_purchase_acknowledgement_recovers_once_and_respects_consent(bool $documented): void
+    {
+        Queue::fake();
+        config(['udo.whatsapp_documented_journey' => $documented, 'udo.client_whatsapp_journey' => ! $documented]);
+        AppSetting::singleton()->update(['template_map' => []]);
+        $seller = $this->staff(StaffRole::Salesperson, '9876543170');
+        $outbound = app(OutboundMessageService::class);
+        $lead = $this->lead($seller, '9876543171');
+        $this->grantConsent($lead);
+        $lead->update(['purchase_interest' => true, 'status' => LeadStatus::CatalogSent]);
+        $ack = $outbound->queuePurchaseInterestAcknowledgement($lead);
+        $this->assertSame('template_unmapped', $ack->error_code);
+        $this->assertSame($lead->consents()->sole()->id, $ack->payload_redacted['consent_id']);
+        $this->assertSame($ack->id, $outbound->queuePurchaseInterestAcknowledgement($lead)->id);
+        $withdrawn = $this->lead($seller, '9876543172');
+        $this->grantConsent($withdrawn);
+        $withdrawn->update(['purchase_interest' => true]);
+        $blocked = $outbound->queuePurchaseInterestAcknowledgement($withdrawn);
+        $withdrawn->consents()->update(['withdrawn_at' => now('UTC')]);
+        $resume = fn () => $documented ? app(WhatsAppJourney::class)->resumeMappedPrompts(app(TemplateRegistry::class))
+            : $outbound->resumePurchaseAcknowledgements();
+        $resume();
+        Queue::assertNothingPushed();
+        AppSetting::singleton()->update(['template_map' => ['purchase_interest_thanks' => ['name' => 'restored_ack', 'language' => 'en']]]);
+        $resume();
+        $resume();
+        Queue::assertPushed(SendWhatsAppMessageJob::class, 1);
+        $this->assertSame('failed', $blocked->fresh()->status);
+        $this->assertSame('restored_ack', $ack->refresh()->template_name);
+        $this->assertSame('queued', $ack->status);
+        app()->call([new SendWhatsAppMessageJob($ack->id), 'handle']);
+        $resume();
+        $this->assertSame('sent', $ack->fresh()->status);
+        $this->assertCount(1, app(WhatsAppGateway::class)->sent());
+        $this->assertSame('restored_ack', app(WhatsAppGateway::class)->sent()[0]['payload']['template_name']);
+        $this->assertSame(1, $lead->messageLogs()->count());
+    }
+
+    public function test_recovered_acknowledgement_does_not_cross_opt_out_or_changed_interest(): void
+    {
+        Queue::fake();
+        config(['udo.whatsapp_documented_journey' => true]);
+        AppSetting::singleton()->update(['template_map' => []]);
+        $seller = $this->staff(StaffRole::Salesperson, '9876543160');
+        $outbound = app(OutboundMessageService::class);
+        $leads = [];
+        foreach (['9876543161', '9876543162', '9876543163'] as $number) {
+            $lead = $this->lead($seller, $number);
+            $this->grantConsent($lead);
+            $lead->update(['purchase_interest' => true]);
+            $log = $outbound->queuePurchaseInterestAcknowledgement($lead);
+            $leads[] = $lead;
+        }
+        // An old row without a recorded consent ID cannot be linked to a new grant.
+        $log->update(['payload_redacted' => ['logical_template' => TemplateRegistry::PURCHASE_INTEREST_THANKS]]);
+        $leads[2]->consents()->update(['withdrawn_at' => now('UTC')]);
+        $this->grantConsent($leads[2]);
+        AppSetting::singleton()->update(['template_map' => ['purchase_interest_thanks' => ['name' => 'restored_ack', 'language' => 'en']]]);
+        $outbound->resumePurchaseAcknowledgements();
+        Queue::assertPushed(SendWhatsAppMessageJob::class, 2);
+        $this->assertSame('failed', $log->fresh()->status);
+        $leads[0]->consents()->update(['withdrawn_at' => now('UTC')]);
+        $this->grantConsent($leads[0]);
+        $leads[1]->update(['purchase_interest' => false]);
+        foreach (['consent_withdrawn', 'interest_superseded'] as $i => $error) {
+            $ack = $leads[$i]->messageLogs()->sole();
+            app()->call([new SendWhatsAppMessageJob($ack->id), 'handle']);
+            $this->assertSame($error, $ack->fresh()->error_code);
+        }
+        $this->assertSame([], app(WhatsAppGateway::class)->sent());
+    }
+
+    #[TestWith(['timeout'])]
+    #[TestWith(['missing_receipt'])]
+    #[TestWith(['interrupted'])]
+    public function test_uncertain_prompt_cannot_be_resent_by_queue_or_later_customer_reply(string $failure): void
+    {
+        Queue::fake();
+        config(['udo.whatsapp_documented_journey' => true]);
+        AppSetting::singleton()->update(['template_map' => ['purchase_interest' => ['name' => 'interest_prompt', 'language' => 'en']]]);
+        $lead = $this->lead($this->staff(StaffRole::Salesperson, '9876543173'), '9876543174');
+        $lead->update(['status' => LeadStatus::CatalogSent]);
+        $this->grantConsent($lead);
+        $log = app(OutboundMessageService::class)->queueJourneyMessage($lead, TemplateRegistry::PURCHASE_INTEREST);
+        $gateway = $this->mock(WhatsAppGateway::class);
+        if ($failure === 'interrupted') {
+            $log->update(['payload_redacted' => [...$log->payload_redacted, 'dispatch_in_flight' => true]]);
+            $gateway->shouldNotReceive('sendTemplate');
+        } else {
+            $gateway->shouldReceive('sendTemplate')->once()->andReturn($failure === 'timeout'
+                ? WhatsAppSendResult::transientFailure('cloud_connection_failed', 'Timeout', true)
+                : WhatsAppSendResult::permanentFailure('cloud_receipt_missing', 'No receipt'));
+        }
+        $job = (new SendWhatsAppMessageJob($log->id))->withFakeQueueInteractions();
+        app()->call([$job, 'handle']);
+        $job->assertNotReleased();
+        app()->call([$job, 'handle']);
+        $this->assertSame('failed', $log->refresh()->status);
+        $this->assertSame(MessageLog::OUTCOME_UNKNOWN, $log->error_code);
+        $journey = app(WhatsAppJourney::class);
+        $this->assertSame('ignored', $journey->answer($lead, 'purchase_interest:yes', CarbonImmutable::now('UTC'), null));
+        $this->assertFalse($journey->readyForTestDriveAnswer($lead));
+        $this->assertSame(1, $lead->messageLogs()->count());
+        Queue::assertPushed(SendWhatsAppMessageJob::class, 1);
     }
 
     public function test_bulk_messaging_skips_leads_without_an_approved_purpose_or_active_window(): void

@@ -150,9 +150,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     final coordinates = lead.coordinates;
     final location =
         lead.locationDescription ??
-        (coordinates == null
-            ? 'Unrecorded'
-            : '${coordinates.latitude.toStringAsFixed(6)}, ${coordinates.longitude.toStringAsFixed(6)}');
+        (coordinates == null ? 'Unrecorded' : 'GPS location recorded');
     final hasFullNumber = visibleLeadPhone(lead) != null;
     final phoneOnly = lead.source == 'manual' || lead.source == 'website';
     final contactBlocked = isLeadContactBlocked(lead);
@@ -297,11 +295,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                                     ),
                                   ),
                           ),
-                          if (hasCoordinates)
+                          if (coordinates != null)
                             DetailRow(
                               label: 'Coordinates',
                               value:
-                                  '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}',
+                                  '${coordinates.latitude.toStringAsFixed(6)}, ${coordinates.longitude.toStringAsFixed(6)}',
                             ),
                           if (lead.standName != null) ...[
                             const Divider(color: UdoTheme.line),

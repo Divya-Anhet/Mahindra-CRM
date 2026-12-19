@@ -13,6 +13,7 @@ use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\Purchase;
 use App\Models\Referral;
+use App\Models\Showroom;
 use App\Models\StaffNotification;
 use App\Models\TestDrive;
 use App\Models\User;
@@ -167,9 +168,9 @@ class ManagerRoleTest extends TestCase
         $this->actingAs($managerA, 'web');
 
         // Dashboard, leads, analytics, and tasks only expose Team Alpha.
-        $dashboard = $this->get(route('dashboard'))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta')
-            ->assertSee(route('admin.leads.index', ['test_drive_stage' => 'confirmed']))
-            ->assertSee(route('admin.leads.index', ['referral' => 'yes']))
+        $dashboard = $this->get(route('dashboard', ['range' => 'all']))->assertOk()->assertSee('Seller Alpha')->assertDontSee('Seller Beta')
+            ->assertSee(route('admin.leads.index', ['test_drive_stage' => 'confirmed', 'drive_period' => 1]))
+            ->assertSee(route('admin.leads.index', ['dashboard_metric' => 'referral_leads']))
             ->assertDontSee(route('admin.test-drives.index'))
             ->assertDontSee(route('admin.referrals.tree'));
         $this->assertSame(2, $dashboard->viewData('stats')['pending_tasks']);
@@ -233,6 +234,40 @@ class ManagerRoleTest extends TestCase
         $this->assertSame(1, substr_count($adminShow->getContent(), 'Referral and personal data'));
     }
 
+    public function test_bulk_messaging_controls_require_admin_permission_and_enabled_feature(): void
+    {
+        Queue::fake();
+        $admin = $this->staff(StaffRole::Admin, '9876570192', 'Bulk Admin');
+        $manager = $this->staff(StaffRole::Manager, '9876570193', 'Bulk Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570194', 'Bulk Seller', $manager->id);
+        $lead = $this->lead($seller, '9876570195', 'Team bulk lead');
+
+        config(['udo.whatsapp_bulk.enabled' => true]);
+        $this->actingAs($manager, 'web')->get(route('admin.leads.index'))->assertOk()
+            ->assertSee($lead->name)
+            ->assertDontSee('id="lead-whatsapp"', false)
+            ->assertDontSee('name="lead_ids[]"', false)
+            ->assertDontSee('Campaign history');
+        $this->post(route('admin.leads.whatsapp'), [
+            'submission_key' => (string) Str::uuid(),
+            'lead_ids' => [$lead->id],
+            'mode' => 'session',
+            'message' => 'Synthetic test message',
+        ])->assertForbidden();
+
+        $this->actingAs($admin, 'web')->get(route('admin.leads.index'))->assertOk()
+            ->assertSee('id="lead-whatsapp"', false)
+            ->assertSee('name="lead_ids[]"', false)
+            ->assertSee('Campaign history');
+
+        config(['udo.whatsapp_bulk.enabled' => false]);
+        $this->get(route('admin.leads.index'))->assertOk()
+            ->assertDontSee('id="lead-whatsapp"', false)
+            ->assertDontSee('name="lead_ids[]"', false)
+            ->assertSee('Campaign history');
+        $this->assertDatabaseCount('whatsapp_campaigns', 0);
+    }
+
     public function test_linked_task_access_follows_current_lead_team_and_dashboard_filters_the_assignee(): void
     {
         $oldManager = $this->staff(StaffRole::Manager, '9876570041', 'Former manager');
@@ -262,13 +297,19 @@ class ManagerRoleTest extends TestCase
         $this->assertNull($task->fresh()->reminded_at);
         $this->assertNull($task->fresh()->escalated_at);
 
+        $lead->whatsappFollowUpTasks()->create([
+            'assigned_staff_id' => $oldSeller->id,
+            'purpose' => 'finance_assistance',
+        ]);
+
         $this->actingAs($admin, 'web');
         foreach ([$oldSeller->id => 1, $newSeller->id => 0] as $sellerId => $expected) {
             $filters = ['salesperson_id' => $sellerId];
             $dashboard = $this->get(route('dashboard', $filters))->assertOk();
-            $this->assertSame($expected, $dashboard->viewData('stats')['pending_tasks']);
             $list = $this->get(route('admin.tasks.index', [...$filters, 'status' => 'open']))->assertOk();
             $this->assertSame($expected, $list->viewData('tasks')->total());
+            $this->assertSame($expected, $list->viewData('whatsappTasks')->total());
+            $this->assertSame($expected * 2, $dashboard->viewData('stats')['pending_tasks']);
         }
         $this->actingAs($newManager, 'web')->patch(route('admin.tasks.update', $task), ['status' => 'completed'])
             ->assertRedirect();
@@ -302,6 +343,61 @@ class ManagerRoleTest extends TestCase
         $this->assertSame(2, $overview->viewData('stats')['test_drives_confirmed']);
         $this->get($url)->assertOk()->assertSee('Drive in range')->assertSee('2 matching test-drive records')
             ->assertDontSee('Drive out of range')->assertDontSee('Outside team drive');
+    }
+
+    public function test_scheduled_test_drive_results_match_the_dashboard_scope_and_booked_date_in_india_time(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 12:00', 'Asia/Kolkata'));
+        $admin = $this->staff(StaffRole::Admin, '9876570180', 'Test Drive Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570181', 'Selected seller');
+        $otherSeller = $this->staff(StaffRole::Salesperson, '9876570182', 'Out of scope seller');
+        $showroom = Showroom::create(['name' => 'Test Drive Showroom', 'address' => 'Test address', 'active' => true]);
+        $otherStand = AutoStand::create(['name' => 'Other stand', 'locality' => 'North', 'auto_count' => 10, 'active' => true]);
+        $atMidnight = CarbonImmutable::parse('2026-12-19 00:00', 'Asia/Kolkata')->utc();
+        $fixtures = [
+            'Matching today' => [$seller, '9876570183', $atMidnight, [], []],
+            'Matching yesterday' => [$seller, '9876570184', $atMidnight->subSecond(), [], []],
+            'Prior period' => [$seller, '9876570185', $atMidnight->subDays(6)->subSecond(), [], []],
+            'Already attended' => [$seller, '9876570186', $atMidnight, [], ['attendance' => 'attended']],
+            'No show' => [$seller, '9876570187', $atMidnight, [], ['attendance' => 'no_show']],
+            'Other salesperson' => [$otherSeller, '9876570188', $atMidnight, [], []],
+            'Other stand' => [$seller, '9876570189', $atMidnight, ['stand_id' => $otherStand->id], []],
+            'Other classification' => [$seller, '9876570190', $atMidnight, ['classification' => LeadClassification::Booked], []],
+            'Waiting for a slot' => [$seller, '9876570191', $atMidnight, [], ['date' => null, 'time_slot' => null]],
+        ];
+        foreach ($fixtures as $name => [$owner, $number, $bookedAt, $leadChanges, $driveChanges]) {
+            $lead = $this->lead($owner, $number, $name);
+            $lead->update($leadChanges);
+            $drives[$name] = TestDrive::create([
+                ...[
+                    'lead_id' => $lead->id, 'showroom_id' => $showroom->id,
+                    'date' => '2026-12-20', 'time_slot' => '11:00', 'booked_at' => $bookedAt,
+                ],
+                ...$driveChanges,
+            ]);
+        }
+
+        $matching = $drives['Matching today'];
+        $scope = ['stand_id' => $matching->lead->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'E'];
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', $scope + ['range' => '7d']))->assertOk();
+        $this->assertSame(2, $dashboard->viewData('stats')['test_drives_scheduled']);
+        $scope['from'] = '2026-12-13';
+        foreach ($scope as $field => $value) {
+            $dashboard->assertSee('name="'.$field.'" value="'.$value.'"', false);
+        }
+
+        $this->get(route('admin.leads.index', $scope + ['test_drive_stage' => 'scheduled', 'drive_period' => 1]))
+            ->assertOk()->assertViewHas('leads', fn ($leads) => $leads->total() === 2
+                && $leads->getCollection()->sum('matching_drive_events_count') === 2);
+
+        $this->get(route('admin.test-drives.index', $scope + ['filter' => 'scheduled']))
+            ->assertOk()->assertViewHas('drives', fn ($results) => $results->pluck('id')->all() === [
+                $matching->id, $drives['Matching yesterday']->id,
+            ])->assertSee('name="from" value="2026-12-13"', false);
+        $this->get(route('admin.test-drives.index', $scope + ['filter' => 'scheduled', 'booked_date' => '2026-12-19']))
+            ->assertOk()->assertViewHas('drives', fn ($results) => $results->pluck('id')->all() === [$matching->id]);
+        $this->get(route('admin.test-drives.index', $scope + ['filter' => 'scheduled', 'booked_date' => '2026-12-12']))
+            ->assertOk()->assertViewHas('drives', fn ($results) => $results->total() === 0);
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
@@ -458,6 +554,33 @@ class ManagerRoleTest extends TestCase
                 $this->assertSame([$retail->id], $rows->pluck('id')->all());
             }
         }
+    }
+
+    public function test_todays_leads_drilldown_preserves_all_filters_and_uses_india_midnight(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 19:00:00', 'UTC'));
+        $admin = $this->staff(StaffRole::Admin, '9876570170', 'Dashboard Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570171', 'Assigned Sales');
+        $otherSeller = $this->staff(StaffRole::Salesperson, '9876570172', 'Other Sales');
+        $matching = $this->lead($seller, '9876570173', 'Current India day');
+        $this->lead($seller, '9876570174', 'Previous India day')
+            ->forceFill(['created_at' => CarbonImmutable::parse('2026-12-19 18:29:59', 'UTC')])->save();
+        $this->lead($seller, '9876570175', 'Next India day')
+            ->forceFill(['created_at' => CarbonImmutable::parse('2026-12-20 18:30:00', 'UTC')])->save();
+        $this->lead($otherSeller, '9876570176', 'Other salesperson');
+        $this->lead($seller, '9876570177', 'Other classification')
+            ->update(['classification' => LeadClassification::Booked]);
+        $otherStand = AutoStand::create(['name' => 'Other stand', 'locality' => 'North', 'auto_count' => 10, 'active' => true]);
+        $this->lead($seller, '9876570178', 'Different stand')->update(['stand_id' => $otherStand->id]);
+
+        $filters = ['stand_id' => $matching->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'E'];
+        $drilldown = route('admin.leads.index', $filters + ['from' => '2026-12-20', 'to' => '2026-12-20']);
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', $filters + ['range' => 'all']))
+            ->assertOk()->assertSee($drilldown)->assertSee('Test Drive Booked Date (IST)');
+
+        $this->assertSame(1, $dashboard->viewData('stats')['today_leads']);
+        $this->get($drilldown)->assertOk()
+            ->assertViewHas('leads', fn ($leads) => $leads->pluck('id')->all() === [$matching->id]);
     }
 
     private function staff(StaffRole $role, string $number, string $name, ?int $managerId = null): User

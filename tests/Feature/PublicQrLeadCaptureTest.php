@@ -105,13 +105,16 @@ class PublicQrLeadCaptureTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'lead.captured', 'record_type' => 'leads', 'record_id' => $lead->id]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'consent.granted', 'record_type' => 'consents', 'record_id' => $consent->id]);
 
-        // Salesperson reads own lead via API with consent time (UTC + IST) and masked number.
+        // Only the assigned salesperson can use the consented lead's number from its detail response.
         $this->actingAs($salesperson, 'sanctum')
             ->getJson("/api/v1/leads/{$lead->id}")
             ->assertOk()
-            ->assertJsonPath('data.wa_number', '+91********10')
+            ->assertJsonPath('data.wa_number', $lead->wa_number)
             ->assertJsonPath('data.consent_granted_at', $consent->granted_at->toIso8601String())
             ->assertJsonPath('data.consent_granted_at_ist', DisplayTime::format($consent->granted_at));
+        $this->getJson('/api/v1/leads')
+            ->assertOk()
+            ->assertJsonPath('data.0.wa_number', '+91********10');
 
         // ConsentText becomes immutable once referenced by a consent.
         $consentText = ConsentText::where('version', 'v1')->firstOrFail();

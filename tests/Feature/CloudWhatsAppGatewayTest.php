@@ -96,6 +96,23 @@ class CloudWhatsAppGatewayTest extends TestCase
         $this->assertSame(['id' => 'meta-media-id', 'filename' => 'UDO.pdf'], $requests[3]['document']);
     }
 
+    public function test_only_the_preparatory_upload_is_safe_to_retry_after_a_server_error(): void
+    {
+        Storage::fake('local')->put('catalog/udo.pdf', "%PDF-1.4\n");
+        Http::fake([
+            self::GRAPH_URL.'/media' => Http::sequence()->push([], 503)->push(['id' => 'media-id']),
+            self::GRAPH_URL.'/messages' => Http::response([], 503),
+        ]);
+        $gateway = app(WhatsAppGateway::class);
+        $send = fn () => $gateway->sendDocument('+919876543001', 'local', 'catalog/udo.pdf', 'UDO.pdf');
+        $upload = $send();
+        $this->assertTrue($upload->isTransientFailure());
+        $this->assertFalse($upload->outcomeUncertain);
+        $this->assertSame('media_upload_unconfirmed', $upload->errorCode);
+        $this->assertTrue($send()->outcomeUncertain);
+        Http::assertSentCount(3);
+    }
+
     public function test_sends_session_buttons_and_lists_with_stable_reply_ids(): void
     {
         Http::fake([self::GRAPH_URL.'/messages' => Http::response(['messages' => [['id' => 'wamid.reply']]])]);
