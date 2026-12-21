@@ -96,7 +96,8 @@ class AppSettingsRequest extends FormRequest
                 if (is_array($map)) {
                     $allowed = TemplateRegistry::logicalNames();
                     foreach (array_keys($map) as $key) {
-                        if (! in_array((string) $key, $allowed, true)) {
+                        [$purpose, $locale] = array_pad(explode(':', (string) $key, 2), 2, null);
+                        if (! in_array($purpose, $allowed, true) || ($locale !== null && (! in_array($locale, ['kn', 'ta', 'hi'], true) || $locale !== ($map[$key]['language'] ?? null)))) {
                             $validator->errors()->add('template_map', "Unknown logical template key: {$key}.");
                         }
                     }

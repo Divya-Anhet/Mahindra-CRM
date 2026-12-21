@@ -167,16 +167,18 @@ class OutboundMessageService
     public function resumeApprovedFirstContacts(): void
     {
         foreach ([TemplateRegistry::FIRST_CONTACT => 'qr_code_id', TemplateRegistry::FIRST_CONTACT_REFERRAL => 'referrer_lead_id'] as $name => $source) {
-            $template = $this->templates->resolve($name);
-            if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
-                continue;
+            $languages = Lead::whereNotNull($source)->where('status', LeadStatus::New)->distinct()->pluck('language');
+            foreach ($languages as $language) {
+                $template = $this->templates->resolve($name, $language);
+                if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
+                    continue;
+                }
+                Lead::whereNotNull($source)->where('status', LeadStatus::New)->where('language', $language)
+                    ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
+                    ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
+                        ->where('template_name', $template['name'])->whereNotNull('transition_key'))
+                    ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
             }
-
-            Lead::whereNotNull($source)->where('status', LeadStatus::New)
-                ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
-                ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
-                    ->where('template_name', $template['name'])->whereNotNull('transition_key'))
-                ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
         }
     }
 
@@ -305,13 +307,75 @@ class OutboundMessageService
         );
     }
 
-    public function queueCatalog(Lead $lead, VehicleModel $model, string $transitionKey): ?MessageLog
+    public function resumeMissingCatalogues(): void
     {
-        $asset = CatalogAsset::where('model_id', $model->id)
+        Lead::where('status', LeadStatus::ModelSelected)
+            ->whereHas('messageLogs', fn ($logs) => $logs->where('direction', 'out')
+                ->where('status', 'failed')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->whereIn('error_code', ['no_approved_catalog_asset', 'template_unmapped']))
+            ->whereExists(fn ($assets) => $assets->selectRaw('1')->from('catalog_assets')
+                ->whereColumn('catalog_assets.model_id', 'leads.model_id')
+                ->whereColumn('catalog_assets.language', 'leads.language')
+                ->where('approved', true))
+            ->eachById(fn (Lead $candidate) => $this->resumeCatalogue($candidate->id));
+    }
+
+    private function resumeCatalogue(int $leadId): void
+    {
+        DB::transaction(function () use ($leadId): void {
+            $lead = Lead::lockForUpdate()->find($leadId);
+            if ($lead === null || $lead->status !== LeadStatus::ModelSelected || $this->canSendToLead($lead) !== null) {
+                return;
+            }
+
+            $model = $lead->model;
+            if ($model === null || ! $model->active) {
+                return;
+            }
+
+            $blockingAttempt = $lead->messageLogs()->where('direction', 'out')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->where(fn ($logs) => $logs->whereNotNull('provider_id')
+                    ->orWhere('status', '!=', 'failed')
+                    ->orWhereNotIn('error_code', ['no_approved_catalog_asset', 'template_unmapped'])
+                    ->orWhereNull('error_code'))
+                ->exists();
+            if ($blockingAttempt) {
+                return;
+            }
+
+            $asset = $this->approvedCatalogue($lead, $model);
+            if ($asset === null || (! $this->hasOpenCustomerWindow($lead)
+                && $this->templates->resolve(TemplateRegistry::CATALOG, $lead->language, $asset->file_type) === null)) {
+                return;
+            }
+
+            $lastWindowFailure = $lead->messageLogs()->where('direction', 'out')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->where('status', 'failed')->whereNull('provider_id')
+                ->where('error_code', 'template_unmapped')->whereNotNull('transition_key')
+                ->latest('id')->value('id');
+            $transitionKey = "model_selected:{$lead->id}:{$model->id}";
+            if ($lastWindowFailure !== null) {
+                $transitionKey .= ":retry:{$lastWindowFailure}";
+            }
+            $this->queueCatalogueAsset($lead, $model, $asset, $transitionKey);
+        }, 3);
+    }
+
+    private function approvedCatalogue(Lead $lead, VehicleModel $model): ?CatalogAsset
+    {
+        return CatalogAsset::where('model_id', $model->id)
             ->where('language', $lead->language)
             ->where('approved', true)
-            ->orderByDesc('id')
+            ->latest('id')
             ->first();
+    }
+
+    public function queueCatalog(Lead $lead, VehicleModel $model, string $transitionKey): ?MessageLog
+    {
+        $asset = $this->approvedCatalogue($lead, $model);
 
         if ($asset === null) {
             return MessageLog::create([
@@ -331,6 +395,11 @@ class OutboundMessageService
             ]);
         }
 
+        return $this->queueCatalogueAsset($lead, $model, $asset, $transitionKey);
+    }
+
+    private function queueCatalogueAsset(Lead $lead, VehicleModel $model, CatalogAsset $asset, string $transitionKey): ?MessageLog
+    {
         return $this->queueSend(
             lead: $lead,
             logicalName: TemplateRegistry::CATALOG,
@@ -519,8 +588,7 @@ class OutboundMessageService
     public function resumePurchaseAcknowledgements(): void
     {
         $purpose = TemplateRegistry::PURCHASE_INTEREST_THANKS;
-        if ((! config('udo.whatsapp_documented_journey') && ! config('udo.client_whatsapp_journey'))
-            || $this->templates->resolve($purpose) === null) {
+        if (! config('udo.whatsapp_documented_journey') && ! config('udo.client_whatsapp_journey')) {
             return;
         }
 

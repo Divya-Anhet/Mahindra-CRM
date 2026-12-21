@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -69,7 +72,11 @@ class _StaffScreenState extends State<StaffScreen> {
       }
     } on PlatformException {
       if (mounted) {
-        setState(() => _restoreError = 'Could not restore your saved sign-in.');
+        setState(
+          () => _restoreError = context.tr(
+            'Could not restore your saved sign-in.',
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _restoring = false);
@@ -118,14 +125,16 @@ class _StaffScreenState extends State<StaffScreen> {
     } on PlatformException {
       if (mounted) {
         setState(
-          () => _error = 'Could not save your sign-in securely. Try again.',
+          () => _error = context.tr(
+            'Could not save your sign-in securely. Try again.',
+          ),
         );
       }
     } on UdoApiException catch (error) {
       if (mounted) {
         setState(
           () => _error = error.status == 403
-              ? 'Invalid mobile number or password.'
+              ? context.tr('Invalid mobile number or password.')
               : error.message,
         );
       }
@@ -148,7 +157,9 @@ class _StaffScreenState extends State<StaffScreen> {
     } on PlatformException {
       if (mounted) {
         setState(
-          () => _error = 'Could not remove the saved sign-in from this device.',
+          () => _error = context.tr(
+            'Could not remove the saved sign-in from this device.',
+          ),
         );
       }
     } finally {
@@ -170,7 +181,7 @@ class _StaffScreenState extends State<StaffScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'CAI Mahindra',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
@@ -217,21 +228,26 @@ class _StaffScreenState extends State<StaffScreen> {
       Semantics(
         header: true,
         child: Text(
-          'Sign-in',
+          context.tr('Sign-in'),
           style: Theme.of(context).textTheme.headlineSmall,
         ),
       ),
       const SizedBox(height: UdoTheme.space3),
+      const LanguagePicker(),
+      const SizedBox(height: UdoTheme.space4),
       if (_restoring || _clearingSession)
-        const LinearProgressIndicator(semanticsLabel: 'Checking sign-in')
+        LinearProgressIndicator(semanticsLabel: context.tr('Checking sign-in'))
       else if (_restoreError case final error?) ...[
         UdoNotice(error, isError: true),
-        TextButton(onPressed: _restoreSession, child: const Text('Retry')),
+        TextButton(
+          onPressed: _restoreSession,
+          child: Text(context.tr('Retry')),
+        ),
       ] else if (widget.api.isConfigured) ...[
-        const Text(
+        Text(
           UdoApi.otpSignInEnabled
-              ? 'Use the sign-in code sent to your mobile number.'
-              : 'Sign in with your mobile number and password.',
+              ? context.tr('Use the sign-in code sent to your mobile number.')
+              : context.tr('Sign in with your mobile number and password.'),
           style: TextStyle(color: UdoTheme.muted),
         ),
         const SizedBox(height: UdoTheme.space5),
@@ -241,7 +257,7 @@ class _StaffScreenState extends State<StaffScreen> {
         ],
         _signInForm(),
       ] else
-        const UdoNotice('Sign-in is pending configuration.'),
+        UdoNotice(context.tr('Sign-in is pending configuration.')),
     ];
   }
 
@@ -258,14 +274,16 @@ class _StaffScreenState extends State<StaffScreen> {
               keyboardType: TextInputType.phone,
               autofillHints: const [AutofillHints.username],
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Mobile number',
-                hintText: '10-digit number or +91…',
+              decoration: InputDecoration(
+                labelText: context.tr('Mobile number'),
+                hintText: context.tr('10-digit number or +91…'),
                 prefixIcon: Icon(Icons.phone_outlined),
               ),
               validator: (value) {
                 if (UdoApi.normalizeStaffMobile(value ?? '') == null) {
-                  return 'Enter a 10-digit Indian mobile number or include the country code.';
+                  return context.tr(
+                    'Enter a 10-digit Indian mobile number or include the country code.',
+                  );
                 }
                 return null;
               },
@@ -287,11 +305,13 @@ class _StaffScreenState extends State<StaffScreen> {
                 onFieldSubmitted: (_) => _signIn(),
                 decoration: InputDecoration(
                   labelText: UdoApi.otpSignInEnabled
-                      ? 'Six-digit code'
-                      : 'Password',
+                      ? context.tr('Six-digit code')
+                      : context.tr('Password'),
                   prefixIcon: const Icon(Icons.lock_outline),
                   suffixIcon: IconButton(
-                    tooltip: _showPassword ? 'Hide password' : 'Show password',
+                    tooltip: _showPassword
+                        ? context.tr('Hide password')
+                        : context.tr('Show password'),
                     onPressed: () =>
                         setState(() => _showPassword = !_showPassword),
                     icon: Icon(
@@ -307,10 +327,10 @@ class _StaffScreenState extends State<StaffScreen> {
                     }
                     return RegExp(r'^\d{6}$').hasMatch(value ?? '')
                         ? null
-                        : 'Enter the six-digit code.';
+                        : context.tr('Enter the six-digit code.');
                   }
                   if ((value ?? '').isEmpty) {
-                    return 'Enter your password.';
+                    return context.tr('Enter your password.');
                   }
                   return null;
                 },
@@ -319,18 +339,18 @@ class _StaffScreenState extends State<StaffScreen> {
             FilledButton(
               onPressed: _working ? null : _signIn,
               child: _working
-                  ? const Row(
+                  ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         _BusyIndicator(),
                         SizedBox(width: UdoTheme.space3),
-                        Text('Signing in…'),
+                        Text(context.tr('Signing in…')),
                       ],
                     )
                   : Text(
                       UdoApi.otpSignInEnabled && _codeMobile == null
-                          ? 'Send code'
-                          : 'Sign in',
+                          ? context.tr('Send code')
+                          : context.tr('Sign in'),
                     ),
             ),
             if (UdoApi.otpSignInEnabled && _codeMobile != null)
@@ -341,7 +361,7 @@ class _StaffScreenState extends State<StaffScreen> {
                         _password.clear();
                         _codeMobile = null;
                       }),
-                child: const Text('Request a new code'),
+                child: Text(context.tr('Request a new code')),
               ),
           ],
         ),

@@ -28,6 +28,64 @@ class PublicQrLeadCaptureTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_qr_validation_uses_the_drivers_language_on_the_server(): void
+    {
+        $seller = $this->salesperson('+919222222201');
+        $stand = AutoStand::create(['name' => 'Demo Stand', 'locality' => 'Demo', 'auto_count' => 1, 'active' => true]);
+        $visit = Visit::create(['salesperson_id' => $seller->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
+        $token = app(QrTokenService::class)->issue($visit, $seller)['token'];
+        $url = "/p/q/{$token}/leads";
+        $payload = [
+            'name' => 'Synthetic Driver', 'wa_number' => 'invalid', 'consent' => '1',
+            'submission_key' => Str::uuid()->toString(), 'driver_vehicle_details' => ['driver_age' => 130],
+        ];
+        foreach ([
+            'ta' => ['1 முதல் 125 வரையிலான எண்ணை உள்ளிடவும்.', 'செல்லுபடியாகும் 10 இலக்க இந்திய WhatsApp எண்ணை உள்ளிடவும்.'],
+            'kn' => ['1 ರಿಂದ 125 ವರೆಗಿನ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.', 'ಮಾನ್ಯವಾದ 10 ಅಂಕಿಯ ಭಾರತೀಯ WhatsApp ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.'],
+            'hi' => ['1 से 125 के बीच की संख्या दर्ज करें।', 'मान्य 10 अंकों वाला भारतीय WhatsApp नंबर दर्ज करें।'],
+        ] as $language => [$ageError, $phoneError]) {
+            $errors = $this->postJson($url, $payload + ['language' => $language])->assertUnprocessable()->json('errors');
+            $this->assertSame([$ageError], $errors['driver_vehicle_details.driver_age']);
+            $this->assertSame([$phoneError], $errors['wa_number']);
+        }
+        $this->postJson($url, $payload + ['language' => ['ta']])->assertUnprocessable()
+            ->assertJsonValidationErrors(['language', 'driver_vehicle_details.driver_age'])
+            ->assertJsonPath('errors.wa_number.0', 'Enter a valid 10-digit Indian WhatsApp number.');
+        $this->assertDatabaseEmpty('leads');
+    }
+
+    public function test_qr_capture_requires_the_current_localized_notice_and_preserves_english(): void
+    {
+        Event::fake([LeadCaptured::class]);
+        $command = ['--purpose' => 'Synthetic scope', '--controller' => 'Demo', '--activate' => true];
+        foreach (['en', 'ta'] as $locale) {
+            $this->artisan('udo:consent-text:create', $command + [
+                'version' => "demo-{$locale}-1", '--language' => $locale, '--body' => "Synthetic {$locale} consent notice",
+            ])->assertSuccessful();
+        }
+        $english = ConsentText::where('version', 'demo-en-1')->sole();
+        $tamil = ConsentText::where('version', 'demo-ta-1')->sole();
+        $this->assertTrue($english->active);
+        $seller = $this->salesperson('+919222222201');
+        $stand = AutoStand::create(['name' => 'Demo Stand', 'locality' => 'Demo', 'auto_count' => 1, 'active' => true]);
+        $visit = Visit::create(['salesperson_id' => $seller->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
+        $token = app(QrTokenService::class)->issue($visit, $seller)['token'];
+        $url = "/p/q/{$token}";
+        $this->get($url)->assertOk()->assertSee('Synthetic ta consent notice');
+        $payload = [
+            'name' => 'Synthetic Driver', 'wa_number' => '9876543210',
+            'consent' => '1', 'submission_key' => Str::uuid()->toString(), 'language' => 'ta',
+        ];
+        $this->postJson($url.'/leads', $payload)->assertUnprocessable()->assertJsonValidationErrors('consent');
+        $this->postJson($url.'/leads', $payload + ['consent_text_id' => $english->id])->assertUnprocessable()->assertJsonValidationErrors('consent');
+        Event::assertNotDispatched(LeadCaptured::class);
+        $this->postJson($url.'/leads', $payload + ['consent_text_id' => $tamil->id])->assertCreated();
+        $lead = Lead::where('wa_number', '+919876543210')->sole();
+        $this->assertSame('ta', $lead->language);
+        $this->assertSame($tamil->id, $lead->latestConsent->consent_text_id);
+        $this->assertSame('demo-ta-1', $lead->latestConsent->text_version);
+    }
+
     public function test_public_qr_capture_validates_creates_lead_and_consent_audits_and_dispatches_event(): void
     {
         Event::fake([LeadCaptured::class]);

@@ -4,6 +4,7 @@ import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/main.dart';
 import 'package:cai_mahindra_udo/screens/lead_detail_screen.dart';
 import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
+import 'package:cai_mahindra_udo/screens/notification_screen.dart';
 import 'package:cai_mahindra_udo/screens/qr_display_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_discovery_screen.dart';
@@ -12,6 +13,7 @@ import 'package:cai_mahindra_udo/ui/udo_badges.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:cai_mahindra_udo/ui/udo_time.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -400,12 +402,86 @@ Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  for (final entry in {
+    'ta': 'உள்நுழை',
+    'kn': 'ಲಾಗಿನ್ ಮಾಡಿ',
+    'hi': 'लॉग इन करें',
+  }.entries) {
+    testWidgets('restores ${entry.key} independently of the account', (
+      tester,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues({'udo.appLanguage': entry.key});
+      await tester.pumpWidget(UdoApp(api: FakeUdoApi()));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'profile changes only the staff language and retains the session',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      await tester.tap(find.byTooltip('Profile'));
+      await tester.pumpAndSettle();
+      final picker = find.widgetWithText(
+        DropdownButtonFormField<String>,
+        'Language',
+      );
+      await tester.ensureVisible(picker);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('தமிழ்').last);
+      await tester.pumpAndSettle();
+      expect(find.text('வெளியேறு'), findsOneWidget);
+      expect(
+        await const FlutterSecureStorage().read(key: 'udo.appLanguage'),
+        'ta',
+      );
+      expect(api.submittedLead, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('translates classification and phone follow-up in lead detail', (
+    tester,
+  ) async {
+    final lead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Example Driver',
+      'classification_label': 'Booked',
+      'phone_follow_up_status': 'no_answer',
+    });
+    final api = FakeUdoApi()..updatedLead = lead;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ta'),
+        supportedLocales: const [Locale('en'), Locale('ta')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: LeadDetailScreen(
+          api: api,
+          token: 'test-token',
+          lead: lead,
+          staffId: 4,
+          pollInterval: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('முன்பதிவு'), findsOneWidget);
+    expect(find.text('பதில் இல்லை'), findsOneWidget);
+    expect(find.text('Booked'), findsNothing);
+    expect(find.text('no answer'), findsNothing);
+  });
+
   testWidgets('edits an owned phone follow-up without unmasking its number', (
     tester,
   ) async {
     final lead = LeadRecord.fromJson({
       'id': 99,
       'name': 'Phone follow-up driver',
+      'language': 'hi',
       'wa_number': '+91********06',
       'source': 'manual',
       'stand_id': 81,
@@ -448,6 +524,7 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.submittedLeadId, 99);
+    expect(api.submittedLead?['language'], 'hi');
     expect(api.submittedLead?['phone_follow_up_status'], 'contacted');
     expect(api.submittedLead, isNot(contains('stand_id')));
     expect(api.submittedLead, isNot(contains('wa_number')));
@@ -1838,6 +1915,138 @@ void main() {
       );
     }
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('localizes booking and callback subjects from the inbox API', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..notifications = const [
+        StaffNotification(
+          id: 1,
+          leadId: 99,
+          type: "test_drive_scheduled",
+          subject: "Test drive booked",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 2,
+          leadId: 99,
+          type: "chat_sales",
+          subject: "Customer asked to speak to Sales",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 3,
+          leadId: 99,
+          type: "service_callback",
+          subject: "Service callback requested via WhatsApp",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 4,
+          leadId: 99,
+          type: "service_callback",
+          subject: "Service callback requested via website",
+          createdAt: null,
+          isRead: false,
+        ),
+      ];
+    const subjects = {
+      "ta": [
+        "சோதனை ஓட்டம் முன்பதிவு செய்யப்பட்டது",
+        "வாடிக்கையாளர் விற்பனைக் குழுவுடன் பேசக் கேட்டுள்ளார்",
+        "WhatsApp மூலம் சேவை அழைப்புக் கோரிக்கை",
+        "இணையதளம் மூலம் சேவை அழைப்புக் கோரிக்கை",
+      ],
+      "kn": [
+        "ಟೆಸ್ಟ್ ಡ್ರೈವ್ ಬುಕ್ ಮಾಡಲಾಗಿದೆ",
+        "ಗ್ರಾಹಕರು ಮಾರಾಟ ತಂಡದೊಂದಿಗೆ ಮಾತನಾಡಲು ಕೇಳಿದ್ದಾರೆ",
+        "WhatsApp ಮೂಲಕ ಸೇವಾ ಮರುಕರೆ ಕೋರಿಕೆ",
+        "ವೆಬ್‌ಸೈಟ್ ಮೂಲಕ ಸೇವಾ ಮರುಕರೆ ಕೋರಿಕೆ",
+      ],
+      "hi": [
+        "टेस्ट ड्राइव बुक हो गई",
+        "ग्राहक बिक्री टीम से बात करना चाहता है",
+        "WhatsApp से सेवा कॉलबैक का अनुरोध",
+        "वेबसाइट से सेवा कॉलबैक का अनुरोध",
+      ],
+    };
+    for (final entry in subjects.entries) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(entry.key),
+          supportedLocales: const [
+            Locale('en'),
+            Locale('ta'),
+            Locale('kn'),
+            Locale('hi'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: NotificationScreen(api: api, token: 'test-token'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final subject in entry.value) {
+        expect(find.text(subject), findsOneWidget);
+      }
+      expect(find.text('Test drive booked'), findsNothing);
+    }
+  });
+
+  testWidgets('localizes assigned and pending follow-up notifications', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..notifications = const [
+        StaffNotification(
+          id: 1,
+          leadId: 99,
+          type: 'task_assigned',
+          subject: 'New follow-up task assigned',
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 2,
+          leadId: 99,
+          type: 'task_d1',
+          subject: 'D+1 follow-up is pending',
+          createdAt: null,
+          isRead: false,
+        ),
+      ];
+    const subjects = {
+      'en': ['New follow-up task assigned', 'D+1 follow-up is pending'],
+      'ta': [
+        'புதிய தொடர் தொடர்புப் பணி ஒதுக்கப்பட்டது',
+        'அடுத்த நாள் தொடர் தொடர்பு நிலுவையில் உள்ளது',
+      ],
+      'kn': ['ಹೊಸ ಅನುಸರಣಾ ಕೆಲಸವನ್ನು ನಿಯೋಜಿಸಲಾಗಿದೆ', 'ಮರುದಿನದ ಅನುಸರಣೆ ಬಾಕಿ ಇದೆ'],
+      'hi': ['नया फ़ॉलो-अप कार्य सौंपा गया है', 'अगले दिन का फ़ॉलो-अप बाकी है'],
+    };
+    for (final entry in subjects.entries) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(entry.key),
+          supportedLocales: const [
+            Locale('en'),
+            Locale('ta'),
+            Locale('kn'),
+            Locale('hi'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: NotificationScreen(api: api, token: 'test-token'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final subject in entry.value) {
+        expect(find.text(subject), findsOneWidget);
+      }
+    }
   });
 
   testWidgets('shows unread alerts and opens the related lead', (tester) async {

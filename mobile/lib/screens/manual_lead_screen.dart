@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../ui/language.dart';
+
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
@@ -30,6 +32,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   final _form = GlobalKey<FormState>();
   final _details = <String, dynamic>{};
   late final String _submissionKey = _newSubmissionKey();
+  late String _language = widget.lead?.language ?? 'en';
   late String _name = widget.lead?.name ?? '';
   late String _mobile = widget.lead?.waNumber ?? '';
   late String? _location = widget.lead?.locationDescription;
@@ -121,7 +124,9 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
     if (!mounted || normalized != _lastCheckedPlate) return;
     setState(() {
       _duplicatePlateWarning = duplicate
-          ? 'Note: This registration number already appears on an existing enquiry. You can still save if another driver uses this vehicle.'
+          ? context.tr(
+              'Note: This registration number already appears on an existing enquiry. You can still save if another driver uses this vehicle.',
+            )
           : null;
     });
   }
@@ -146,6 +151,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
     try {
       final lead = await widget.api.saveManualLead(widget.token, {
         'name': _name,
+        'language': _language,
         if (widget.lead == null) ...{
           'wa_number': _mobile,
           'submission_key': _submissionKey,
@@ -168,14 +174,14 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
   Widget _field(String field, String label, {bool number = false}) {
     return TextFormField(
       initialValue: _details[field]?.toString(),
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(labelText: context.tr(label)),
       keyboardType: number ? TextInputType.number : TextInputType.text,
       textInputAction: TextInputAction.next,
       validator: (value) {
         if (!number || value == null || value.trim().isEmpty) return null;
         final age = int.tryParse(value.trim());
         return age == null || age < (field == 'driver_age' ? 1 : 0) || age > 125
-            ? 'Enter a valid age.'
+            ? context.tr('Enter a valid age.')
             : null;
       },
       onSaved: (value) {
@@ -192,11 +198,17 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
     return DropdownButtonFormField<String>(
       initialValue: _details[field] as String? ?? '',
       isExpanded: true,
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(labelText: context.tr(label)),
       items: [
-        const DropdownMenuItem(value: '', child: Text('Select an option')),
+        DropdownMenuItem(
+          value: '',
+          child: Text(context.tr('Select an option')),
+        ),
         for (final option in options.entries)
-          DropdownMenuItem(value: option.key, child: Text(option.value)),
+          DropdownMenuItem(
+            value: option.key,
+            child: Text(context.tr(option.value)),
+          ),
       ],
       onChanged: (value) => _details[field] = value == '' ? null : value,
     );
@@ -204,7 +216,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
 
   Widget _brandField() {
     if (widget.vehicleBrands.isEmpty) {
-      return _field('brand', 'Current vehicle brand');
+      return _field('brand', context.tr('Current vehicle brand'));
     }
 
     return Column(
@@ -214,14 +226,19 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         DropdownButtonFormField<String>(
           initialValue: _selectedBrandChoice,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Current vehicle brand'),
+          decoration: InputDecoration(
+            labelText: context.tr('Current vehicle brand'),
+          ),
           items: [
-            const DropdownMenuItem(value: '', child: Text('Select a brand')),
+            DropdownMenuItem(
+              value: '',
+              child: Text(context.tr('Select a brand')),
+            ),
             for (final brand in widget.vehicleBrands)
               DropdownMenuItem(value: brand, child: Text(brand)),
-            const DropdownMenuItem(
+            DropdownMenuItem(
               value: _otherBrandValue,
-              child: Text('Other (specify)'),
+              child: Text(context.tr('Other (specify)')),
             ),
           ],
           onChanged: (value) {
@@ -247,8 +264,8 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         if (_selectedBrandChoice == _otherBrandValue)
           TextFormField(
             initialValue: _otherBrandText,
-            decoration: const InputDecoration(
-              labelText: 'Specify vehicle brand',
+            decoration: InputDecoration(
+              labelText: context.tr('Specify vehicle brand'),
               counterText: '',
             ),
             maxLength: 100,
@@ -303,11 +320,15 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
       for (final stand in widget.stands) stand.id: stand.name,
       if (_standId != null &&
           !widget.stands.any((stand) => stand.id == _standId))
-        _standId!: widget.lead?.standName ?? 'Selected auto stand',
+        _standId!: widget.lead?.standName ?? context.tr('Selected auto stand'),
     };
 
     return Scaffold(
-      appBar: AppBar(title: Text(edit ? 'Edit phone lead' : 'Add manual lead')),
+      appBar: AppBar(
+        title: Text(
+          edit ? context.tr('Edit phone lead') : context.tr('Add manual lead'),
+        ),
+      ),
       body: SafeArea(
         child: Form(
           key: _form,
@@ -321,55 +342,65 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                   spacing: UdoTheme.space5,
                   children: [
                     _section(
-                      'Driver details',
+                      context.tr('Driver details'),
                       [
+                        LanguagePicker(
+                          value: _language,
+                          onChanged: (value) => _language = value,
+                        ),
                         TextFormField(
                           initialValue: _name,
-                          decoration: const InputDecoration(
-                            labelText: 'Driver name',
+                          decoration: InputDecoration(
+                            labelText: context.tr('Driver name'),
                             counterText: '',
                           ),
                           maxLength: 150,
                           textInputAction: TextInputAction.next,
                           validator: (value) => (value ?? '').trim().isEmpty
-                              ? 'Enter the driver name.'
+                              ? context.tr('Enter the driver name.')
                               : null,
                           onSaved: (value) => _name = value!.trim(),
                         ),
                         TextFormField(
                           initialValue: _mobile,
-                          decoration: const InputDecoration(
-                            labelText: 'Mobile number',
+                          decoration: InputDecoration(
+                            labelText: context.tr('Mobile number'),
                           ),
                           keyboardType: TextInputType.phone,
                           textInputAction: TextInputAction.next,
                           readOnly: edit,
                           validator: (value) =>
                               !edit && (value ?? '').trim().isEmpty
-                              ? 'Enter the mobile number.'
+                              ? context.tr('Enter the mobile number.')
                               : null,
                           onSaved: edit
                               ? null
                               : (value) => _mobile = value!.trim(),
                         ),
-                        _field('driver_age', 'Driver age', number: true),
+                        _field(
+                          'driver_age',
+                          context.tr('Driver age'),
+                          number: true,
+                        ),
                         _choice('owner_or_driver'),
                       ],
                       description: edit
-                          ? 'Driver name is required.'
-                          : 'Driver name and mobile number are required.',
+                          ? context.tr('Driver name is required.')
+                          : context.tr(
+                              'Driver name and mobile number are required.',
+                            ),
                     ),
-                    _section('Location', [
+                    _section(context.tr('Location'), [
                       DropdownButtonFormField<int>(
                         initialValue: _standId ?? 0,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Auto stand',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Auto stand'),
                         ),
                         items: [
-                          const DropdownMenuItem(
+                          DropdownMenuItem(
                             value: 0,
-                            child: Text('Unassigned'),
+                            child: Text(context.tr('Unassigned')),
                           ),
                           for (final stand in standOptions.entries)
                             DropdownMenuItem(
@@ -386,8 +417,8 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                       ),
                       TextFormField(
                         initialValue: _location,
-                        decoration: const InputDecoration(
-                          labelText: 'Location description',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Location description'),
                           counterText: '',
                         ),
                         maxLength: 255,
@@ -395,7 +426,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                         onSaved: (value) => _location = value,
                       ),
                     ]),
-                    _section('Existing vehicle', [
+                    _section(context.tr('Existing vehicle'), [
                       Focus(
                         onFocusChange: (hasFocus) {
                           if (!hasFocus) {
@@ -408,8 +439,10 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                         child: TextFormField(
                           initialValue: _details['registration_number']
                               ?.toString(),
-                          decoration: const InputDecoration(
-                            labelText: 'Vehicle registration number',
+                          decoration: InputDecoration(
+                            labelText: context.tr(
+                              'Vehicle registration number',
+                            ),
                           ),
                           textInputAction: TextInputAction.next,
                           onChanged: (value) =>
@@ -427,37 +460,37 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                       _brandField(),
                       _field(
                         'vehicle_age',
-                        'Existing vehicle age (years)',
+                        context.tr('Existing vehicle age (years)'),
                         number: true,
                       ),
                       _choice('fuel_type'),
                       _choice('usage'),
                       _choice('condition'),
                     ]),
-                    _section('Purchase preferences', [
+                    _section(context.tr('Purchase preferences'), [
                       _choice('purchase_preference'),
                       _choice('payment_preference'),
                     ]),
                     if (edit)
-                      _section('Follow-up', [
+                      _section(context.tr('Follow-up'), [
                         DropdownButtonFormField<String>(
                           initialValue: _followUp,
                           isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Phone follow-up',
+                          decoration: InputDecoration(
+                            labelText: context.tr('Phone follow-up'),
                           ),
-                          items: const [
+                          items: [
                             DropdownMenuItem(
                               value: 'pending',
-                              child: Text('Pending'),
+                              child: Text(context.tr('Pending')),
                             ),
                             DropdownMenuItem(
                               value: 'contacted',
-                              child: Text('Contacted'),
+                              child: Text(context.tr('Contacted')),
                             ),
                             DropdownMenuItem(
                               value: 'no_answer',
-                              child: Text('No answer'),
+                              child: Text(context.tr('No answer')),
                             ),
                           ],
                           onChanged: (value) => _followUp = value ?? 'pending',
@@ -466,7 +499,11 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                     if (_error != null) UdoNotice(_error!, isError: true),
                     FilledButton(
                       onPressed: _saving ? null : _save,
-                      child: Text(_saving ? 'Saving…' : 'Save lead'),
+                      child: Text(
+                        _saving
+                            ? context.tr('Saving…')
+                            : context.tr('Save lead'),
+                      ),
                     ),
                   ],
                 ),

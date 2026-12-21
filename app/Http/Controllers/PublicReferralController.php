@@ -18,7 +18,9 @@ class PublicReferralController extends Controller
         if (! $request->hasValidSignature(false) || ! $referrals->canRefer($referrer)) {
             return response()->view('public.referral-result', ['success' => false, 'message' => 'This referral link is no longer active.'], 410);
         }
-        $consent = $capture->activeConsentText();
+        $consentNotices = $capture->publicConsentNotices();
+        $locale = old('language', 'en');
+        $consent = (is_string($locale) ? $consentNotices[$locale] ?? null : null) ?? $consentNotices['en'] ?? null;
         if ($consent === null) {
             return response()->view('public.referral-result', ['success' => false, 'message' => 'Referral capture is temporarily unavailable.'], 503);
         }
@@ -26,6 +28,7 @@ class PublicReferralController extends Controller
         return view('public.referral-form', [
             'firstName' => Str::before(trim($referrer->name), ' '),
             'consentText' => $consent,
+            'consentNotices' => $consentNotices,
             'submissionKey' => (string) Str::uuid(),
             'formAction' => $request->getRequestUri(),
         ]);
@@ -41,12 +44,16 @@ class PublicReferralController extends Controller
         if ($number === null) {
             throw ValidationException::withMessages(['wa_number' => 'Enter a valid Indian WhatsApp mobile number.']);
         }
-        $consent = $capture->activeConsentText();
+        $validateOnly = $request->header('X-UDO-Referral-Check') === '1';
+        $consent = $capture->activeConsentText($payload['language'] ?? 'en');
         if ($consent === null || $consent->id !== (int) $payload['consent_text_id']) {
-            return response()->view('public.referral-result', ['success' => false, 'message' => 'The consent wording changed. Open your original referral link again.'], 409);
+            $message = 'The consent wording changed. Open your original referral link again.';
+
+            return $validateOnly
+                ? response()->json(['message' => $message], 409)
+                : response()->view('public.referral-result', ['success' => false, 'message' => $message], 409);
         }
 
-        $validateOnly = $request->header('X-UDO-Referral-Check') === '1';
         $outcome = $referrals->capture(
             $referrer,
             $consent,
@@ -54,6 +61,7 @@ class PublicReferralController extends Controller
             trim($payload['name']),
             $payload['submission_key'],
             validateOnly: $validateOnly,
+            language: $payload['language'] ?? 'en',
         );
 
         if ($validateOnly) {

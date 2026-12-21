@@ -223,11 +223,26 @@ class WhatsAppJourney
             $this->offerReferral($lead);
         }
 
-        if ($this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null) {
-            $finance = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
-            if ($this->needsRetry($finance)) {
-                $this->outbound->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE, retryAfter: $finance);
-            }
+        $this->queueFinanceIfReady($lead);
+    }
+
+    public function queueFinanceIfReady(Lead $lead): void
+    {
+        $requested = $this->decision($lead, 'test_drive_response');
+        if ($requested === null || $this->decision($lead, 'finance_assistance') !== null) {
+            return;
+        }
+
+        // A slot selection is itself an inbound message. Recovery must wait for
+        // the confirmation to be accepted, just like the original request.
+        if ($requested && config('udo.slot_strategy') === 'driver_picked'
+            && in_array($lead->status, [LeadStatus::CatalogSent, LeadStatus::TestDriveRequested], true)) {
+            return;
+        }
+
+        $finance = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+        if ($this->needsRetry($finance)) {
+            $this->outbound->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE, retryAfter: $finance);
         }
     }
 
@@ -274,8 +289,7 @@ class WhatsAppJourney
                         match ($purpose) {
                             TemplateRegistry::PURCHASE_INTEREST, TemplateRegistry::TEST_DRIVE_QUESTION => $lead->status === LeadStatus::CatalogSent
                                 ? $this->readyForTestDriveAnswer($lead) : null,
-                            TemplateRegistry::FINANCE_ASSISTANCE => $this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null
-                                ? $this->outbound->queueJourneyMessage($lead, $purpose, retryAfter: $attempt) : null,
+                            TemplateRegistry::FINANCE_ASSISTANCE => $this->queueFinanceIfReady($lead),
                             TemplateRegistry::DECLINE_THANKS => $this->declinedAny($lead)
                                 ? $this->offerReferral($lead) : null,
                             TemplateRegistry::TEST_DRIVE_FEEDBACK => $this->retryFeedback($lead, $attempt),

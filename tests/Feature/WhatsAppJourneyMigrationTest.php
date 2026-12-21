@@ -137,7 +137,7 @@ class WhatsAppJourneyMigrationTest extends TestCase
         $lead->forceFill(['test_drive_response' => false])->save();
         try {
             try {
-                Artisan::call('migrate:rollback', ['--step' => 4]);
+                Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000400_scope_whatsapp_journey_to_consent')]);
                 $this->fail('Rollback must preserve the original-consent response.');
             } catch (\RuntimeException $e) {
                 $this->assertStringContainsString('test_drive_response', $e->getMessage());

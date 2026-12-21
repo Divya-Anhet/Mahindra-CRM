@@ -42,7 +42,9 @@ class PublicQrLeadController extends Controller
             return response()->view('public.qr-invalid', [], 410);
         }
 
-        $consentText = $capture->activeConsentText();
+        $consentNotices = $capture->publicConsentNotices();
+        $locale = old('language', 'en');
+        $consentText = (is_string($locale) ? $consentNotices[$locale] ?? null : null) ?? $consentNotices['en'] ?? null;
         if ($consentText === null) {
             return response()->view('public.qr-unavailable', [], 503);
         }
@@ -60,6 +62,7 @@ class PublicQrLeadController extends Controller
                 ? AutoStand::where('active', true)->orderBy('name')->orderBy('id')->get(['id', 'name', 'locality'])
                 : collect(),
             'consentText' => $consentText,
+            'consentNotices' => $consentNotices,
             'submissionKey' => (string) Str::uuid(),
             'lookupProvider' => $lookupProvider,
         ]);

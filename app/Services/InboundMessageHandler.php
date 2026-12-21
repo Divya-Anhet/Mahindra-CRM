@@ -9,6 +9,7 @@ use App\Models\MessageLog;
 use App\Models\TestDriveSlot;
 use App\Models\VehicleModel;
 use App\Support\MobileNumber;
+use App\Support\UdoLanguage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
@@ -225,8 +226,8 @@ class InboundMessageHandler
                 if ($lockedLead->status === LeadStatus::CatalogSent) {
                     $decision = match ($type) {
                         'text' => match (strtolower(trim((string) ($payload['text'] ?? '')))) {
-                            'yes', 'y' => 'yes',
-                            'no', 'n' => 'no',
+                            'yes', 'y', UdoLanguage::text($lockedLead->language, 'Yes') => 'yes',
+                            'no', 'n', UdoLanguage::text($lockedLead->language, 'No') => 'no',
                             default => null,
                         },
                         'interactive', 'button' => match ($payload['button_id'] ?? null) {
@@ -243,7 +244,7 @@ class InboundMessageHandler
                     if ($decision !== null) {
                         if ($journey !== null) {
                             $journey->recordDecision($lockedLead, 'test_drive_response', $decision === 'yes');
-                            $this->outbound->queueJourneyMessage($lockedLead, TemplateRegistry::FINANCE_ASSISTANCE);
+                            $journey->queueFinanceIfReady($lockedLead);
                         } elseif (config('udo.client_whatsapp_journey')) {
                             app(WhatsAppJourney::class)->storeConsentScopedDecision($lockedLead, 'test_drive_response', $decision === 'yes');
                         }
@@ -264,7 +265,9 @@ class InboundMessageHandler
                             }
                             $notifications->notifyFollowUp($lockedLead, $recipient,
                                 'test_drive_requested', 'Customer confirmed test-drive interest', 'test_drive_requested:drive:'.$drive->id);
-                            $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
+                            if (config('udo.slot_strategy') !== 'driver_picked') {
+                                $this->outbound->queueCustomerTemplate($lockedLead, 'finance_question', 'drive:'.$drive->id);
+                            }
                         }
                         if ($drive->showroom_id === null) {
                             match (config('udo.slot_strategy')) {

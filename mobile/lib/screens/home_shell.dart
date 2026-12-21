@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../ui/language.dart';
+
 import '../api/udo_api.dart';
 import '../services/staff_push.dart';
 import '../ui/lead_contact_actions.dart';
@@ -96,6 +98,12 @@ class _HomeShellState extends State<HomeShell> {
         }
       });
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _push.updateLanguage(Localizations.localeOf(context).languageCode);
   }
 
   @override
@@ -209,7 +217,7 @@ class _HomeShellState extends State<HomeShell> {
     );
     if (!mounted || lead == null) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Lead saved.')));
+        .showSnackBar(SnackBar(content: Text(context.tr('Lead saved.'))));
     _showLeads();
     unawaited(_loadDashboard(silent: true));
   }
@@ -242,7 +250,7 @@ class _HomeShellState extends State<HomeShell> {
   void _showDashboardActionError(UdoApiException error) {
     _handleApiError(error, (message) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+          .showSnackBar(SnackBar(content: Text(context.tr(message))));
     });
   }
 
@@ -360,33 +368,33 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final destinations = const [
+    final destinations = [
       NavigationDestination(
         icon: Icon(Icons.dashboard_outlined),
         selectedIcon: Icon(Icons.dashboard),
-        label: 'Dashboard',
+        label: context.tr('Dashboard'),
       ),
       NavigationDestination(
         icon: Icon(Icons.history_outlined),
         selectedIcon: Icon(Icons.history),
-        label: 'Visits',
+        label: context.tr('Visits'),
       ),
       NavigationDestination(
         icon: Icon(Icons.people_outline),
         selectedIcon: Icon(Icons.people),
-        label: 'My leads',
+        label: context.tr('My leads'),
       ),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'CAI Mahindra',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
           IconButton(
-            tooltip: 'Notifications',
+            tooltip: context.tr('Notifications'),
             icon: Badge(
               isLabelVisible: _unreadNotifications > 0,
               label: Text(
@@ -426,7 +434,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
           IconButton(
-            tooltip: 'Profile',
+            tooltip: context.tr('Profile'),
             icon: const Icon(Icons.account_circle_outlined),
             onPressed: _openProfile,
           ),
@@ -465,9 +473,9 @@ class _HomeShellState extends State<HomeShell> {
 
   String _greetingText() {
     final hour = indiaWallTime(DateTime.now()).hour;
-    if (hour < 12) return 'Good Morning,';
-    if (hour < 17) return 'Good Afternoon,';
-    return 'Good Evening,';
+    if (hour < 12) return context.tr('Good Morning,');
+    if (hour < 17) return context.tr('Good Afternoon,');
+    return context.tr('Good Evening,');
   }
 
   Widget _buildDashboardTab() {
@@ -484,8 +492,8 @@ class _HomeShellState extends State<HomeShell> {
             title: widget.session.name,
             eyebrow: _greetingText(),
             subtitle: widget.session.role == 'admin'
-                ? 'Admin / Manager'
-                : 'Sales Executive',
+                ? context.tr('Admin / Manager')
+                : context.tr('Sales Executive'),
           ),
           const SizedBox(height: UdoTheme.space3),
           Card(
@@ -501,8 +509,8 @@ class _HomeShellState extends State<HomeShell> {
                       key: ValueKey(_selectedDashboardStandId),
                       initialValue: _selectedDashboardStandId,
                       isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Select Auto Stand',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Select Auto Stand'),
                         prefixIcon: Icon(
                           Icons.location_on_outlined,
                           color: Color(0xff1d72f3),
@@ -513,9 +521,9 @@ class _HomeShellState extends State<HomeShell> {
                         contentPadding: EdgeInsets.symmetric(vertical: 8),
                       ),
                       items: [
-                        const DropdownMenuItem<int?>(
+                        DropdownMenuItem<int?>(
                           value: null,
-                          child: Text('All Auto Stands'),
+                          child: Text(context.tr('All Auto Stands')),
                         ),
                         for (final s in stands)
                           DropdownMenuItem<int?>(
@@ -533,7 +541,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Browse stands',
+                    tooltip: context.tr('Browse stands'),
                     onPressed: _browseStands,
                     icon: const Icon(Icons.search),
                   ),
@@ -547,7 +555,7 @@ class _HomeShellState extends State<HomeShell> {
               child: TextButton.icon(
                 onPressed: _openingStand ? null : _openDashboardStand,
                 icon: const Icon(Icons.storefront_outlined),
-                label: const Text('View stand details'),
+                label: Text(context.tr('View stand details')),
               ),
             ),
           const SizedBox(height: UdoTheme.space3),
@@ -567,20 +575,20 @@ class _HomeShellState extends State<HomeShell> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      dash?.todayLabel ?? 'Today',
+                      dash?.todayLabel ?? context.tr('Today'),
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
                   if (dash != null && dash.updatedAtIst.isNotEmpty)
                     Text(
-                      'Updated ${dash.updatedAtIst}',
+                      '${context.tr('Updated')} ${dash.updatedAtIst}',
                       style: const TextStyle(
                         fontSize: 12,
                         color: UdoTheme.muted,
                       ),
                     ),
                   IconButton(
-                    tooltip: 'Refresh dashboard',
+                    tooltip: context.tr('Refresh dashboard'),
                     onPressed: _dashboardLoading
                         ? null
                         : () => _loadDashboard(),
@@ -606,7 +614,7 @@ class _HomeShellState extends State<HomeShell> {
                     borderRadius: BorderRadius.circular(UdoTheme.radius),
                     onTap: () => _showLeads(standId: selectedStandId),
                     child: _DashKpiCard(
-                      label: 'Total Leads',
+                      label: context.tr('Total Leads'),
                       value: '${dash.totalLeads}',
                       icon: Icons.groups_outlined,
                       bg: const Color(0xffeef5ff),
@@ -623,7 +631,7 @@ class _HomeShellState extends State<HomeShell> {
                       dashboardFilter: 'today',
                     ),
                     child: _DashKpiCard(
-                      label: "Today's Leads",
+                      label: context.tr("Today's Leads"),
                       value: '${dash.todayLeads}',
                       icon: Icons.event_available_outlined,
                       bg: const Color(0xffecfbf1),
@@ -644,7 +652,7 @@ class _HomeShellState extends State<HomeShell> {
                       dashboardFilter: 'today_drives',
                     ),
                     child: _DashKpiCard(
-                      label: 'Booked Test Drive (Today)',
+                      label: context.tr('Booked Test Drive (Today)'),
                       value: '${dash.todayTestDrives}',
                       icon: Icons.directions_car_outlined,
                       bg: const Color(0xfff5efff),
@@ -661,7 +669,7 @@ class _HomeShellState extends State<HomeShell> {
                       dashboardFilter: 'upcoming_drives',
                     ),
                     child: _DashKpiCard(
-                      label: 'Next Booked',
+                      label: context.tr('Next Booked'),
                       value: '${dash.upcomingTestDrives}',
                       icon: Icons.schedule_outlined,
                       bg: const Color(0xfffff5e8),
@@ -679,7 +687,7 @@ class _HomeShellState extends State<HomeShell> {
                 dashboardFilter: 'referrals',
               ),
               child: _DashKpiCard(
-                label: 'Total Referrals',
+                label: context.tr('Total Referrals'),
                 value: '${dash.totalReferrals}',
                 icon: Icons.group_add_outlined,
                 bg: const Color(0xfffff0f4),
@@ -692,7 +700,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
             const SizedBox(height: UdoTheme.space5),
             Text(
-              'Quick Actions',
+              context.tr('Quick Actions'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: UdoTheme.space3),
@@ -733,7 +741,9 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                         icon: const Icon(Icons.qr_code_2),
                         label: Text(
-                          _openingQr ? 'Opening QR...' : 'Show QR Code',
+                          _openingQr
+                              ? context.tr('Opening QR...')
+                              : context.tr('Show QR Code'),
                         ),
                       ),
                     ),
@@ -743,7 +753,7 @@ class _HomeShellState extends State<HomeShell> {
                         onPressed: () => _showLeads(standId: selectedStandId),
                         style: secondaryStyle,
                         icon: const Icon(Icons.people_outline),
-                        label: const Text('My Leads'),
+                        label: Text(context.tr('My Leads')),
                       ),
                     ),
                     SizedBox(
@@ -752,7 +762,7 @@ class _HomeShellState extends State<HomeShell> {
                         onPressed: _addManualLead,
                         style: secondaryStyle,
                         icon: const Icon(Icons.person_add_alt),
-                        label: const Text('Add manual lead'),
+                        label: Text(context.tr('Add manual lead')),
                       ),
                     ),
                     SizedBox(
@@ -761,7 +771,7 @@ class _HomeShellState extends State<HomeShell> {
                         onPressed: _openTasks,
                         style: secondaryStyle,
                         icon: const Icon(Icons.task_alt),
-                        label: const Text('Tasks'),
+                        label: Text(context.tr('Tasks')),
                       ),
                     ),
                   ],
@@ -770,7 +780,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
             const SizedBox(height: UdoTheme.space5),
             Text(
-              "Today's Activity",
+              context.tr("Today's Activity"),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: UdoTheme.space2),
@@ -786,7 +796,7 @@ class _HomeShellState extends State<HomeShell> {
                       Icons.check_circle_outline,
                       color: Color(0xff16a34a),
                     ),
-                    title: const Text('Leads Added'),
+                    title: Text(context.tr('Leads Added')),
                     trailing: Text(
                       '${dash.todayLeads}',
                       style: const TextStyle(
@@ -805,7 +815,7 @@ class _HomeShellState extends State<HomeShell> {
                       Icons.directions_car_outlined,
                       color: Color(0xff1d72f3),
                     ),
-                    title: const Text('Test Drives Booked'),
+                    title: Text(context.tr('Test Drives Booked')),
                     trailing: Text(
                       '${dash.todayTestDrives}',
                       style: const TextStyle(
@@ -824,7 +834,7 @@ class _HomeShellState extends State<HomeShell> {
                       Icons.event_note_outlined,
                       color: Color(0xff7c3aed),
                     ),
-                    title: const Text('Next Bookings'),
+                    title: Text(context.tr('Next Bookings')),
                     trailing: Text(
                       '${dash.upcomingTestDrives}',
                       style: const TextStyle(
@@ -843,10 +853,10 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   String _dashboardFilterLabel(String filter) => switch (filter) {
-    'today' => "Today's leads",
-    'today_drives' => 'Booked test drive (today)',
-    'upcoming_drives' => 'Next booked',
-    'referrals' => 'Referrals',
+    'today' => context.tr("Today's leads"),
+    'today_drives' => context.tr('Booked test drive (today)'),
+    'upcoming_drives' => context.tr('Next booked'),
+    'referrals' => context.tr('Referrals'),
     _ => filter,
   };
 
@@ -856,7 +866,7 @@ class _HomeShellState extends State<HomeShell> {
       child: ListView(
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
-          const _DashboardHeader(title: 'Visits', icon: Icons.history),
+          _DashboardHeader(title: context.tr('Visits'), icon: Icons.history),
           const SizedBox(height: UdoTheme.space3),
           _StandFilter(
             selectedStandId: _visitStandId,
@@ -878,11 +888,15 @@ class _HomeShellState extends State<HomeShell> {
             EmptyStateCard(
               icon: Icons.history_outlined,
               title: _visitStandId == null
-                  ? 'No visits yet'
-                  : 'No matching visits',
+                  ? context.tr('No visits yet')
+                  : context.tr('No matching visits'),
               message: _visitStandId == null
-                  ? 'Select an auto stand on the dashboard to check in.'
-                  : 'Select another auto stand or choose All Auto Stands.',
+                  ? context.tr(
+                      'Select an auto stand on the dashboard to check in.',
+                    )
+                  : context.tr(
+                      'Select another auto stand or choose All Auto Stands.',
+                    ),
             )
           else
             for (final visit in _visits)
@@ -894,7 +908,8 @@ class _HomeShellState extends State<HomeShell> {
                     icon: Icons.location_on_outlined,
                   ),
                   title: Text(
-                    visit.standName ?? 'Stand #${visit.standId}',
+                    visit.standName ??
+                        '${context.tr('Stand')} #${visit.standId}',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   subtitle: Text(
@@ -902,8 +917,8 @@ class _HomeShellState extends State<HomeShell> {
                       ?visit.standLocality,
                       ?(visit.startedAtIst ??
                           formatIstTimestamp(context, visit.startedAt)),
-                      '${visit.leadsCount} leads',
-                      '${visit.durationMinutes} min',
+                      '${visit.leadsCount} ${context.tr('leads')}',
+                      '${visit.durationMinutes} ${context.tr('min')}',
                     ].join(' · '),
                   ),
                   trailing: const Icon(
@@ -936,13 +951,15 @@ class _HomeShellState extends State<HomeShell> {
         padding: const EdgeInsets.all(UdoTheme.space4),
         children: [
           _DashboardHeader(
-            title: 'My leads',
+            title: context.tr('My leads'),
             icon: Icons.groups_outlined,
             subtitle: widget.leadsPollInterval == null
                 ? null
-                : 'Auto-refreshes every ${widget.leadsPollInterval!.inSeconds} seconds while open.',
+                : Localizations.localeOf(context).languageCode == 'en'
+                ? 'Auto-refreshes every ${widget.leadsPollInterval!.inSeconds} seconds while open.'
+                : '${context.tr('Refresh interval')} ${widget.leadsPollInterval!.inSeconds} ${context.tr('seconds')}',
             trailing: IconButton(
-              tooltip: 'Refresh leads',
+              tooltip: context.tr('Refresh leads'),
               color: Colors.white,
               onPressed: _loadLeads,
               icon: const Icon(Icons.refresh),
@@ -953,19 +970,24 @@ class _HomeShellState extends State<HomeShell> {
             key: ValueKey(_leadClassification),
             initialValue: _leadClassification ?? '',
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Lead classification'),
-            items: const [
+            decoration: InputDecoration(
+              labelText: context.tr('Lead classification'),
+            ),
+            items: [
               DropdownMenuItem(
                 value: '',
                 child: Text(
-                  'All classifications',
+                  context.tr('All classifications'),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              DropdownMenuItem(value: 'E', child: Text('Enquiry')),
-              DropdownMenuItem(value: 'T', child: Text('Test Drive')),
-              DropdownMenuItem(value: 'B', child: Text('Booked')),
-              DropdownMenuItem(value: 'R', child: Text('Retail')),
+              DropdownMenuItem(value: 'E', child: Text(context.tr('Enquiry'))),
+              DropdownMenuItem(
+                value: 'T',
+                child: Text(context.tr('Test Drive')),
+              ),
+              DropdownMenuItem(value: 'B', child: Text(context.tr('Booked'))),
+              DropdownMenuItem(value: 'R', child: Text(context.tr('Retail'))),
             ],
             onChanged: (classification) {
               setState(
@@ -1009,10 +1031,16 @@ class _HomeShellState extends State<HomeShell> {
           else if (_leads.isEmpty)
             EmptyStateCard(
               icon: Icons.people_outline,
-              title: filtered ? 'No matching leads' : 'No leads captured yet',
+              title: filtered
+                  ? context.tr('No matching leads')
+                  : context.tr('No leads captured yet'),
               message: filtered
-                  ? 'Change or clear the selected filters to see other leads.'
-                  : 'Your QR, referral and manual leads will appear here.',
+                  ? context.tr(
+                      'Change or clear the selected filters to see other leads.',
+                    )
+                  : context.tr(
+                      'Your QR, referral and manual leads will appear here.',
+                    ),
             )
           else
             for (final lead in _leads) ...[
@@ -1078,13 +1106,13 @@ class _HomeShellState extends State<HomeShell> {
                               style: const TextStyle(color: UdoTheme.muted),
                             ),
                             Text(
-                              'Last activity: ${formatIstTimestamp(context, lead.lastActivityAt) ?? 'Not recorded'}',
+                              '${context.tr('Last activity')}: ${formatIstTimestamp(context, lead.lastActivityAt) ?? context.tr('Not recorded')}',
                               style: const TextStyle(color: UdoTheme.muted),
                             ),
                             if (lead.testDrive?.date != null) ...[
                               const SizedBox(height: 6),
                               Text(
-                                'Test drive: ${formatIndiaSlot(lead.testDrive!.date, lead.testDrive!.timeSlot)}',
+                                '${context.tr('Test drive')}: ${formatIndiaSlot(lead.testDrive!.date, lead.testDrive!.timeSlot)}',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
@@ -1169,7 +1197,7 @@ class _ProfileScreenState extends State<_ProfileScreen> {
     return PopScope(
       canPop: !_signingOut,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Profile')),
+        appBar: AppBar(title: Text(context.tr('Profile'))),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
@@ -1193,11 +1221,11 @@ class _ProfileScreenState extends State<_ProfileScreen> {
                             leading: const _DashboardTileIcon(
                               icon: Icons.badge_outlined,
                             ),
-                            title: const Text('Role'),
+                            title: Text(context.tr('Role')),
                             subtitle: Text(
                               session.role == 'admin'
-                                  ? 'Admin / manager'
-                                  : 'Salesperson',
+                                  ? context.tr('Admin / manager')
+                                  : context.tr('Salesperson'),
                             ),
                           ),
                           const Divider(height: 1, color: UdoTheme.line),
@@ -1206,10 +1234,12 @@ class _ProfileScreenState extends State<_ProfileScreen> {
                             leading: const _DashboardTileIcon(
                               icon: Icons.phone_outlined,
                             ),
-                            title: const Text('Mobile number'),
+                            title: Text(context.tr('Mobile number')),
                             subtitle: Text(session.mobile),
                           ),
                           const SizedBox(height: UdoTheme.space5),
+                          const LanguagePicker(),
+                          const SizedBox(height: UdoTheme.space4),
                           if (_profileError != null) ...[
                             UdoNotice(_profileError!, isError: true),
                             const SizedBox(height: UdoTheme.space4),
@@ -1226,7 +1256,9 @@ class _ProfileScreenState extends State<_ProfileScreen> {
                                   )
                                 : const Icon(Icons.logout),
                             label: Text(
-                              _signingOut ? 'Signing out…' : 'Sign out',
+                              _signingOut
+                                  ? context.tr('Signing out…')
+                                  : context.tr('Sign out'),
                             ),
                           ),
                         ],
@@ -1282,7 +1314,7 @@ class _DashboardHeader extends StatelessWidget {
               children: [
                 if (eyebrow case final label?) ...[
                   Text(
-                    label,
+                    context.tr(label),
                     style: const TextStyle(color: Colors.white70, fontSize: 13),
                   ),
                   const SizedBox(height: 2),
@@ -1358,8 +1390,8 @@ class _StandFilter extends StatelessWidget {
           key: ValueKey(selectedStandId),
           initialValue: selectedStandId,
           isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: 'Auto stand',
+          decoration: InputDecoration(
+            labelText: context.tr('Auto stand'),
             prefixIcon: Icon(
               Icons.location_on_outlined,
               color: _DashboardTileIcon.foreground,
@@ -1368,15 +1400,15 @@ class _StandFilter extends StatelessWidget {
             enabledBorder: InputBorder.none,
           ),
           items: [
-            const DropdownMenuItem<int?>(
+            DropdownMenuItem<int?>(
               value: null,
-              child: Text('All Auto Stands'),
+              child: Text(context.tr('All Auto Stands')),
             ),
             if (selectedStandId != null &&
                 !stands.any((stand) => stand.id == selectedStandId))
               DropdownMenuItem<int?>(
                 value: selectedStandId,
-                child: Text('Stand #$selectedStandId'),
+                child: Text('${context.tr('Stand')} #$selectedStandId'),
               ),
             for (final stand in stands)
               DropdownMenuItem<int?>(
@@ -1413,15 +1445,23 @@ class _PageControls extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         IconButton(
-          tooltip: 'Previous $name page',
+          tooltip: Localizations.localeOf(context).languageCode == 'en'
+              ? 'Previous $name page'
+              : context.tr('Previous'),
           onPressed: loading || page <= 1
               ? null
               : () => onChange(page > lastPage ? lastPage : page - 1),
           icon: const Icon(Icons.chevron_left),
         ),
-        Text('Page $page of $lastPage'),
+        Text(
+          Localizations.localeOf(context).languageCode == 'en'
+              ? 'Page $page of $lastPage'
+              : '${context.tr('Page')} $page / $lastPage',
+        ),
         IconButton(
-          tooltip: 'Next $name page',
+          tooltip: Localizations.localeOf(context).languageCode == 'en'
+              ? 'Next $name page'
+              : context.tr('Next'),
           onPressed: loading || page >= lastPage
               ? null
               : () => onChange(page + 1),
@@ -1475,7 +1515,7 @@ class _DashKpiCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  label,
+                  context.tr(label),
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

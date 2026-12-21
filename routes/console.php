@@ -34,6 +34,9 @@ Artisan::command('udo:preflight-whatsapp-rollback', function (): int {
     return 0;
 })->purpose('Check all four WhatsApp journey migrations for historical data before schema rollback');
 
+Schedule::call(fn () => app(OutboundMessageService::class)->resumeMissingCatalogues())
+    ->name('udo-whatsapp-catalogues')->everyMinute()->withoutOverlapping(5);
+
 Schedule::call(fn () => app(DeliveryStatuses::class)->reconcilePending())
     ->name('udo-whatsapp-receipts')->everyMinute()->withoutOverlapping();
 

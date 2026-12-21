@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import 'language.dart';
+
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -66,16 +69,16 @@ class _LeadContactActionsState extends State<LeadContactActions> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('${method.confirmLabel}?'),
+          title: Text('${context.tr(method.confirmLabel)}?'),
           content: Text('${lead.name}\n${lead.waNumber}'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(method.confirmLabel),
+              child: Text(context.tr(method.confirmLabel)),
             ),
           ],
         ),
@@ -100,7 +103,11 @@ class _LeadContactActionsState extends State<LeadContactActions> {
               : number != lead.waNumber) ||
           isLeadContactBlocked(latest) ||
           (method == _ContactMethod.whatsapp && !_allowsWhatsApp(latest))) {
-        _notify('Contact details or permissions changed. Refresh the lead.');
+        _notify(
+          context.tr(
+            'Contact details or permissions changed. Refresh the lead.',
+          ),
+        );
         return;
       }
 
@@ -123,7 +130,7 @@ class _LeadContactActionsState extends State<LeadContactActions> {
   void _notify(String message) {
     if (mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+          .showSnackBar(SnackBar(content: Text(context.tr(message))));
     }
   }
 
@@ -150,15 +157,19 @@ class _LeadContactActionsState extends State<LeadContactActions> {
                         ? null
                         : () => _open(method),
                     icon: Icon(method.icon),
-                    label: Text(method.label),
+                    label: Text(context.tr(method.label)),
                   ),
             ],
           ),
           if (blocked)
             Text(
               lead.consentWithdrawnAtIst != null
-                  ? 'Contact is unavailable because consent was withdrawn.'
-                  : 'Contact is unavailable because this lead is closed.',
+                  ? context.tr(
+                      'Contact is unavailable because consent was withdrawn.',
+                    )
+                  : context.tr(
+                      'Contact is unavailable because this lead is closed.',
+                    ),
             ),
         ],
       ),

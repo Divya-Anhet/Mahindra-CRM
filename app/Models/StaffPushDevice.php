@@ -10,7 +10,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class StaffPushDevice extends Model
 {
-    protected $fillable = ['personal_access_token_id', 'installation_hash', 'installation_id'];
+    protected $fillable = ['personal_access_token_id', 'installation_hash', 'installation_id', 'language'];
 
     protected $hidden = ['installation_hash', 'installation_id'];
 

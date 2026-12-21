@@ -15,7 +15,8 @@ class CreateConsentText extends Command
         {--purpose= : Short purpose summary}
         {--controller= : Responsible data controller name}
         {--body= : Full approved consent wording}
-        {--activate : Deactivate previous versions and activate this version}';
+        {--language= : Language code (en, ta, kn, hi). New versions default to en}
+        {--activate : Activate this version and deactivate earlier versions in its language}';
 
     protected $description = 'Create (and optionally activate) an immutable consent text version';
 
@@ -29,7 +30,7 @@ class CreateConsentText extends Command
             : null;
 
         if ($existing !== null) {
-            if ($this->option('purpose') !== null || $this->option('controller') !== null || $this->option('body') !== null) {
+            if ($this->option('language') !== null || $this->option('purpose') !== null || $this->option('controller') !== null || $this->option('body') !== null) {
                 $this->error('Existing consent text versions are immutable. Create a new version to change wording.');
 
                 return self::FAILURE;
@@ -42,7 +43,7 @@ class CreateConsentText extends Command
             }
 
             DB::transaction(function () use ($existing): void {
-                ConsentText::where('active', true)
+                ConsentText::where('active', true)->where('language', $existing->language)
                     ->where('id', '!=', $existing->id)
                     ->update(['active' => false]);
 
@@ -59,6 +60,7 @@ class CreateConsentText extends Command
         }
 
         $data = [
+            'language' => $this->option('language') ?? 'en',
             'version' => is_string($version) ? trim($version) : '',
             'purpose' => trim((string) ($this->option('purpose') ?? $this->ask('Purpose'))),
             'controller_name' => trim((string) ($this->option('controller') ?? $this->ask('Controller name'))),
@@ -66,6 +68,7 @@ class CreateConsentText extends Command
         ];
 
         $validator = Validator::make($data, [
+            'language' => ['required', 'in:en,ta,kn,hi'],
             'version' => ['required', 'string', 'max:64', 'unique:consent_texts,version'],
             'purpose' => ['required', 'string', 'max:500'],
             'controller_name' => ['required', 'string', 'max:150'],
@@ -80,7 +83,7 @@ class CreateConsentText extends Command
 
         $created = DB::transaction(function () use ($validator, $activate): ConsentText {
             if ($activate) {
-                ConsentText::where('active', true)->update(['active' => false]);
+                ConsentText::where('active', true)->where('language', $validator->validated()['language'])->update(['active' => false]);
             }
 
             $consentText = ConsentText::create($validator->validated() + ['active' => $activate]);
@@ -92,6 +95,7 @@ class CreateConsentText extends Command
                 after: [
                     'version' => $consentText->version,
                     'controller_name' => $consentText->controller_name,
+                    'language' => $consentText->language,
                     'active' => $consentText->active,
                 ],
                 action: 'consent_text.created',

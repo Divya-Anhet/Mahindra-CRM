@@ -5,8 +5,6 @@ namespace App\Providers;
 use App\Contracts\VahanLookupGateway;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
-use App\Events\LeadCaptured;
-use App\Listeners\QueueFirstContactWhatsApp;
 use App\Models\User;
 use App\Services\Vahan\CashfreeVahanLookupGateway;
 use App\Services\Vahan\NullVahanLookupGateway;
@@ -16,7 +14,6 @@ use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -64,8 +61,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('mark-purchase', $testDriveStaff);
         Gate::define('manage-bonuses', $isAdmin);
         Gate::define('manage-data-rights', $isAdmin);
-
-        Event::listen(LeadCaptured::class, QueueFirstContactWhatsApp::class);
 
         RateLimiter::for('staff-sign-in', function (Request $request): array {
             $mobile = MobileNumber::normalize(is_string($request->input('mobile')) ? $request->input('mobile') : null);

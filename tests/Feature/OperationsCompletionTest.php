@@ -30,6 +30,42 @@ class OperationsCompletionTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_referral_validation_localizes_preflight_and_browser_submission(): void
+    {
+        config(['udo.referral_intake' => 'web']);
+        $seller = $this->staff(StaffRole::Salesperson, '+919333435005');
+        $referrer = $this->lead($seller, '+919333435006');
+        $link = app(WhatsAppReferralService::class)->link($referrer);
+        $payload = [
+            'name' => '   ',
+            'wa_number' => '9333435007',
+            'consent' => 0,
+            'consent_text_id' => $referrer->latestConsent->consent_text_id,
+            'submission_key' => 'invalid',
+        ];
+        foreach ([
+            'ta' => ['உங்கள் முழுப் பெயரை உள்ளிடவும்.', 'தொடர ஒப்புதல் பெட்டியைத் தேர்ந்தெடுக்கவும்.', 'பரிந்துரை இணைப்பை மீண்டும் திறந்து சமர்ப்பிக்கவும்.'],
+            'kn' => ['ನಿಮ್ಮ ಪೂರ್ಣ ಹೆಸರನ್ನು ನಮೂದಿಸಿ.', 'ಮುಂದುವರಿಯಲು ಸಮ್ಮತಿಯ ಪೆಟ್ಟಿಗೆಯನ್ನು ಗುರುತಿಸಿ.', 'ಶಿಫಾರಸು ಲಿಂಕ್ ಅನ್ನು ಮತ್ತೆ ತೆರೆದು ಸಲ್ಲಿಸಿ.'],
+            'hi' => ['अपना पूरा नाम दर्ज करें।', 'जारी रखने के लिए सहमति वाले बॉक्स पर टिक करें।', 'रेफ़रल लिंक दोबारा खोलें और फिर जमा करें।'],
+        ] as $language => [$nameError, $consentError, $linkError]) {
+            $input = $payload + ['language' => $language];
+            $errors = ['name' => $nameError, 'consent' => $consentError, 'submission_key' => $linkError];
+            $this->postJson($link, $input, ['X-UDO-Referral-Check' => '1'])
+                ->assertUnprocessable()
+                ->assertJsonValidationErrors($errors);
+            $this->from($link)->post($link, $input)
+                ->assertRedirect($link)
+                ->assertSessionHasErrors($errors);
+        }
+
+        $this->postJson($link, $payload + ['language' => ['ta']])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['language'])
+            ->assertJsonPath('errors.name.0', 'The name field is required.');
+        $this->assertDatabaseMissing('leads', ['wa_number' => '+919333435007']);
+        $this->assertDatabaseEmpty('referrals');
+    }
+
     public function test_signed_referrals_enforce_consent_expiry_dedupe_and_attribution(): void
     {
         config(['udo.referral_intake' => 'web']);
@@ -39,19 +75,26 @@ class OperationsCompletionTest extends TestCase
         $links = app(WhatsAppReferralService::class);
         $firstLink = $links->link($first);
         $secondLink = $links->link($second);
-        $this->get($firstLink)->assertOk()->assertSee('Sample invited you');
+        $this->get($firstLink)->assertOk()->assertSee('Sample invited you')->assertSee('driver-language');
         $this->get($firstLink.'0')->assertGone();
 
+        $localized = ConsentText::create([
+            'version' => 'demo-kn-1', 'language' => 'kn', 'active' => true,
+            'purpose' => 'Demo only', 'controller_name' => 'Demo', 'body' => 'Synthetic Kannada consent notice',
+        ]);
+        $this->get($firstLink)->assertOk()->assertSee('Synthetic Kannada consent notice');
         $payload = [
-            'name' => 'Referred Driver', 'wa_number' => '9333435004', 'consent' => 1,
-            'consent_text_id' => $first->latestConsent->consent_text_id, 'submission_key' => Str::uuid()->toString(),
+            'name' => 'Referred Driver', 'language' => 'kn', 'wa_number' => '9333435004', 'consent' => 1,
+            'consent_text_id' => $localized->id, 'submission_key' => Str::uuid()->toString(),
         ];
+        $this->post($firstLink, [...$payload, 'language' => 'xx'])->assertSessionHasErrors('language');
         $this->post($firstLink, [...$payload, 'consent' => 0])->assertSessionHasErrors('consent');
         $this->post($firstLink, [...$payload, 'wa_number' => '9333435002'])->assertConflict();
         $checkHeaders = ['X-UDO-Referral-Check' => '1'];
         $this->postJson($firstLink, [...$payload, 'wa_number' => '9333435002'], $checkHeaders)
             ->assertConflict()
             ->assertExactJson(['message' => 'This number could not be registered for this referral.']);
+        $this->postJson($firstLink, [...$payload, 'consent_text_id' => $first->latestConsent->consent_text_id], $checkHeaders)->assertConflict();
         $this->postJson($firstLink, $payload, $checkHeaders)->assertNoContent();
         $this->assertDatabaseMissing('leads', ['wa_number' => '+919333435004']);
         $this->get($firstLink)->assertOk()->assertDontSee($first->wa_number);
@@ -62,6 +105,8 @@ class OperationsCompletionTest extends TestCase
 
         $lead = Lead::where('wa_number', '+919333435004')->sole();
         $this->assertSame($first->id, $lead->referrer_lead_id);
+        $this->assertSame('kn', $lead->language);
+        $this->assertSame($localized->id, $lead->latestConsent->consent_text_id);
         $this->assertSame('referral_form', $lead->latestConsent->channel);
         $this->assertSame($first->id, $lead->receivedReferral->referrer_lead_id);
         $this->assertDatabaseHas('referrals', ['reason' => 'self_referral', 'referrer_lead_id' => $first->id]);

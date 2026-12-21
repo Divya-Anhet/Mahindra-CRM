@@ -84,6 +84,7 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertDatabaseHas('leads', ['name' => 'General QR without selection', 'stand_id' => null, 'source' => 'general_qr']);
         $this->postJson($url.'/leads', [
             'name' => 'General QR driver',
+            'language' => 'hi',
             'wa_number' => '9876543102',
             'consent' => true,
             'submission_key' => (string) Str::uuid(),
@@ -93,6 +94,7 @@ class ClientChangeRequirementsTest extends TestCase
             'longitude' => 76.9921,
         ])->assertCreated();
         $lead = Lead::where('name', 'General QR driver')->sole();
+        $this->assertSame('hi', $lead->language);
         $this->assertSame('general_qr', $lead->source);
         $this->assertSame($stand->id, $lead->stand_id);
         $this->assertNull($lead->visit_id);

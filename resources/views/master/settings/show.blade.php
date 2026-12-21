@@ -47,6 +47,19 @@
                 </div>
             @endforeach
 
+            @foreach(\App\Support\UdoLanguage::NAMES as $code => $label)
+                @continue($code === "en")
+                <details>
+                    <summary>{{ $label }} WhatsApp templates</summary>
+                    <p>Enter the Meta template name for each approved {{ $code }} translation. Leave unavailable translations blank.</p>
+                    @foreach($logicalTemplates as $logicalName)
+                        @php($key = $logicalName.":".$code)
+                        <input type="hidden" name="templates[{{ $key }}][language]" value="{{ $code }}">
+                        <x-ui.input :name="'templates['.$key.'][name]'" :label="$logicalName" :value="$settings->template_map[$key]['name'] ?? ''" maxlength="120" />
+                    @endforeach
+                </details>
+            @endforeach
+
             <h2>Referral bonus amounts</h2>
             <div class="form-grid">
                 <x-ui.input name="bonus_test_drive_amount" label="Attendance bonus (INR)" :value="$settings->bonus_test_drive_amount"
