@@ -172,3 +172,40 @@ document.querySelectorAll('form[data-busy-label]').forEach((form) => {
 
     window.addEventListener('pageshow', reset);
 });
+
+const leadMessage = document.getElementById('lead-whatsapp');
+
+if (leadMessage) {
+    const mode = leadMessage.elements.namedItem('mode');
+    const fields = leadMessage.querySelector('[data-custom-message-fields]');
+    const help = leadMessage.querySelector('#mode-help');
+    const recipients = Array.from(leadMessage.elements).filter((field) => field.name === 'lead_ids[]');
+    const recipientStatus = leadMessage.querySelector('#lead-message-recipients');
+    const submit = leadMessage.querySelector('button[type="submit"]');
+
+    const updateMode = () => {
+        const usesTemplate = mode.value === 'template';
+        fields.hidden = usesTemplate;
+        fields.disabled = usesTemplate;
+        help.textContent = usesTemplate
+            ? 'Uses the approved template for each recipient’s language.'
+            : 'Custom messages require an open WhatsApp conversation.';
+    };
+
+    const updateSelection = () => {
+        const selected = recipients.filter((recipient) => recipient.checked).length;
+        recipientStatus.textContent = selected
+            ? `${selected} ${selected === 1 ? 'recipient' : 'recipients'} selected`
+            : 'Select recipients in the leads table.';
+        submit.disabled = selected === 0 || leadMessage.hasAttribute('aria-busy');
+    };
+
+    mode.addEventListener('change', updateMode);
+    recipients.forEach((recipient) => recipient.addEventListener('change', updateSelection));
+    window.addEventListener('pageshow', () => {
+        updateMode();
+        updateSelection();
+    });
+    updateMode();
+    updateSelection();
+}
