@@ -2,7 +2,9 @@
 
 ## Current demo release
 
-On 21 December 2026, runtime `492d329` passed the deployment check after a database and file backup. All nine changed file hashes matched. Nginx, PHP-FPM, MySQL and the queue worker were active. The dashboard check matched appointment counts with Analytics, verified the filtered link and matched Pending, D+1 and D+2 totals to task drilldowns. Laravel passed 323 tests and 4,040 assertions. Android source is unchanged from `a05f232`. Flutter analysis and all 50 widget tests passed in the preceding review.
+Runtime `34d6dee` passed deployment verification on 21 December 2026. The changed escalation service matched Git after the file and database backup. The read-only demo check verified an eligible manager is selected when the previous recipient is unavailable. Laravel passed 324 tests and 4,047 assertions. The escalation regression verified API eligibility, the active team recipient and exactly one D+2 notification. Demo D+1/D+2 operating settings remain unconfigured.
+
+At runtime `492d329`, all nine changed file hashes matched after backup. Nginx, PHP-FPM, MySQL and the queue worker were active. The dashboard check matched appointment counts with Analytics, verified the filtered link and matched Pending, D+1 and D+2 totals to task drilldowns. Laravel passed 323 tests and 4,040 assertions. Android source is unchanged from `a05f232`. Flutter analysis and all 50 widget tests passed in the preceding review.
 
 The demo login and public assistant returned HTTP 200. The assistant displayed the welcome and both callback options. The unauthenticated web Tasks route redirected to sign-in and the task API returned HTTP 401.
 

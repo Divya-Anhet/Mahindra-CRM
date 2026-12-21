@@ -1,6 +1,6 @@
 # Mahindra UDO requirements traceability
 
-Current demo runtime is `492d329` on 21 December 2026. Laravel passed 323 tests and 4,040 assertions. The latest Android verification passed analysis and 50 widget tests. The demo verified 9/9 changed runtime file hashes and matching Overview, Analytics and task drilldown totals. The public website chatbot returned HTTP 200 and offered Sales and Service callbacks. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
+Current demo runtime is `34d6dee` on 21 December 2026. Laravel passed 324 tests and 4,047 assertions. The changed escalation service matched Git and the demo selected an eligible manager when the prior recipient was unavailable. The latest Android verification passed analysis and all 50 widget tests. The previous demo release matched Overview, Analytics and task drilldown totals, and the public website chatbot offered Sales and Service callbacks. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
 
 This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names. The earlier `e47ca28` provider sandbox verification remains the evidence for AUD-QR-07. Commercial VAHAN access, dealership-approved operational settings, physical public-form acceptance and live WhatsApp acceptance remain open.
 

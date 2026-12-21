@@ -2,9 +2,9 @@
 
 ## Final disposition
 
-**Runtime `492d329` passed automated and demo verification. End-to-end sign-off remains open.** The last application review reproduced no remaining defect in the paths checked. The deployment verified nine changed file hashes, matched Overview and Analytics booking totals, preserved the Analytics date filters and matched the Pending, D+1 and D+2 drilldowns. Laravel passed 323 tests and 4,040 assertions. Android analysis and 50 widget tests passed in the preceding review. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
+**Runtime `34d6dee` passed automated and demo verification. End-to-end sign-off remains open.** The follow-up review reproduced a D+2 escalation failure after the prior recipient became inactive. The fix uses the eligible team manager or configured fallback and preserves an eligible explicit recipient. The demo verified the changed file and fallback selection. Laravel passed 324 tests and 4,047 assertions. The previous release verified Overview, Analytics and task drilldown totals. Android analysis and 50 widget tests passed in the preceding review. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
 
-The public demo offers Sales and Service callbacks. Dealership approval of production routing and operating values remains open. Regional consent and Meta template approvals are pending. Ticket **#20644** gates production VAHAN retrieval. The project owner deferred physical-device testing. The live WhatsApp acceptance scenarios remain open. The implementing assistant conducted the code review in a separate pass. Dealership and provider sign-offs are outstanding. [Remaining actions](IMPLEMENTATION_HANDOVER.md).
+The public demo offers Sales and Service callbacks. Dealership approval of production routing and operating values remains open. Regional consent and Meta template approvals are pending. Ticket **#20644** gates production VAHAN retrieval. The project owner reported successful stand QR scanning, real-plate OCR and editing, then deferred the remaining device testing. Live WhatsApp acceptance, dealership approval and provider authorization remain open. [Remaining actions](IMPLEMENTATION_HANDOVER.md).
 
 ## Prior review evidence
 
