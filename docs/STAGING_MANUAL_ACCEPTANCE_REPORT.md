@@ -8,7 +8,7 @@ The demo login and public assistant returned HTTP 200. The assistant displayed t
 
 The demo uses Meta Cloud, the documented journey and driver-picked slots. The bulk flag is enabled. Automatic D+1 and D+2 are unconfigured. The recorded approved catalogue languages are English, Tamil, Kannada and Hindi. Active consent is English-only. Meta showed 45 regional templates and 15 revised English templates pending. Vehicle lookup uses the restricted StampMitra sandbox. The provider authorization request remains tracked as **#20644**.
 
-Physical testing is deferred at the project owner’s request. No customer messages were sent during this closure check. Live WhatsApp acceptance and production approvals remain open. [Acceptance checklist](#outstanding-physical-acceptance) ? [Responsible owners](IMPLEMENTATION_HANDOVER.md).
+The project owner reported that a physical phone opened a fresh stand-specific QR, recognized a real plate and allowed the registration field to be edited. The form was left unsubmitted. Remaining physical testing is deferred at the project owner's request. No customer messages were sent during this closure check. Live WhatsApp acceptance and production approvals remain open. [Acceptance checklist](#outstanding-physical-acceptance) · [Responsible owners](IMPLEMENTATION_HANDOVER.md).
 
 ## Historical callback closure release
 
@@ -89,16 +89,16 @@ The lab run and the staging release have separate acceptance status. The applica
 | Physical Android check | Status | Acceptance evidence required |
 | --- | --- | --- |
 | My Leads contact actions | Pending manual acceptance | Verify recipient confirmation, dialer handoff, installed WhatsApp handoff, and safe behavior for masked or withdrawn numbers. Use authorized test records and complete no call or message as part of the handoff check. |
-| General and stand-specific QR | Pending manual acceptance | On two phones, scan both codes and verify the intended registration page and attribution. Reissue and confirm the prior token is rejected. Include a scan in sunlight, per original §11. |
+| General and stand-specific QR | Stand-specific scan reported successful by the project owner | General QR, saved attribution, reissue and invalidation, and a scan in sunlight remain open under original §11. |
 | India date and time | Pending staging acceptance | Verify tasks near Kolkata midnight appear under the correct Due today filter, and compare clocks on lead, visit, QR and notification displays with the stored UTC values. |
 | GPS-only lead location display | Verified locally. Physical validation pending. | Android shows the valid coordinate pair separately from the editable description. On staging, capture an outdoor location and compare the APK, admin detail and database before and after a manual edit. See MOB-044. |
 
 ## Outstanding physical acceptance
 
-Zero of these six outstanding checks have a recorded pass for this release. Prior automated, browser and emulator results remain useful evidence. The outstanding-check denominator excludes already verified historical scenarios.
+The project owner reported passes for the camera and on-form editing checks. The form was left unsubmitted, so server persistence still needs verification. Prior automated, browser and emulator results remain useful evidence.
 
-1. On a physical phone, scan the active salesperson QR and photograph a real plate using **Read plate**.
-2. Verify the recognized registration can be edited and retains the edit.
+1. On a physical phone, scan the active salesperson QR and photograph a real plate using **Read plate**. Reported passed by the project owner.
+2. Verify the recognized registration can be edited and retains the edit on the form. Reported passed by the project owner.
 3. Outdoors, grant location permission and acquire coordinates.
 4. Submit with fresh consent and verify the resulting lead’s coordinates in staging MySQL.
 5. Complete live C3b with the authorized recipient. Verify three decline responses produce one referral offer and one usable link.

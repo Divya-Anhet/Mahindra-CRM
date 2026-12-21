@@ -258,10 +258,9 @@ class FollowUpTasks
             ->whereKey($ids->all())->get(['id', 'name'])->keyBy('id');
 
         return $eligibleTasks->mapWithKeys(function (FollowUpTask $task) use ($explicitIds, $assignedIds, $managers, $fallbackId): array {
-            $explicitId = $explicitIds[$task->id];
-            $manager = $explicitId !== null
-                ? $managers->get($explicitId)
-                : ($managers->get($assignedIds[$task->id]) ?? $managers->get($fallbackId));
+            $manager = $managers->get($explicitIds[$task->id])
+                ?? $managers->get($assignedIds[$task->id])
+                ?? $managers->get($fallbackId);
 
             return [$task->id => $manager];
         })->all();

@@ -317,6 +317,37 @@ class ManagerRoleTest extends TestCase
         $this->assertSame('completed', $entry->fresh()->status);
     }
 
+    public function test_follow_up_escalation_uses_the_active_manager_after_the_assigned_manager_is_deactivated(): void
+    {
+        $this->freezeTime();
+        $formerManager = $this->staff(StaffRole::Manager, '9876570219', 'Former escalation manager');
+        $manager = $this->staff(StaffRole::Manager, '9876570220', 'Active team manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570221', 'Escalation Sales', $manager->id);
+        $lead = $this->lead($seller, '9876570222', 'Escalation customer');
+        $task = $lead->followUpTasks()->create([
+            'salesperson_id' => $seller->id,
+            'manager_id' => $formerManager->id,
+            'subject' => 'Pending test-drive follow-up',
+            'status' => 'pending',
+            'due_at' => now('UTC')->subDays(3),
+        ]);
+        $formerManager->update(['active' => false]);
+
+        $this->actingAs($seller, 'sanctum')->getJson('/api/v1/tasks?status=open')
+            ->assertOk()->assertJsonPath('data.0.can_escalate', true);
+
+        $followUps = app(FollowUpTasks::class);
+        $followUps->sendDueAlerts(1440, 2880);
+        $followUps->sendDueAlerts(1440, 2880);
+        $task->refresh();
+
+        $this->assertSame($manager->id, $task->manager_id);
+        $this->assertSame('d2', $task->escalation_trigger);
+        $this->assertSame([$manager->id], StaffNotification::where('type', 'task_escalated')->pluck('user_id')->all());
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'd2']))
+            ->assertOk()->assertSee('Pending test-drive follow-up');
+    }
+
     public function test_test_drive_drilldown_filters_event_date_and_preserves_manager_scope(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-17 12:00', 'Asia/Kolkata'));
