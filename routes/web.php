@@ -72,6 +72,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
+        Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
         Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
         Route::get('models/create', [VehicleModelController::class, 'create'])->name('models.create');
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');

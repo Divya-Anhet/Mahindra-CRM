@@ -8,37 +8,28 @@ use App\Http\Resources\AppSettingResource;
 use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Services\TemplateRegistry;
+use App\Support\UdoLanguage;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class AppSettingsController extends Controller
 {
-    public function show(Request $request, TemplateRegistry $templates)
+    public function show(Request $request)
     {
         $settings = AppSetting::singleton()->load('updatedBy:id,name');
-        if ($request->routeIs('api.*')) {
-            return new AppSettingResource($settings);
-        }
 
-        $languages = ['en' => 'English', 'ta' => 'Tamil', 'kn' => 'Kannada', 'hi' => 'Hindi'];
-        $templateMap = $settings->template_map ?? [];
-        $welcomes = [];
-        foreach (array_keys($languages) as $locale) {
-            $welcomes[$locale] = $templates->resolve(TemplateRegistry::FIRST_CONTACT, $locale, map: $templateMap);
-        }
-        $welcomes = array_filter($welcomes);
-        $testMode = config('udo.whatsapp_driver') === 'fake';
-        $senderConfigured = $templates->canCheckTemplateReview() && ctype_digit((string) config('udo.whatsapp_phone_number_id'));
-        $checked = $senderConfigured && $welcomes !== [] && $request->boolean('check_whatsapp');
+        return $request->routeIs('api.*')
+            ? new AppSettingResource($settings)
+            : view('master.settings.show', ['settings' => $settings]);
+    }
 
-        return view('master.settings.show', [
-            'settings' => $settings,
+    public function showMessageTemplates(): View
+    {
+        return view('master.settings.message-templates', [
+            'templateMap' => AppSetting::singleton()->template_map ?? [],
             'logicalTemplates' => TemplateRegistry::logicalNames(),
-            'languages' => $languages,
-            'welcomes' => $welcomes,
-            'testMode' => $testMode,
-            'senderConfigured' => $senderConfigured,
-            'reviewStatuses' => $checked ? $templates->reviewStatuses($welcomes) : [],
+            'languages' => UdoLanguage::NAMES,
         ]);
     }
 
