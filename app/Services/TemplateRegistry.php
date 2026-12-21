@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\AppSetting;
 use App\Support\UdoLanguage;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -72,6 +74,55 @@ class TemplateRegistry
         return $this->approvedCopy($template, $refresh, $checkOnCacheMiss) !== null;
     }
 
+    public function canCheckTemplateReview(): bool
+    {
+        return $this->managesFirstContactApproval()
+            && preg_match('/\Av[1-9]\d*\.\d+\z/', (string) config('udo.whatsapp_graph_version')) === 1
+            && filled(config('udo.whatsapp_access_token'));
+    }
+
+    /**
+     * @param  array<string, array{name: string, language: string}>  $templates
+     * @return array<string, string>
+     */
+    public function reviewStatuses(array $templates): array
+    {
+        if ($templates === [] || ! $this->canCheckTemplateReview()) {
+            return [];
+        }
+
+        $account = (string) config('udo.whatsapp_waba_id');
+        $version = (string) config('udo.whatsapp_graph_version');
+        $token = (string) config('udo.whatsapp_access_token');
+        $responses = Http::pool(function (Pool $pool) use ($templates, $account, $version, $token): void {
+            foreach ($templates as $locale => $template) {
+                $pool->as($locale)->withToken($token)->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(4)
+                    ->get("https://graph.facebook.com/{$version}/{$account}/message_templates", [
+                        'name' => $template['name'],
+                        'language' => $template['language'],
+                        'fields' => 'name,language,status',
+                    ]);
+            }
+        }, concurrency: 4);
+
+        $statuses = [];
+        foreach ($templates as $locale => $template) {
+            $response = $responses[$locale] ?? null;
+            $entries = $response instanceof Response && $response->successful() ? $response->json('data') : null;
+            if (! is_array($entries)) {
+                $statuses[$locale] = 'UNAVAILABLE';
+
+                continue;
+            }
+
+            $entry = collect($entries)->first(fn ($entry): bool => ($entry['name'] ?? null) === $template['name']
+                && ($entry['language'] ?? null) === $template['language']);
+            $statuses[$locale] = $entry['status'] ?? ($entry === null ? 'NOT_FOUND' : 'UNAVAILABLE');
+        }
+
+        return $statuses;
+    }
+
     /**
      * Null means unapproved. An empty array requires native template delivery.
      *
@@ -82,7 +133,7 @@ class TemplateRegistry
         $account = (string) config('udo.whatsapp_waba_id');
         $version = (string) config('udo.whatsapp_graph_version');
         $token = (string) config('udo.whatsapp_access_token');
-        if (! $this->managesFirstContactApproval() || ! preg_match('/\Av[1-9]\d*\.\d+\z/', $version) || $token === '') {
+        if (! $this->canCheckTemplateReview()) {
             return null;
         }
 
@@ -252,13 +303,12 @@ class TemplateRegistry
     /**
      * @return array{logical_name: string, name: string, language: string}|null
      */
-    public function resolve(string $logicalName, ?string $preferredLanguage = 'en', ?string $fileType = null): ?array
+    public function resolve(string $logicalName, ?string $preferredLanguage = 'en', ?string $fileType = null, ?array $map = null): ?array
     {
         $fallbackLanguage = is_string($preferredLanguage) && trim($preferredLanguage) !== ''
             ? trim($preferredLanguage)
             : 'en';
-        $settings = AppSetting::singleton();
-        $map = $settings->template_map ?? [];
+        $map ??= AppSetting::singleton()->template_map ?? [];
         $variant = $logicalName === self::CATALOG ? match ($fileType) {
             'pdf' => self::CATALOG_PDF,
             'image' => self::CATALOG_IMAGE,

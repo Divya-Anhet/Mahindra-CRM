@@ -13,16 +13,33 @@ use Illuminate\Support\Facades\DB;
 
 class AppSettingsController extends Controller
 {
-    public function show(Request $request)
+    public function show(Request $request, TemplateRegistry $templates)
     {
         $settings = AppSetting::singleton()->load('updatedBy:id,name');
+        if ($request->routeIs('api.*')) {
+            return new AppSettingResource($settings);
+        }
 
-        return $request->routeIs('api.*')
-            ? new AppSettingResource($settings)
-            : view('master.settings.show', [
-                'settings' => $settings,
-                'logicalTemplates' => TemplateRegistry::logicalNames(),
-            ]);
+        $languages = ['en' => 'English', 'ta' => 'Tamil', 'kn' => 'Kannada', 'hi' => 'Hindi'];
+        $templateMap = $settings->template_map ?? [];
+        $welcomes = [];
+        foreach (array_keys($languages) as $locale) {
+            $welcomes[$locale] = $templates->resolve(TemplateRegistry::FIRST_CONTACT, $locale, map: $templateMap);
+        }
+        $welcomes = array_filter($welcomes);
+        $testMode = config('udo.whatsapp_driver') === 'fake';
+        $senderConfigured = $templates->canCheckTemplateReview() && ctype_digit((string) config('udo.whatsapp_phone_number_id'));
+        $checked = $senderConfigured && $welcomes !== [] && $request->boolean('check_whatsapp');
+
+        return view('master.settings.show', [
+            'settings' => $settings,
+            'logicalTemplates' => TemplateRegistry::logicalNames(),
+            'languages' => $languages,
+            'welcomes' => $welcomes,
+            'testMode' => $testMode,
+            'senderConfigured' => $senderConfigured,
+            'reviewStatuses' => $checked ? $templates->reviewStatuses($welcomes) : [],
+        ]);
     }
 
     public function update(AppSettingsRequest $request)

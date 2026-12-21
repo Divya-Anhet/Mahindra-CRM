@@ -2290,6 +2290,77 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame('cloud_not_configured', $result->errorCode);
     }
 
+    public function test_workspace_business_settings_leave_whatsapp_setup_intact(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        $existingMap = [
+            'first_contact' => ['name' => 'welcome_en', 'language' => 'en_US'],
+            'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+        ];
+        AppSetting::singleton()->update(['template_map' => $existingMap, 'whatsapp_waba_ids' => ['10001']]);
+
+        $this->actingAs($admin, 'web')->patch('/admin/settings', [
+            'bonus_test_drive_amount' => '400',
+            'bonus_purchase_amount' => '200',
+            'retention_days' => '45',
+            'vehicle_brands' => 'TVS, Mahindra',
+        ])->assertRedirect('/admin/settings');
+
+        $settings = AppSetting::singleton();
+        $this->assertSame($existingMap, $settings->template_map);
+        $this->assertSame(['10001'], $settings->whatsapp_waba_ids);
+        $this->assertSame(['TVS', 'Mahindra'], $settings->vehicle_brands);
+        $this->assertSame('400.00', $settings->bonus_test_drive_amount);
+        $this->assertSame(45, $settings->retention_days);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'app_settings.updated', 'actor_id' => $admin->id]);
+    }
+
+    public function test_workspace_whatsapp_review_reports_only_the_matching_language_and_handles_provider_failure(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        config([
+            'udo.whatsapp_driver' => 'cloud',
+            'udo.whatsapp_waba_id' => '10001',
+            'udo.whatsapp_phone_number_id' => '10002',
+            'udo.whatsapp_access_token' => 'fake-status-token',
+            'udo.whatsapp_graph_version' => 'v25.0',
+        ]);
+        AppSetting::singleton()->update(['template_map' => [
+            'first_contact' => ['name' => 'welcome_en', 'language' => 'en_US'],
+            'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+            'first_contact:kn' => ['name' => 'welcome_kn', 'language' => 'kn'],
+            'first_contact:hi' => ['name' => 'welcome_hi', 'language' => 'hi'],
+        ]]);
+        Http::preventStrayRequests();
+        Http::fake(['https://graph.facebook.com/v25.0/10001/message_templates?*' => function ($request) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY), $query);
+
+            return match ($query['language']) {
+                'en_US' => Http::response(['data' => [['name' => 'welcome_en', 'language' => 'en_US', 'status' => 'APPROVED']]]),
+                'ta' => Http::response(['data' => [['name' => 'welcome_ta', 'language' => 'ta', 'status' => 'PENDING']]]),
+                'kn' => Http::response(['data' => [['name' => 'welcome_kn', 'language' => 'en_US', 'status' => 'APPROVED']]]),
+                'hi' => Http::failedConnection()($request),
+            };
+        }]);
+
+        $this->actingAs($admin, 'web')->get('/admin/settings?check_whatsapp=1')
+            ->assertOk()
+            ->assertSeeTextInOrder(['English', 'Approved by Meta', 'Tamil', 'Awaiting Meta review', 'Kannada', 'Template not found in Meta', 'Hindi', 'Could not check Meta'])
+            ->assertDontSee('fake-status-token');
+    }
+
+    public function test_workspace_settings_page_loads_without_checking_meta(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        config(['udo.whatsapp_driver' => 'fake']);
+        Http::preventStrayRequests();
+
+        $this->actingAs($admin, 'web')->get('/admin/settings')
+            ->assertOk()->assertSeeText('Test mode')->assertSeeText('Advanced WhatsApp setup')->assertDontSeeText('Check Meta approval');
+
+        Http::assertNothingSent();
+    }
+
     public function test_admin_web_pages_for_models_settings_test_drives_and_lead_history(): void
     {
         $admin = $this->staff(StaffRole::Admin, '+919333333317');
