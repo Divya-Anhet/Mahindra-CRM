@@ -344,7 +344,7 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
                     _section(
                       context.tr('Driver details'),
                       [
-                        LanguagePicker(
+                        DriverLanguagePicker(
                           value: _language,
                           onChanged: (value) => _language = value,
                         ),

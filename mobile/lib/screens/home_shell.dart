@@ -101,12 +101,6 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _push.updateLanguage(Localizations.localeOf(context).languageCode);
-  }
-
-  @override
   void dispose() {
     _leadsTimer?.cancel();
     _push.dispose();
@@ -1238,8 +1232,6 @@ class _ProfileScreenState extends State<_ProfileScreen> {
                             subtitle: Text(session.mobile),
                           ),
                           const SizedBox(height: UdoTheme.space5),
-                          const LanguagePicker(),
-                          const SizedBox(height: UdoTheme.space4),
                           if (_profileError != null) ...[
                             UdoNotice(_profileError!, isError: true),
                             const SizedBox(height: UdoTheme.space4),

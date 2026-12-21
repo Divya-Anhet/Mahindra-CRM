@@ -402,45 +402,17 @@ Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  for (final entry in {
-    'ta': 'உள்நுழை',
-    'kn': 'ಲಾಗಿನ್ ಮಾಡಿ',
-    'hi': 'लॉग इन करें',
-  }.entries) {
-    testWidgets('restores ${entry.key} independently of the account', (
-      tester,
-    ) async {
-      FlutterSecureStorage.setMockInitialValues({'udo.appLanguage': entry.key});
-      await tester.pumpWidget(UdoApp(api: FakeUdoApi()));
-      await tester.pumpAndSettle();
-      expect(find.text(entry.value), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
   testWidgets(
-    'profile changes only the staff language and retains the session',
+    'staff sign-in and profile stay in English with a legacy language preference',
     (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'udo.appLanguage': 'ta'});
       final api = FakeUdoApi();
       await _signInAsTestStaff(tester, api);
       await tester.tap(find.byTooltip('Profile'));
       await tester.pumpAndSettle();
-      final picker = find.widgetWithText(
-        DropdownButtonFormField<String>,
-        'Language',
-      );
-      await tester.ensureVisible(picker);
-      await tester.tap(picker);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('தமிழ்').last);
-      await tester.pumpAndSettle();
-      expect(find.text('வெளியேறு'), findsOneWidget);
-      expect(
-        await const FlutterSecureStorage().read(key: 'udo.appLanguage'),
-        'ta',
-      );
+      expect(find.text('Sign out'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
       expect(api.submittedLead, isNull);
-      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1283,6 +1255,15 @@ void main() {
     await tester.tap(manual);
     await tester.pumpAndSettle();
 
+    final language = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Driver language',
+    );
+    await tester.ensureVisible(language);
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('தமிழ்').last);
+    await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), 'Demo Manual');
     await tester.enterText(fields.at(1), '9876543210');
@@ -1298,6 +1279,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.submittedLead?['name'], 'Demo Manual');
+    expect(api.submittedLead?['language'], 'ta');
     expect(api.submittedLead?['wa_number'], '9876543210');
     expect(api.submittedLead?['consent'], isNull);
     expect(find.text('My leads'), findsWidgets);

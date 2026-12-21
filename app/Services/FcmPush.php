@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\StaffNotification;
 use App\Models\StaffPushDevice;
-use App\Support\UdoLanguage;
 use Google\Auth\ApplicationDefaultCredentials;
 use Google\Auth\Credentials\ServiceAccountCredentials;
 use Google\Auth\HttpHandler\HttpHandlerFactory;
@@ -32,8 +31,6 @@ class FcmPush
         if ($body === null) {
             return;
         }
-
-        $body = UdoLanguage::text($device->language, $body);
 
         try {
             $response = Http::withToken($this->accessToken($project))->timeout(8)

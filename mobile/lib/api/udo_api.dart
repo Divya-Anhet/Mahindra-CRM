@@ -144,14 +144,13 @@ class UdoApi {
 
   Future<void> registerNotificationDevice(
     String token,
-    String installationId, {
-    required String language,
-  }) async {
+    String installationId,
+  ) async {
     await _request(
       'PUT',
       'notifications/device',
       token: token,
-      body: {'installation_id': installationId, 'language': language},
+      body: {'installation_id': installationId},
       allowedStatuses: const {HttpStatus.noContent},
     );
   }

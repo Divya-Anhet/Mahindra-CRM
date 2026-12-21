@@ -23,7 +23,7 @@ class SalespersonPushTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_push_copy_follows_the_language_of_each_registered_device(): void
+    public function test_staff_push_is_english_for_devices_with_legacy_language_preferences(): void
     {
         config(['services.fcm.enabled' => true, 'services.fcm.project_id' => 'test-firebase']);
         $seller = User::create([
@@ -57,9 +57,9 @@ class SalespersonPushTest extends TestCase
 
         Http::assertSentCount(2);
         Http::assertSent(fn (Request $request) => $request['message']['fid'] === $fid
-            && $request['message']['notification']['body'] === 'आपकी सूचनाओं में एक नई पूछताछ है।');
+            && $request['message']['notification']['body'] === 'A new lead is in your inbox.');
         Http::assertSent(fn (Request $request) => $request['message']['fid'] === $otherFid
-            && $request['message']['notification']['body'] === 'ನಿಮ್ಮ ಗ್ರಾಹಕರಲ್ಲಿ ಒಬ್ಬರು ಟೆಸ್ಟ್ ಡ್ರೈವ್ ಬುಕ್ ಮಾಡಿದ್ದಾರೆ.');
+            && $request['message']['notification']['body'] === 'One of your leads booked a test drive.');
     }
 
     public function test_optional_push_targets_only_the_signed_in_salesperson_and_stops_on_logout(): void

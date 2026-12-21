@@ -15,17 +15,8 @@ class StaffPush {
   StreamSubscription<String>? _registration;
   StreamSubscription<RemoteMessage>? _foreground;
   Future<void> _pendingRegistration = Future<void>.value();
-  Future<void> Function(String installationId, String language)? _save;
-  String? _installationId;
-  String _language = 'en';
-  (String, String)? _registered;
+  String? _registered;
   bool _disposed = false;
-
-  void updateLanguage(String language) {
-    if (_language == language) return;
-    _language = language;
-    _syncRegistration();
-  }
 
   Future<void> start(
     UdoApi api,
@@ -63,42 +54,23 @@ class StaffPush {
         return;
       }
 
-      _save = (installationId, language) => api.registerNotificationDevice(
-        token,
-        installationId,
-        language: language,
-      );
       _registration = messaging.onRegistered.listen((installationId) {
-        _installationId = installationId;
-        _syncRegistration();
+        _pendingRegistration = _pendingRegistration.then((_) async {
+          if (_disposed || _registered == installationId) return;
+          try {
+            await api.registerNotificationDevice(token, installationId);
+            _registered = installationId;
+          } on UdoApiException {
+            _registered = null;
+            // The in-app inbox remains available when push registration fails.
+          }
+        });
       }, onError: (Object _) {});
       _foreground = FirebaseMessaging.onMessage.listen((_) => onNotification());
       await messaging.register();
     } catch (_) {
       // Missing Firebase services or permission never prevent inbox use.
     }
-  }
-
-  void _syncRegistration() {
-    if (_disposed || _installationId == null) return;
-    _pendingRegistration = _pendingRegistration.then((_) async {
-      final installationId = _installationId;
-      final save = _save;
-      final language = _language;
-      if (_disposed ||
-          installationId == null ||
-          save == null ||
-          _registered == (installationId, language)) {
-        return;
-      }
-      try {
-        await save(installationId, language);
-        _registered = (installationId, language);
-      } on UdoApiException {
-        _registered = null;
-        // The in-app inbox remains available when push registration fails.
-      }
-    });
   }
 
   void dispose() {

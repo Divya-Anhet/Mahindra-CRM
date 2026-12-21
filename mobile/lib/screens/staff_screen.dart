@@ -233,8 +233,6 @@ class _StaffScreenState extends State<StaffScreen> {
         ),
       ),
       const SizedBox(height: UdoTheme.space3),
-      const LanguagePicker(),
-      const SizedBox(height: UdoTheme.space4),
       if (_restoring || _clearingSession)
         LinearProgressIndicator(semanticsLabel: context.tr('Checking sign-in'))
       else if (_restoreError case final error?) ...[
