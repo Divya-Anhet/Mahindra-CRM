@@ -162,7 +162,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $meta = $log->payload_redacted ?? [];
         $logicalName = (string) ($meta['logical_template'] ?? '');
         $language = (string) ($meta['language'] ?? $lead->language);
-        if ($logicalName !== 'bulk_campaign' && UdoLanguage::base($language) !== UdoLanguage::base($lead->language)) {
+        if (UdoLanguage::base($language) !== UdoLanguage::base($lead->language)) {
             $log->update(['status' => 'failed', 'error_code' => 'language_changed', 'error' => 'The lead language changed before delivery.']);
 
             return;
@@ -524,10 +524,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
             ->exists();
     }
 
-    private function authorizeBulkDispatch(Lead $recipient, bool $requiresSession): ?WhatsAppSendResult
+    private function authorizeBulkDispatch(Lead $recipient, bool $requiresSession, ?string $templateLanguage = null): ?WhatsAppSendResult
     {
         // Re-read after provider I/O, using the same lead lock as STOP. Never hold it over HTTP.
-        return DB::transaction(function () use ($recipient, $requiresSession): ?WhatsAppSendResult {
+        return DB::transaction(function () use ($recipient, $requiresSession, $templateLanguage): ?WhatsAppSendResult {
             $lead = Lead::lockForUpdate()->find($recipient->id);
             $message = MessageLog::lockForUpdate()->find($this->messageLogId);
             if ($message === null || $message->status !== 'queued' || $message->provider_id !== null) {
@@ -539,6 +539,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 || ! $outbound->canSendBulk($lead)
                 || ($requiresSession && ! $outbound->hasOpenCustomerWindow($lead))) {
                 return WhatsAppSendResult::permanentFailure('campaign_ineligible', 'The recipient is no longer eligible for this campaign.');
+            }
+
+            if ($templateLanguage !== null && UdoLanguage::base($templateLanguage) !== UdoLanguage::base($lead->language)) {
+                return WhatsAppSendResult::permanentFailure('language_changed', 'The lead language changed before delivery.');
             }
 
             return null;
@@ -771,7 +775,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         }
 
         if ($logicalName === 'bulk_campaign') {
-            $blocked = $this->authorizeBulkDispatch($lead, requiresSession: false);
+            $blocked = $this->authorizeBulkDispatch($lead, requiresSession: false, templateLanguage: $language);
             if ($blocked !== null) {
                 return ['template', $blocked];
             }

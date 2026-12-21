@@ -256,6 +256,8 @@ class Phase3RemediationTest extends TestCase
             'STOP during PDF upload' => ['document', 'stop'],
             'STOP during image upload' => ['image', 'stop'],
             'STOP during template check' => ['template', 'stop'],
+            'language changes before worker starts' => ['template', 'language_before'],
+            'language changes during template check' => ['template', 'language_during'],
             'session expires during upload' => ['document', 'expired'],
             'recipient changes during upload' => ['image', 'changed'],
             'purpose withdrawn during upload' => ['document', 'purpose'],
@@ -309,6 +311,9 @@ class Phase3RemediationTest extends TestCase
             ->assertSessionHasNoErrors()->assertRedirect(route('admin.leads.index'));
         $job = Queue::pushed(SendWhatsAppMessageJob::class)->sole();
         $this->assertTrue($job->isBulkCampaign);
+        if ($event === 'language_before') {
+            $lead->update(['language' => 'ta']);
+        }
 
         // Simulate a cold worker doing the last provider request before dispatch.
         config(['udo.whatsapp_driver' => 'cloud']);
@@ -328,6 +333,8 @@ class Phase3RemediationTest extends TestCase
                 $this->travel(24)->hours();
             } elseif ($event === 'changed') {
                 $lead->update(['wa_number' => '+919876545093']);
+            } elseif ($event === 'language_during') {
+                $lead->update(['language' => 'ta']);
             } elseif ($event === 'purpose') {
                 $lead->consents()->update(['purpose' => 'Other purpose']);
             } elseif ($event === 'suppressed') {
@@ -352,10 +359,14 @@ class Phase3RemediationTest extends TestCase
             $this->assertSame('sent', $log->status);
             $this->assertSame('wamid.synthetic.bulk', $log->provider_id);
         } else {
-            Http::assertSentCount(1);
+            Http::assertSentCount($event === 'language_before' ? 0 : 1);
             Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/messages'));
             $this->assertSame('failed', $log->status);
-            $this->assertSame($event === 'cancelled' ? 'cancelled' : 'campaign_ineligible', $log->error_code);
+            $this->assertSame(match ($event) {
+                'cancelled' => 'cancelled',
+                'language_before', 'language_during' => 'language_changed',
+                default => 'campaign_ineligible',
+            }, $log->error_code);
             $this->assertNull($log->provider_id);
         }
     }

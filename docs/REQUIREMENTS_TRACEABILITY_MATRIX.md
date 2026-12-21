@@ -50,7 +50,11 @@ Referral preflight and form submission validate in the selected language. Tests 
 
 Local verification passed 310 Laravel tests with 3,854 assertions, 52 Flutter widget tests, Flutter analysis, four JavaScript tests and Android signature verification for the demo APK. Approved regional consent notices, catalogues and Meta template mappings are still required for live multilingual WhatsApp acceptance.
 
-The EC2 demo sign-in returned HTTP 200 and its served script matched the previous release. The referral deployment remains pending restored server access.
+The referral fix was subsequently deployed to the EC2 demo in `1a4aca9`. The public referral script matched the deployed release and on-server validation passed for Tamil, Kannada and Hindi.
+
+### Bulk template language at dispatch
+
+For AUD-BK-03 (final changes §§11 and 15 and original §8), a queued approved template must still match the lead’s preferred language when the worker starts and after the provider approval check. The worker records a language-change failure and skips the send. The campaign delivery history retains that failure for staff review. The two isolated regression cases verify that neither timing path sends the stale-language template, even on replay. Existing consent, STOP and session-window checks remain in force.
 
 ## WhatsApp delivery on 20 December 2026
 
