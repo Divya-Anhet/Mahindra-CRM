@@ -2,15 +2,15 @@
 
 ## Final disposition
 
-**Close the development cycle at `e47ca28` and retain the verified StampMitra sandbox implementation.** The separate focused review traced QR authorization, lookup consent, synthetic fixture restrictions, rate limits, response filtering, correction, persistence and administrator display. The latest sandbox, mapping and JavaScript checks passed. No confirmed application defect or approval-independent development task remains in the reviewed scope. The implementing assistant performed the focused review in a separate pass. Ticket **#20644** gates production integration, website destinations remain unconfigured, and the six physical and live checks remain deferred. [Evidence](vehicle-lookup-provider.md#end-to-end-qr-verification-at-e47ca28) · [Remaining actions](IMPLEMENTATION_HANDOVER.md).
+**Runtime `492d329` passed automated and demo verification. End-to-end sign-off remains open.** The last application review reproduced no remaining defect in the paths checked. The deployment verified nine changed file hashes, matched Overview and Analytics booking totals, preserved the Analytics date filters and matched the Pending, D+1 and D+2 drilldowns. Laravel passed 323 tests and 4,040 assertions. Android analysis and 50 widget tests passed in the preceding review. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
 
-The acceptance follow-up verified the existing website and shared WhatsApp Service paths with the user's temporary staffing selections. The controlled check passed and rolled back its data and tokens. The public route returned HTTP 404 after the process exited. Deployment and automated regression baselines were carried forward. The full final review and the six acceptance checks are pending documented closure of the upstream dependencies. [Controlled staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#temporary-callback-routing-verification).
+The public demo offers Sales and Service callbacks. Dealership approval of production routing and operating values remains open. Regional consent and Meta template approvals are pending. Ticket **#20644** gates production VAHAN retrieval. The project owner deferred physical-device testing. The live WhatsApp acceptance scenarios remain open. The implementing assistant conducted the code review in a separate pass. Dealership and provider sign-offs are outstanding. [Remaining actions](IMPLEMENTATION_HANDOVER.md).
 
 ## Prior review evidence
 
 **Callback closure review `e47ca28`, approved and verified on staging.** The focused follow-up review found an unavailable cross-menu link and selection of showroom recipients blocked by staff sign-in rules. The corrections constrain site navigation to available destinations and use the existing staff eligibility rule for Service. All five prior audit fixes passed their targeted regressions. The full suite passed 227 tests and 2,884 assertions. After backup, 32 deployed hashes and the historical fingerprint matched. Synthetic Sales and Service routing and notification authorization passed on the deployed routes. Operational recipient designation and notices are still absent. [Staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md).
 
-StampMitra's public reference does not establish authorized VAHAN provenance or approval of the dealership's QR enquiry use case. A written provider response is required before real-data verification. Fuel type and vehicle age are captured manually when unavailable. The outcome remains 84/84 mandatory, 89/90 applicable and 15/16 functional sections. Physical camera/GPS and live WhatsApp scenarios stay deferred. The focused review was a separate pass by the implementing assistant. [Provider questions](vehicle-lookup-provider.md).
+At that checkpoint, the inventory recorded 84/84 mandatory, 89/90 applicable and 15/16 functional sections. StampMitra's public reference did not establish authorized VAHAN provenance or approval of the dealership's QR enquiry use case. A written provider response is required before real-data verification. Fuel type and vehicle age are captured manually when unavailable. Physical camera/GPS and live WhatsApp acceptance were deferred. [Provider questions](vehicle-lookup-provider.md).
 
 **Approved for controlled staging.** Review of `8ba40af` found that a configured allowlist could admit a registration outside StampMitra's published fixtures and that unsupported inputs consumed the shared lookup quota. Checkpoint `d4c30a1` intersects the configured list with published fixtures and rejects unsupported inputs before quota or audit writes. Both QR flows save corrected vehicle details to Lead Management with provider success or manual fallback. Consent, rate limits, response minimization, production rejection and credential checks passed.
 
@@ -38,11 +38,11 @@ The earlier review approved `1863025` for staging. The classification endpoint n
 
 **Scope verdict.** The reviewed release delta maps to client §§5–8 and §§13–14 plus supporting migration, audit and access controls. No unauthorized business feature was identified in that delta. Existing gated OTP, FCM, showroom roles and separately approved FAQ support retain their documented scope. Operational scripts and development tooling are outside the business feature count. This evidence does not establish a numerical repository-wide reverse-scope percentage.
 
-**Completion.** The control inventory remains 84 implemented mandatory controls and five of six conditional controls (89/90 applicable), with 15/16 functional sections implemented. StampMitra provides genuine provider-hosted sandbox testing. Authorization for actual VAHAN-based retrieval, confirmed field coverage and operational activation remain external for AUD-QR-07. The six physical and live checks remain open.
+**Historical completion.** That baseline recorded 84 mandatory controls and five of six conditional controls implemented, with 15/16 functional sections implemented. The current inventory also counts approved lead-language support and the Analytics funnel. Both baselines track production VAHAN retrieval under AUD-QR-07.
 
 **Section 15 clarification.** The client asked to remove the visible STOP prompt from chatbot replies. Revision `140dc2b` deployed that copy change. Remediation in `ce101cc` preserves typed STOP and corrects repeat suppression for senders without a lead.
 
-## Remediation review
+## Historical remediation review
 
 | Audit finding | Reviewed correction and verification |
 | --- | --- |
@@ -51,7 +51,7 @@ The earlier review approved `1863025` for staging. The classification endpoint n
 | Missing Service contact | The notification records an encrypted, validated number for its assigned staff user. Tests cover both channels, duplicate submissions, role isolation and the guarded additive migration. The final focused review also identified the salesperson-only access path; assigned recipients can read the callback number and use the mobile call action. The staging owner and non-owner API smoke checks passed. |
 | Commercial messaging | Existing business events are authoritative. Eligible notices pause without a mapping and resume in place with the original consent. Historical events recorded while disabled stay unsent. |
 | Dashboard counts and reports | Shared filters cover historical bookings, Retail, accepted referrals, referral purchases and matching test-drive event counts. Tests check Admin and Manager scopes and IST dates. |
-| Website chatbot | Nginx and the deployed routes are valid. The effective staging configuration has neither contact nor callback assignment, so the route deliberately returns 404. With process-local synthetic notices and existing active assignees, the page returned 200 and both flows completed. All synthetic data was rolled back. |
+| Website chatbot | At that earlier staging checkpoint, the route returned 404 with no callback destinations. With process-local synthetic notices and eligible assignees, the page returned 200 and both flows completed. The synthetic data was rolled back. |
 
 At the preceding staging checkpoint, full Laravel verification passed with 194 tests and 2,720 assertions on isolated MySQL. Flutter analysis and 26 widget tests passed. The staging APK rebuilt with the SHA-256 recorded in the staging report and cold-launched on the Android emulator.
 

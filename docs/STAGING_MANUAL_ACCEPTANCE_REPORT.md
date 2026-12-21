@@ -1,8 +1,18 @@
 # Mahindra UDO staging acceptance
 
-## Callback closure release
+## Current demo release
 
-Checkpoint `e47ca28753399fceb259f913a48d0c1b731bfe91` is deployed to EC2. SSM command `9049e83a-790d-4663-87e2-f3887d79f332` completed after the validated database and runtime backup at `/var/backups/mahindra-e47ca28753399fceb259f913a48d0c1b731bfe91.rSRILO`. All 32 runtime hashes and the before/after historical fingerprint matched. The 40 applied migrations were unchanged. HTTPS login returned 200 and invalid QR returned 410.
+On 21 December 2026, runtime `492d329` passed the deployment check after a database and file backup. All nine changed file hashes matched. Nginx, PHP-FPM, MySQL and the queue worker were active. The dashboard check matched appointment counts with Analytics, verified the filtered link and matched Pending, D+1 and D+2 totals to task drilldowns. Laravel passed 323 tests and 4,040 assertions. Android source is unchanged from `a05f232`. Flutter analysis and all 50 widget tests passed in the preceding review.
+
+The demo login and public assistant returned HTTP 200. The assistant displayed the welcome and both callback options. The unauthenticated web Tasks route redirected to sign-in and the task API returned HTTP 401.
+
+The demo uses Meta Cloud, the documented journey and driver-picked slots. The bulk flag is enabled. Automatic D+1 and D+2 are unconfigured. The recorded approved catalogue languages are English, Tamil, Kannada and Hindi. Active consent is English-only. Meta showed 45 regional templates and 15 revised English templates pending. Vehicle lookup uses the restricted StampMitra sandbox. The provider authorization request remains tracked as **#20644**.
+
+Physical testing is deferred at the project owner’s request. No customer messages were sent during this closure check. Live WhatsApp acceptance and production approvals remain open. [Acceptance checklist](#outstanding-physical-acceptance) ? [Responsible owners](IMPLEMENTATION_HANDOVER.md).
+
+## Historical callback closure release
+
+Checkpoint `e47ca28753399fceb259f913a48d0c1b731bfe91` was deployed to the earlier EC2 staging environment. SSM command `9049e83a-790d-4663-87e2-f3887d79f332` completed after the validated database and runtime backup at `/var/backups/mahindra-e47ca28753399fceb259f913a48d0c1b731bfe91.rSRILO`. All 32 runtime hashes and the before/after historical fingerprint matched. The 40 applied migrations were unchanged. HTTPS login returned 200 and invalid QR returned 410.
 
 The read-only inventory found seven active salesperson accounts eligible for mobile sign-in and two active administrator accounts eligible for web sign-in. Neither callback recipient has an approved designation in the available configuration. The public website assistant returns 404 while both destinations are unconfigured. Its effective welcome is “Welcome to Mahindra! How can we assist you today?”
 
