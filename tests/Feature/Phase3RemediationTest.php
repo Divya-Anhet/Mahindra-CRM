@@ -265,6 +265,7 @@ class Phase3RemediationTest extends TestCase
             'campaign cancelled during upload' => ['document', 'cancelled'],
             'eligible PDF' => ['document', 'eligible'],
             'eligible image' => ['image', 'eligible'],
+            'eligible custom text' => ['text', 'eligible'],
             'eligible template outside session' => ['template', 'eligible'],
         ];
     }
@@ -301,11 +302,15 @@ class Phase3RemediationTest extends TestCase
                 'sent_at' => now('UTC'), 'payload_redacted' => [],
             ]);
             $input['mode'] = 'session';
-            $input['attachment'] = $type === 'document'
-                ? UploadedFile::fake()->createWithContent('sample.pdf', "%PDF-1.4\n%%EOF")
-                : UploadedFile::fake()->createWithContent('sample.png', base64_decode(
-                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-                ));
+            if ($type === 'text') {
+                $input['message'] = 'Synthetic campaign message.';
+            } else {
+                $input['attachment'] = $type === 'document'
+                    ? UploadedFile::fake()->createWithContent('sample.pdf', "%PDF-1.4\n%%EOF")
+                    : UploadedFile::fake()->createWithContent('sample.png', base64_decode(
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+                    ));
+            }
         }
         $this->actingAs($admin, 'web')->post(route('admin.leads.whatsapp'), $input)
             ->assertSessionHasNoErrors()->assertRedirect(route('admin.leads.index'));
@@ -321,6 +326,11 @@ class Phase3RemediationTest extends TestCase
             $path = parse_url($request->url(), PHP_URL_PATH);
             if ($path === '/v24.0/10002/messages') {
                 $this->assertSame($type, $request['type']);
+                if ($type === 'text') {
+                    $this->assertSame('Synthetic campaign message.', $request['text']['body']);
+                } elseif (in_array($type, ['document', 'image'], true)) {
+                    $this->assertArrayNotHasKey('caption', $request[$type]);
+                }
 
                 return Http::response(['messages' => [['id' => 'wamid.synthetic.bulk']]]);
             }
@@ -355,7 +365,7 @@ class Phase3RemediationTest extends TestCase
         $run(); // A replay must never deliver the campaign twice or revive a blocked send.
         $log = MessageLog::findOrFail($job->messageLogId);
         if ($event === 'eligible') {
-            Http::assertSentCount(2);
+            Http::assertSentCount($type === 'text' ? 1 : 2);
             $this->assertSame('sent', $log->status);
             $this->assertSame('wamid.synthetic.bulk', $log->provider_id);
         } else {

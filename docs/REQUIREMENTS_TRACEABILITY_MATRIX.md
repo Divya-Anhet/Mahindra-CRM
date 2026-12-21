@@ -56,6 +56,12 @@ The referral fix was subsequently deployed to the EC2 demo in `1a4aca9`. The pub
 
 For AUD-BK-03 (final changes §§11 and 15 and original §8), a queued approved template must still match the lead’s preferred language when the worker starts and after the provider approval check. The worker records a language-change failure and skips the send. The campaign delivery history retains that failure for staff review. The two isolated regression cases verify that neither timing path sends the stale-language template, even on replay. Existing consent, STOP and session-window checks remain in force.
 
+### Customer-facing opt-out copy
+
+For AUD-WA-12 (final changes §15), the client confirmed removal of the repeated “Reply STOP to opt out” line. In-session bulk messages no longer append it, including attachments sent without a caption. When approved wording is rendered into an in-session text or button message, the standalone instruction is omitted and the rest of the copy remains. Provider-rendered templates use the copy held by Meta and require approved replacements. Incoming STOP, withdrawal and suppression continue to work.
+
+The demo account had 15 distinct mapped templates with the instruction. All 15 replacements were submitted to Meta with their existing parameters, buttons and other wording. The document template uses the approved English catalogue as its sample. The existing mappings continue to serve the journey while the replacements are pending.
+
 ## WhatsApp delivery on 20 December 2026
 
 For AUD-WA-04, AUD-WA-06 and AUD-WA-08 (original §5.2 and final changes §7), the demo uses customer-selected slots. The slot list acknowledges a request. If no times are available, the customer receives a staff follow-up notice. Finance waits for confirmation acceptance when the customer requests a drive and skips an existing answer. In-session declines mention potential referral rewards without promising a payout. The isolated Laravel suite passed 301 tests with 3,693 assertions, including coverage for the referral button, unavailable slots, message order and an existing finance answer.

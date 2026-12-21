@@ -1373,9 +1373,12 @@ class WhatsAppAndTestDriveTest extends TestCase
                 $name = $request['name'];
                 $components = [['type' => 'BODY', 'text' => $name === 'book' ? 'Proceed with booking?' : 'Order confirmed.']];
                 if ($name === 'book') {
+                    $components[] = ['type' => 'FOOTER', 'text' => 'Reply STOP to opt out.'];
                     $components[] = ['type' => 'BUTTONS', 'buttons' => [
                         ['type' => 'QUICK_REPLY', 'text' => 'Yes'], ['type' => 'QUICK_REPLY', 'text' => 'No'],
                     ]];
+                } else {
+                    $components[0]['text'] .= "\nReply STOP to opt out.";
                 }
 
                 return Http::response(['data' => [['name' => $name, 'language' => 'en', 'status' => 'APPROVED', 'components' => $components]]]);

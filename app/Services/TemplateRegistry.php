@@ -177,8 +177,9 @@ class TemplateRegistry
         if (array_diff($matches[0], array_keys($values)) || array_diff(array_keys($values), $matches[0])) {
             return null;
         }
-        $body = strtr($copy['body'], $values);
-        if (str_contains($body, '{{') || str_contains($body, '}}') || mb_strlen($body) > ($quickReplies ? 1024 : 4096)) {
+        $copyWithoutOptOutLine = preg_replace('/^[ \t]*Reply STOP to opt out\.?[ \t]*(?:\r?\n|\z)/mi', '', $copy['body']);
+        $body = rtrim(strtr($copyWithoutOptOutLine ?? $copy['body'], $values));
+        if ($body === '' || str_contains($body, '{{') || str_contains($body, '}}') || mb_strlen($body) > ($quickReplies ? 1024 : 4096)) {
             return null;
         }
 

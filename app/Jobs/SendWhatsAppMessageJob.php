@@ -556,7 +556,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
             return WhatsAppSendResult::permanentFailure('campaign_ineligible', 'Bulk messaging or the customer session is unavailable.');
         }
 
-        $body = filled($campaign->body) ? $campaign->body."\n\nReply STOP to opt out." : 'Reply STOP to opt out.';
+        $body = filled($campaign->body) ? $campaign->body : null;
+        if ($body === null && ! in_array($campaign->attachment_type, ['pdf', 'image'], true)) {
+            return WhatsAppSendResult::permanentFailure('campaign_empty', 'The campaign has no message or attachment.');
+        }
         $authorizeDispatch = fn () => $this->authorizeBulkDispatch($lead, requiresSession: true);
 
         return match ($campaign->attachment_type) {
