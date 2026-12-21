@@ -23,7 +23,7 @@ function fixture() {
     const fuel = addField('fuel_type');
     const age = addField('vehicle_age');
     const usage = addField('usage', 'cargo');
-    return { form, registration, brand, fuel, age, usage, addField, prefill: context.prefillVehicleFields };
+    return { form, registration, brand, fuel, age, usage, addField, prefill: context.prefillVehicleFields, lookupMessage: context.vehicleLookupMessage };
 }
 
 test('vehicle prefill preserves manual input and removes stale untouched values when plate changes', () => {
@@ -62,4 +62,43 @@ test('an unlisted manufacturer prefills the editable Other brand field', () => {
     f.registration.dispatchEvent(new Event('input'));
     assert.equal(f.brand.value, '');
     assert.equal(other.value, '');
+});
+
+test('plate scan translates each lookup outcome and restores English without rescanning', () => {
+    const picker = new EventTarget();
+    const status = { childNodes: [] };
+    const hint = {};
+    const document = {
+        documentElement: {},
+        getElementById: () => picker,
+        querySelector: selector => selector === '[data-language-note]' ? hint : null,
+        querySelectorAll: () => [status],
+    };
+    const { lookupMessage } = fixture();
+    let observeChanges;
+    vm.runInNewContext(readFileSync(resolve(__dirname, '../../public/js/driver-language.js'), 'utf8'), {
+        document,
+        window: new EventTarget(),
+        Node: { TEXT_NODE: 3 },
+        MutationObserver: class {
+            constructor(callback) { observeChanges = callback; }
+            observe() {}
+        },
+    });
+    for (const outcome of ['sandbox_found', 'found', 'consent_required', 'not_found', 'rate_limited', 'invalid_plate', 'disabled', 'error']) {
+        const english = lookupMessage({ vahan_status: outcome }, true);
+        const node = { nodeType: 3, nodeValue: english, isConnected: true };
+        status.childNodes = [node];
+        for (const locale of ['ta', 'kn', 'hi']) {
+            picker.value = locale;
+            picker.dispatchEvent(new Event('change'));
+            observeChanges([{ addedNodes: [node] }]);
+            assert.ok(!node.nodeValue.includes('Plate read.'), locale);
+            assert.ok(!node.nodeValue.includes(english.slice('Plate read. '.length)), `${locale}: ${outcome}`);
+        }
+        picker.value = 'en';
+        picker.dispatchEvent(new Event('change'));
+        assert.equal(node.nodeValue, english);
+        node.isConnected = false;
+    }
 });

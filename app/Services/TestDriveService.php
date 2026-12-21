@@ -138,6 +138,7 @@ class TestDriveService
             }
 
             $before = [
+                'booked_at' => $lockedDrive->booked_at->toIso8601String(),
                 'showroom_id' => $lockedDrive->showroom_id,
                 'date' => $lockedDrive->date?->format('Y-m-d'),
                 'time_slot' => $lockedDrive->time_slot,
@@ -151,6 +152,10 @@ class TestDriveService
                 ]);
             }
 
+            // A request can wait overnight. The first slot determines the booking day.
+            if ($lockedDrive->showroom_id === null || $lockedDrive->date === null || blank($lockedDrive->time_slot)) {
+                $lockedDrive->booked_at = CarbonImmutable::now('UTC');
+            }
             $lockedDrive->showroom_id = $showroom->id;
             $lockedDrive->date = $date;
             $lockedDrive->time_slot = $timeSlot;
@@ -166,7 +171,7 @@ class TestDriveService
                 TestDriveSlot::where('test_drive_id', $lockedDrive->id)->update(['test_drive_id' => null]);
             }
 
-            if ($slotChanged || $lockedDrive->confirmationMessage?->status === 'failed' || $lockedDrive->confirmation_message_id === null) {
+            if ($slotChanged || $lockedDrive->confirmationMessage?->failedDefinitively() || $lockedDrive->confirmation_message_id === null) {
                 $this->queueConfirmation($lockedDrive, $lockedLead);
             }
 
@@ -175,6 +180,7 @@ class TestDriveService
                 record: $lockedDrive,
                 before: $before,
                 after: [
+                    'booked_at' => $lockedDrive->booked_at->toIso8601String(),
                     'showroom_id' => $lockedDrive->showroom_id,
                     'date' => $lockedDrive->date?->format('Y-m-d'),
                     'time_slot' => $lockedDrive->time_slot,

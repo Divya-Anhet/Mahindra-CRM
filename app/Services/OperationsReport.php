@@ -45,13 +45,13 @@ class OperationsReport
             if ($stage === 'confirmed') {
                 $leads->withConfirmedTestDriveInterest();
             }
-            $events = fn (Builder $drive) => $this->dashboardDriveEvents($drive, $stage, $filters);
+            $events = fn (Builder $drive) => $this->testDriveEvents($drive, $stage, $filters);
             $leads->whereHas('testDrives', $events)->withCount(['testDrives as matching_drive_events_count' => $events]);
         } elseif ($stage !== null) {
             match ($filters['test_drive_stage']) {
                 'confirmed' => $leads->withConfirmedTestDriveInterest()->whereHas('testDrives'),
                 'requested' => $leads->whereHas('testDrives'),
-                'scheduled' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNotNull('date')->whereNotNull('showroom_id')->whereNull('attendance')),
+                'scheduled' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->scheduled()),
                 'pending' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->whereNull('attendance')),
                 'attended' => $leads->whereHas('latestTestDrive', fn (Builder $drive) => $drive->where('attendance', 'attended')),
             };
@@ -70,9 +70,9 @@ class OperationsReport
         return $drivePeriod && $metric === null ? $leads : $this->applyDashboardMetric($leads, $metric, $filters);
     }
 
-    public function dashboardDriveEvents(Builder $drives, string $stage, array $filters): Builder
+    public function testDriveEvents(Builder $drives, ?string $stage, array $filters): Builder
     {
-        $drives->when($stage === 'scheduled', fn (Builder $query) => $query->whereNotNull('date')->whereNotNull('showroom_id'));
+        $drives->when($stage === 'scheduled', fn (Builder $query) => $query->scheduled());
 
         return $this->within($drives, $stage === 'requested' ? 'created_at' : 'booked_at', $filters);
     }

@@ -1,9 +1,6 @@
 @php($isLeads = request()->routeIs('admin.leads.index'))
 <form method="GET" action="{{ $isLeads ? route('admin.leads.index') : route('admin.analytics') }}" class="card filter-grid filter-grid--5" style="margin-block-end: var(--s4);">
     @if(request()->routeIs('admin.leads.index'))
-        @if(request()->boolean('drive_period'))
-            <input type="hidden" name="drive_period" value="1">
-        @endif
         <x-ui.select name="dashboard_metric" label="Dashboard metric">
             <option value="">All leads</option>
             @foreach(['vehicle_bookings' => 'Total Bookings', 'retail_conversions' => 'Retail Conversions', 'referral_leads' => 'Referral Leads', 'referral_conversions' => 'Successful Referral Conversions'] as $metric => $label)

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'language.dart';
+
 import 'udo_notice.dart';
 import 'udo_theme.dart';
 
@@ -24,7 +26,7 @@ class UdoBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        label,
+        context.tr(label),
         style: TextStyle(
           color: foreground,
           fontSize: 12,
@@ -43,22 +45,22 @@ class CategoryBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return switch (category?.toLowerCase()) {
-      'hot' => const UdoBadge(
+      'hot' => UdoBadge(
         label: 'Hot',
         foreground: UdoTheme.accentHover,
         background: UdoTheme.accentSoft,
       ),
-      'warm' => const UdoBadge(
+      'warm' => UdoBadge(
         label: 'Warm',
         foreground: UdoTheme.warning,
         background: UdoTheme.warningSurface,
       ),
-      'weak' => const UdoBadge(
+      'weak' => UdoBadge(
         label: 'Weak',
         foreground: UdoTheme.muted,
         background: UdoTheme.canvas,
       ),
-      _ => const UdoBadge(
+      _ => UdoBadge(
         label: 'Unrated',
         foreground: UdoTheme.muted,
         background: UdoTheme.canvas,
@@ -150,7 +152,7 @@ class EmptyStateCard extends StatelessWidget {
             ),
             const SizedBox(height: UdoTheme.space2),
             Text(
-              message,
+              context.tr(message),
               style: const TextStyle(color: UdoTheme.muted),
               textAlign: TextAlign.center,
             ),
@@ -184,7 +186,7 @@ class ErrorStateCard extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
+              label: Text(context.tr('Retry')),
             ),
           ],
         ),
@@ -217,7 +219,7 @@ class DetailRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  label,
+                  context.tr(label),
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

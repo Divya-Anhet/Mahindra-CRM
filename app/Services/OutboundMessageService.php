@@ -39,6 +39,16 @@ class OutboundMessageService
 
     public function canSendToLead(Lead $lead): ?string
     {
+        return $this->deliveryBlockReason($lead, customerReply: false);
+    }
+
+    public function customerReplyBlockReason(Lead $lead): ?string
+    {
+        return $this->deliveryBlockReason($lead, customerReply: true);
+    }
+
+    private function deliveryBlockReason(Lead $lead, bool $customerReply): ?string
+    {
         if ($lead->wa_number === null) {
             return 'data_erasure';
         }
@@ -51,7 +61,11 @@ class OutboundMessageService
             ->whereNull('withdrawn_at')
             ->exists();
 
-        if (! $hasActiveConsent) {
+        // A customer can ask for help without opting into outbound messaging.
+        // Never use this exception for a withdrawal or a business-initiated send.
+        if (! $hasActiveConsent && (! $customerReply
+            || ! in_array($lead->source, ['whatsapp', 'manual', 'website'], true)
+            || $lead->consents()->exists())) {
             return 'consent_withdrawn';
         }
 
@@ -124,7 +138,8 @@ class OutboundMessageService
 
             $previous = $lead->messageLogs()->where('direction', 'out')
                 ->where('transition_key', "lead_captured:{$lead->id}")
-                ->where(fn ($query) => $query->where('status', 'queued')->orWhere('provider_id', 'not like', 'wamid.fake.%'))
+                ->where(fn ($query) => $query->where('status', 'queued')->orWhere('error_code', MessageLog::OUTCOME_UNKNOWN)
+                    ->orWhere('provider_id', 'not like', 'wamid.fake.%'))
                 ->first();
             if ($previous !== null) {
                 return $previous;
@@ -152,16 +167,18 @@ class OutboundMessageService
     public function resumeApprovedFirstContacts(): void
     {
         foreach ([TemplateRegistry::FIRST_CONTACT => 'qr_code_id', TemplateRegistry::FIRST_CONTACT_REFERRAL => 'referrer_lead_id'] as $name => $source) {
-            $template = $this->templates->resolve($name);
-            if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
-                continue;
+            $languages = Lead::whereNotNull($source)->where('status', LeadStatus::New)->distinct()->pluck('language');
+            foreach ($languages as $language) {
+                $template = $this->templates->resolve($name, $language);
+                if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
+                    continue;
+                }
+                Lead::whereNotNull($source)->where('status', LeadStatus::New)->where('language', $language)
+                    ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
+                    ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
+                        ->where('template_name', $template['name'])->whereNotNull('transition_key'))
+                    ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
             }
-
-            Lead::whereNotNull($source)->where('status', LeadStatus::New)
-                ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
-                ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
-                    ->where('template_name', $template['name'])->whereNotNull('transition_key'))
-                ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
         }
     }
 
@@ -290,13 +307,75 @@ class OutboundMessageService
         );
     }
 
-    public function queueCatalog(Lead $lead, VehicleModel $model, string $transitionKey): ?MessageLog
+    public function resumeMissingCatalogues(): void
     {
-        $asset = CatalogAsset::where('model_id', $model->id)
+        Lead::where('status', LeadStatus::ModelSelected)
+            ->whereHas('messageLogs', fn ($logs) => $logs->where('direction', 'out')
+                ->where('status', 'failed')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->whereIn('error_code', ['no_approved_catalog_asset', 'template_unmapped']))
+            ->whereExists(fn ($assets) => $assets->selectRaw('1')->from('catalog_assets')
+                ->whereColumn('catalog_assets.model_id', 'leads.model_id')
+                ->whereColumn('catalog_assets.language', 'leads.language')
+                ->where('approved', true))
+            ->eachById(fn (Lead $candidate) => $this->resumeCatalogue($candidate->id));
+    }
+
+    private function resumeCatalogue(int $leadId): void
+    {
+        DB::transaction(function () use ($leadId): void {
+            $lead = Lead::lockForUpdate()->find($leadId);
+            if ($lead === null || $lead->status !== LeadStatus::ModelSelected || $this->canSendToLead($lead) !== null) {
+                return;
+            }
+
+            $model = $lead->model;
+            if ($model === null || ! $model->active) {
+                return;
+            }
+
+            $blockingAttempt = $lead->messageLogs()->where('direction', 'out')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->where(fn ($logs) => $logs->whereNotNull('provider_id')
+                    ->orWhere('status', '!=', 'failed')
+                    ->orWhereNotIn('error_code', ['no_approved_catalog_asset', 'template_unmapped'])
+                    ->orWhereNull('error_code'))
+                ->exists();
+            if ($blockingAttempt) {
+                return;
+            }
+
+            $asset = $this->approvedCatalogue($lead, $model);
+            if ($asset === null || (! $this->hasOpenCustomerWindow($lead)
+                && $this->templates->resolve(TemplateRegistry::CATALOG, $lead->language, $asset->file_type) === null)) {
+                return;
+            }
+
+            $lastWindowFailure = $lead->messageLogs()->where('direction', 'out')
+                ->where('payload_redacted->logical_template', TemplateRegistry::CATALOG)
+                ->where('status', 'failed')->whereNull('provider_id')
+                ->where('error_code', 'template_unmapped')->whereNotNull('transition_key')
+                ->latest('id')->value('id');
+            $transitionKey = "model_selected:{$lead->id}:{$model->id}";
+            if ($lastWindowFailure !== null) {
+                $transitionKey .= ":retry:{$lastWindowFailure}";
+            }
+            $this->queueCatalogueAsset($lead, $model, $asset, $transitionKey);
+        }, 3);
+    }
+
+    private function approvedCatalogue(Lead $lead, VehicleModel $model): ?CatalogAsset
+    {
+        return CatalogAsset::where('model_id', $model->id)
             ->where('language', $lead->language)
             ->where('approved', true)
-            ->orderByDesc('id')
+            ->latest('id')
             ->first();
+    }
+
+    public function queueCatalog(Lead $lead, VehicleModel $model, string $transitionKey): ?MessageLog
+    {
+        $asset = $this->approvedCatalogue($lead, $model);
 
         if ($asset === null) {
             return MessageLog::create([
@@ -316,6 +395,11 @@ class OutboundMessageService
             ]);
         }
 
+        return $this->queueCatalogueAsset($lead, $model, $asset, $transitionKey);
+    }
+
+    private function queueCatalogueAsset(Lead $lead, VehicleModel $model, CatalogAsset $asset, string $transitionKey): ?MessageLog
+    {
         return $this->queueSend(
             lead: $lead,
             logicalName: TemplateRegistry::CATALOG,
@@ -392,7 +476,7 @@ class OutboundMessageService
                 ->when($renewal !== null, fn ($logs) => $logs->where(fn ($current) => $current
                     ->where('transition_key', 'like', "renewed:{$renewal}:%")
                     ->orWhere('payload_redacted->staging_consent_id', $renewal)))
-                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->blocksRedispatch()
                 ->latest('id')->first();
             if ($existing !== null) {
                 return $existing;
@@ -450,7 +534,7 @@ class OutboundMessageService
                     ->where('transition_key', 'like', "renewed:{$renewal}:%")
                     ->orWhere('payload_redacted->staging_consent_id', $renewal)))
                 ->whereIn('payload_redacted->logical_template', [TemplateRegistry::PURCHASE_UPDATE, 'vehicle_purchased'])
-                ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+                ->blocksRedispatch()
                 ->exists();
             if ($alreadyActive) {
                 return null;
@@ -495,15 +579,63 @@ class OutboundMessageService
             return null;
         }
         $existing = $lead->messageLogs()->where('direction', 'out')
-            ->where('payload_redacted->logical_template', 'purchase_interest_thanks')
+            ->where('payload_redacted->logical_template', TemplateRegistry::PURCHASE_INTEREST_THANKS)
             ->where('payload_redacted->consent_id', $consentId)->oldest('id')->first();
 
-        return $existing ?? $this->queueSend($lead, 'purchase_interest_thanks', "purchase_interest_thanks:{$consentId}", [], allowSession: true);
+        return $existing ?? $this->queueSend($lead, TemplateRegistry::PURCHASE_INTEREST_THANKS, "purchase_interest_thanks:{$consentId}", [], allowSession: true);
+    }
+
+    public function resumePurchaseAcknowledgements(): void
+    {
+        $purpose = TemplateRegistry::PURCHASE_INTEREST_THANKS;
+        if (! config('udo.whatsapp_documented_journey') && ! config('udo.client_whatsapp_journey')) {
+            return;
+        }
+
+        MessageLog::where('direction', 'out')->where('status', 'failed')->whereNull('provider_id')
+            ->where('error_code', 'template_unmapped')->where('payload_redacted->logical_template', $purpose)
+            ->eachById(function (MessageLog $candidate) use ($purpose): void {
+                DB::transaction(function () use ($candidate, $purpose): void {
+                    $lead = Lead::lockForUpdate()->find($candidate->lead_id);
+                    $log = MessageLog::whereKey($candidate->id)->where('status', 'failed')
+                        ->whereNull('provider_id')->where('error_code', 'template_unmapped')->lockForUpdate()->first();
+                    if ($log === null || $lead === null || $lead->status === LeadStatus::Purchased
+                        || $this->canSendToLead($lead) !== null
+                        || app(WhatsAppJourney::class)->currentDecision($lead, TemplateRegistry::PURCHASE_INTEREST) !== true) {
+                        return;
+                    }
+
+                    $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
+                    $meta = $log->payload_redacted;
+                    $boundId = $meta['consent_id'] ?? $meta['staging_consent_id'] ?? null;
+                    // Legacy unmapped rows had no consent ID. Only an unambiguous original grant is safe.
+                    if ($consent === null || ($boundId !== null && (int) $boundId !== $consent->id)
+                        || ($boundId === null && ($lead->consents()->count() !== 1 || $consent->granted_at === null
+                            || $consent->granted_at->gt($log->created_at)))) {
+                        return;
+                    }
+                    $template = $this->templates->resolve($purpose, $lead->language);
+                    if ($template === null || $lead->messageLogs()->where('direction', 'out')
+                        ->where('payload_redacted->logical_template', $purpose)
+                        ->where('payload_redacted->consent_id', $consent->id)->blocksRedispatch()->exists()) {
+                        return;
+                    }
+
+                    $log->update([
+                        'template_name' => $template['name'], 'status' => 'queued', 'message_type' => 'template',
+                        'error_code' => null, 'error' => null,
+                        'transition_key' => $log->transition_key ?? "purchase_interest_thanks:{$consent->id}",
+                        'payload_redacted' => [...$meta, 'consent_id' => $consent->id, 'language' => $template['language'],
+                            'session_only' => false, 'allow_session' => false, 'mapping_recovered' => true],
+                    ]);
+                    SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                }, 3);
+            });
     }
 
     public function queueCustomerSession(Lead $lead, string $action, string $key): bool
     {
-        if ($this->canSendToLead($lead) !== null || ! $this->hasOpenCustomerWindow($lead)) {
+        if ($this->customerReplyBlockReason($lead) !== null || ! $this->hasOpenCustomerWindow($lead)) {
             return false;
         }
 
@@ -515,7 +647,10 @@ class OutboundMessageService
             'direction' => 'out',
             'message_type' => 'customer_session',
             'status' => 'queued',
-            'payload_redacted' => ['session_action' => $action],
+            'payload_redacted' => [
+                'session_action' => $action,
+                'recipient_hash' => MobileNumber::hashForSuppression($lead->wa_number),
+            ],
         ]);
         if ($log->wasRecentlyCreated) {
             SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
@@ -566,6 +701,13 @@ class OutboundMessageService
             $transitionKey = "renewed:{$renewal}:".hash('sha256', $transitionKey);
         }
 
+        // A template remap must not bypass the original event's uncertain send.
+        $uncertain = $lead->messageLogs()->where('direction', 'out')->where('transition_key', $transitionKey)
+            ->where('error_code', MessageLog::OUTCOME_UNKNOWN)->first();
+        if ($uncertain !== null) {
+            return $uncertain;
+        }
+
         if ($asset !== null && ! $asset->approved) {
             return MessageLog::create([
                 'lead_id' => $lead->id,
@@ -598,6 +740,7 @@ class OutboundMessageService
                 'error' => "Template '{$logicalName}' is not mapped in app_settings.",
                 'payload_redacted' => [
                     'logical_template' => $logicalName,
+                    ...($logicalName === TemplateRegistry::PURCHASE_INTEREST_THANKS ? ['consent_id' => $activeConsentId] : []),
                     'language' => $preferredLanguage,
                     'placeholders' => $placeholders,
                     ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),

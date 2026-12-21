@@ -115,6 +115,8 @@ class WhatsAppWebhookController extends Controller
             ? CarbonImmutable::createFromTimestampUTC((int) $timestamp)
             : null;
 
-        return $inbound->handle($providerId, $from, $type, $payload, $receivedAt) === 'retry_welcome';
+        $outcome = $inbound->handle($providerId, $from, $type, $payload, $receivedAt);
+
+        return in_array($outcome, ['retry_welcome', 'retry_chatbot'], true);
     }
 }

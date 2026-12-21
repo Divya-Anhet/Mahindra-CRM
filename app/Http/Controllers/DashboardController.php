@@ -10,6 +10,7 @@ use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\TestDrive;
 use App\Models\User;
+use App\Models\WhatsAppFollowUpTask;
 use App\Services\OperationsReport;
 use App\Services\TestDriveFeedback;
 use Carbon\CarbonImmutable;
@@ -75,7 +76,10 @@ class DashboardController extends Controller
         $yesterdayStartUtc = $nowLocal->subDay()->startOfDay()->setTimezone('UTC');
 
         $totalLeads = (clone $filteredLeads)->count();
-        $todayLeads = (clone $leadBase)->where('created_at', '>=', $todayStartUtc)->count();
+        $todayLeads = (clone $leadBase)
+            ->where('created_at', '>=', $todayStartUtc)
+            ->where('created_at', '<', $nowLocal->addDay()->startOfDay()->utc())
+            ->count();
         $yesterdayLeads = (clone $leadBase)
             ->where('created_at', '>=', $yesterdayStartUtc)
             ->where('created_at', '<', $todayStartUtc)
@@ -84,7 +88,7 @@ class DashboardController extends Controller
         $driveBase = TestDrive::query()->whereHas('lead', $scopeLeads);
 
         $reports = app(OperationsReport::class);
-        $testDrivesBooked = $reports->dashboardDriveEvents(clone $driveBase, 'requested', [
+        $testDrivesBooked = $reports->testDriveEvents(clone $driveBase, 'requested', [
             'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
         ])->count();
         $todayTestDrives = (clone $driveBase)
@@ -102,28 +106,31 @@ class DashboardController extends Controller
         $purchasedCount = $countMetric('retail_conversions');
         $totalReferrals = $countMetric('referral_leads');
 
+        $taskLeadScope = fn ($query) => $query->whereNull('anonymized_at')
+            ->when($standId, fn ($lead) => $lead->where('stand_id', $standId))
+            ->when($classification, fn ($lead) => $lead->where('classification', $classification));
         $pendingTasks = FollowUpTask::open()
-            ->whereHas('lead', fn ($query) => $query->whereNull('anonymized_at')
-                ->when($standId, fn ($lead) => $lead->where('stand_id', $standId))
-                ->when($classification, fn ($lead) => $lead->where('classification', $classification)))
+            ->whereHas('lead', $taskLeadScope)
             ->visibleTo($actor)
             ->when($salespersonId, fn ($query) => $query->where('salesperson_id', $salespersonId))
             ->fromTaskDate($rangeStartUtc);
 
         $pendingWhatsAppTasks = WhatsAppFollowUpTask::query()->where('status', 'pending')
-            ->whereHas('lead', fn ($query) => $scopeLeads($query)->whereNull('anonymized_at'))
+            ->whereDoesntHave('followUpTask')
+            ->whereHas('lead', $taskLeadScope)
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->when($salespersonId, fn ($query) => $query->where('assigned_staff_id', $salespersonId))
             ->when($rangeStartUtc, fn ($query) => $query->where('created_at', '>=', $rangeStartUtc))
             ->count();
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
 
         $bookingCount = $countMetric('vehicle_bookings');
-        $confirmedDriveCount = $reports->dashboardDriveEvents(
+        $confirmedDriveCount = $reports->testDriveEvents(
             (clone $driveBase)->whereHas('lead', fn ($query) => $query->withConfirmedTestDriveInterest()),
             'confirmed', $leadDrilldownFilters,
         )->count();
-        $scheduledDriveCount = $reports->dashboardDriveEvents(clone $driveBase, 'scheduled', $leadDrilldownFilters)->count();
+        $scheduledDriveCount = $reports->testDriveEvents(clone $driveBase, 'scheduled', $leadDrilldownFilters)->count();
         $referralConversions = $countMetric('referral_conversions');
 
         // Trend chart series (last 7 days or 30 days)
@@ -242,6 +249,11 @@ class DashboardController extends Controller
                 'classification' => $classification,
             ],
             'leadDrilldownFilters' => $leadDrilldownFilters,
+            'todayLeadDrilldownFilters' => [
+                ...$leadDrilldownFilters,
+                'from' => $nowLocal->toDateString(),
+                'to' => $nowLocal->toDateString(),
+            ],
             'filterOptions' => [
                 'stands' => AutoStand::where('active', true)->orderBy('name')->get(['id', 'name']),
                 'salespeople' => User::when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),

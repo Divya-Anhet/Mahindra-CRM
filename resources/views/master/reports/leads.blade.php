@@ -3,6 +3,7 @@
 @section('title', 'Leads')
 
 @section('content')
+    @php($canQueueWhatsApp = auth()->user()->can('view-all-leads-reports') && config('udo.whatsapp_bulk.enabled'))
     <div class="page-heading">
         <h1>Leads</h1>
         @can('view-all-leads-reports')
@@ -10,7 +11,7 @@
         @endcan
     </div>
     @include('master.reports.filters')
-    @if(config('udo.whatsapp_bulk.enabled'))
+    @if($canQueueWhatsApp)
         <form id="lead-whatsapp" class="card filter-grid" method="POST" enctype="multipart/form-data" action="{{ route('admin.leads.whatsapp') }}" style="margin-block-end: var(--s4);">
             @csrf
             <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
@@ -33,7 +34,7 @@
                 @forelse($leads as $lead)
                     <tr>
                         <td data-label="Driver">
-                            @if(config('udo.whatsapp_bulk.enabled'))
+                            @if($canQueueWhatsApp)
                                 <label class="checkbox-row">
                                     <input type="checkbox" form="lead-whatsapp" name="lead_ids[]" value="{{ $lead->id }}" @checked(in_array((string) $lead->id, old('lead_ids', [])))>
                                     Select {{ $lead->name }}

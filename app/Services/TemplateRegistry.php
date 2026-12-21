@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AppSetting;
+use App\Support\UdoLanguage;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +25,8 @@ class TemplateRegistry
     public const TEST_DRIVE_QUESTION = 'test_drive_question';
 
     public const PURCHASE_INTEREST = 'purchase_interest';
+
+    public const PURCHASE_INTEREST_THANKS = 'purchase_interest_thanks';
 
     public const FINANCE_ASSISTANCE = 'finance_assistance';
 
@@ -49,6 +52,16 @@ class TemplateRegistry
 
     public const APPROVAL_PENDING = 'template_approval_pending';
 
+    public static function supportsApprovedSession(string $purpose): bool
+    {
+        return in_array($purpose, [
+            self::TEST_DRIVE_CONFIRMATION, self::PURCHASE_UPDATE,
+            self::REFERRAL_ACCEPTED, self::BONUS_ATTENDANCE, self::BONUS_PURCHASE, self::BONUS_PAYOUT_UPDATE,
+            'vehicle_booking_question', 'advance_payment_received', 'order_confirmed', 'vehicle_purchased',
+            'purchase_interest_question', 'finance_question', 'test_drive_feedback_question',
+        ], true);
+    }
+
     public function managesFirstContactApproval(): bool
     {
         return config('udo.whatsapp_driver') === 'cloud' && ctype_digit((string) config('udo.whatsapp_waba_id'));
@@ -56,18 +69,28 @@ class TemplateRegistry
 
     public function templateApproved(array $template, bool $refresh = false, bool $checkOnCacheMiss = false): bool
     {
+        return $this->approvedCopy($template, $refresh, $checkOnCacheMiss) !== null;
+    }
+
+    /**
+     * Null means unapproved. An empty array requires native template delivery.
+     *
+     * @return array{body: string, buttons: list<string>}|array{}|null
+     */
+    public function approvedCopy(array $template, bool $refresh = false, bool $checkOnCacheMiss = false): ?array
+    {
         $account = (string) config('udo.whatsapp_waba_id');
         $version = (string) config('udo.whatsapp_graph_version');
         $token = (string) config('udo.whatsapp_access_token');
         if (! $this->managesFirstContactApproval() || ! preg_match('/\Av[1-9]\d*\.\d+\z/', $version) || $token === '') {
-            return false;
+            return null;
         }
 
-        $key = 'udo:template-approval:'.hash('sha256', json_encode([$account, $version, $token, $template['name'], $template['language']], JSON_THROW_ON_ERROR));
+        $key = 'udo:template-approval:v2:'.hash('sha256', json_encode([$account, $version, $token, $template['name'], $template['language']], JSON_THROW_ON_ERROR));
         if (! $refresh) {
             $cachedApproval = Cache::get($key);
             if ($cachedApproval !== null || ! $checkOnCacheMiss) {
-                return $cachedApproval === true;
+                return is_array($cachedApproval) ? $cachedApproval : null;
             }
         }
 
@@ -76,20 +99,91 @@ class TemplateRegistry
                 ->get("https://graph.facebook.com/{$version}/{$account}/message_templates", [
                     'name' => $template['name'],
                     'language' => $template['language'],
-                    'fields' => 'name,language,status',
+                    'fields' => 'name,language,status,components',
                 ]);
-            $approved = $response->successful() && collect($response->json('data', []))->contains(
-                fn (array $entry): bool => ($entry['name'] ?? null) === $template['name']
+            $approved = $response->successful() ? collect($response->json('data', []))->first(
+                fn ($entry): bool => ($entry['name'] ?? null) === $template['name']
                     && ($entry['language'] ?? null) === $template['language']
                     && ($entry['status'] ?? null) === 'APPROVED',
-            );
+            ) : null;
         } catch (ConnectionException) {
-            $approved = false;
+            $approved = null;
         }
 
-        Cache::put($key, $approved, now()->addMinutes(2));
+        // Never cache the provider's examples, URLs, media or customer values.
+        $copy = $approved === null ? null : $this->extractCopy($approved['components'] ?? [], $template['language']);
+        Cache::put($key, $copy ?? false, now()->addMinutes(2));
 
-        return $approved;
+        return $copy;
+    }
+
+    private function extractCopy(mixed $components, string $locale): array
+    {
+        if (! is_array($components)) {
+            return [];
+        }
+
+        $parts = [];
+        foreach ($components as $component) {
+            $type = $component['type'] ?? null;
+            if (! in_array($type, ['BODY', 'FOOTER', 'BUTTONS'], true) || isset($parts[$type])) {
+                return [];
+            }
+            $parts[$type] = $component;
+        }
+
+        $body = $parts['BODY']['text'] ?? null;
+        if (! is_string($body) || trim($body) === '') {
+            return [];
+        }
+        if (isset($parts['FOOTER'])) {
+            $footer = $parts['FOOTER']['text'] ?? null;
+            if (! is_string($footer)) {
+                return [];
+            }
+            $body .= "\n".$footer;
+        }
+
+        $buttons = [];
+        if (isset($parts['BUTTONS'])) {
+            $items = $parts['BUTTONS']['buttons'] ?? null;
+            $expected = array_map(fn ($title) => UdoLanguage::text($locale, $title), ['Yes', 'No']);
+            if (! is_array($items) || count($items) !== 2 || array_column($items, 'type') !== ['QUICK_REPLY', 'QUICK_REPLY']
+                || array_column($items, 'text') !== $expected) {
+                return [];
+            }
+            $buttons = $expected;
+        }
+
+        return ['body' => $body, 'buttons' => $buttons];
+    }
+
+    /** Render only an exact match for all expected parameters and reply buttons. */
+    public static function sessionBody(array $copy, array $parameters, bool $named, array $quickReplies): ?string
+    {
+        if ($copy === [] || count($copy['buttons']) !== count($quickReplies)) {
+            return null;
+        }
+
+        $values = [];
+        foreach ($parameters as $key => $value) {
+            $variable = $named ? $key : count($values) + 1;
+            if (! is_scalar($value) || trim((string) $value) === '' || preg_match('/[\r\n\t]/', (string) $value)) {
+                return null;
+            }
+            $values['{{'.$variable.'}}'] = (string) $value;
+        }
+        preg_match_all('/\{\{[^{}]+\}\}/', $copy['body'], $matches);
+        if (array_diff($matches[0], array_keys($values)) || array_diff(array_keys($values), $matches[0])) {
+            return null;
+        }
+        $copyWithoutOptOutLine = preg_replace('/^[ \t]*Reply STOP to opt out\.?[ \t]*(?:\r?\n|\z)/mi', '', $copy['body']);
+        $body = rtrim(strtr($copyWithoutOptOutLine ?? $copy['body'], $values));
+        if ($body === '' || str_contains($body, '{{') || str_contains($body, '}}') || mb_strlen($body) > ($quickReplies ? 1024 : 4096)) {
+            return null;
+        }
+
+        return $body;
     }
 
     /**
@@ -116,7 +210,7 @@ class TemplateRegistry
             self::BONUS_PURCHASE,
             self::BONUS_PAYOUT_UPDATE,
             'purchase_interest_question',
-            'purchase_interest_thanks',
+            self::PURCHASE_INTEREST_THANKS,
             'finance_question',
             'test_drive_feedback_question',
             'vehicle_booking_question',
@@ -170,25 +264,18 @@ class TemplateRegistry
             'image' => self::CATALOG_IMAGE,
             default => null,
         } : null;
-        $entry = ($variant === null ? null : ($map[$variant] ?? null)) ?? ($map[$logicalName] ?? null);
-
-        if (! is_array($entry)) {
-            return null;
+        $locale = UdoLanguage::base($fallbackLanguage);
+        foreach (array_filter([$variant, $logicalName]) as $purpose) {
+            foreach ([$purpose.':'.$locale, $purpose] as $key) {
+                $entry = $map[$key] ?? null;
+                $name = trim((string) ($entry['name'] ?? ''));
+                $language = trim((string) ($entry['language'] ?? '')) ?: 'en';
+                if ($name !== '' && UdoLanguage::base($language) === $locale) {
+                    return ['logical_name' => $logicalName, 'name' => $name, 'language' => $language];
+                }
+            }
         }
 
-        $name = isset($entry['name']) && is_string($entry['name']) ? trim($entry['name']) : '';
-        if ($name === '') {
-            return null;
-        }
-
-        $language = isset($entry['language']) && is_string($entry['language']) && trim($entry['language']) !== ''
-            ? trim($entry['language'])
-            : $fallbackLanguage;
-
-        return [
-            'logical_name' => $logicalName,
-            'name' => $name,
-            'language' => $language,
-        ];
+        return null;
     }
 }

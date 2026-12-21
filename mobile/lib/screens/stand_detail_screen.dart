@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:flutter/services.dart';
 
 import '../api/udo_api.dart';
@@ -67,7 +70,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
     final count = int.tryParse(_countController.text.trim());
     if (_countController.text.trim().isNotEmpty &&
         (count == null || count < 0 || count > 1000000)) {
-      setState(() => _error = 'Enter a valid observed auto count.');
+      setState(() => _error = context.tr('Enter a valid observed auto count.'));
       return;
     }
 
@@ -106,7 +109,10 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
           SnackBar(
             content: Text(
               [
-                'Checked in at ${widget.stand.name} (stand #${visit.standId}).',
+                if (Localizations.localeOf(context).languageCode == 'en')
+                  'Checked in at ${widget.stand.name} (stand #${visit.standId}).'
+                else
+                  '${context.tr('Checked in (IST)')} · ${widget.stand.name} (#${visit.standId})',
                 ?started,
               ].join(' '),
             ),
@@ -134,18 +140,22 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
       setState(() {
         _location = position;
         if (position == null) {
-          _error = 'Location unavailable. You can still check in.';
+          _error = context.tr('Location unavailable. You can still check in.');
         }
       });
     } on PlatformException {
       if (mounted) {
         setState(
-          () => _error = 'Location unavailable. You can still check in.',
+          () => _error = context.tr(
+            'Location unavailable. You can still check in.',
+          ),
         );
       }
     } on MissingPluginException {
       if (mounted) {
-        setState(() => _error = 'Location unavailable on this device.');
+        setState(
+          () => _error = context.tr('Location unavailable on this device.'),
+        );
       }
     } finally {
       if (mounted) setState(() => _locating = false);
@@ -187,21 +197,30 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                           ],
                         ),
                         const SizedBox(height: UdoTheme.space3),
-                        DetailRow(label: 'Locality', value: stand.locality),
+                        DetailRow(
+                          label: context.tr('Locality'),
+                          value: stand.locality,
+                        ),
                         const Divider(color: UdoTheme.line),
                         DetailRow(
-                          label: 'Auto count',
-                          value: '${stand.autoCount} autos',
+                          label: context.tr('Auto count'),
+                          value: '${stand.autoCount} ${context.tr('autos')}',
                         ),
                         if (formatIstTimestamp(context, stand.lastVisitAt)
                             case final lastVisit?) ...[
                           const Divider(color: UdoTheme.line),
-                          DetailRow(label: 'Last visit', value: lastVisit),
+                          DetailRow(
+                            label: context.tr('Last visit'),
+                            value: lastVisit,
+                          ),
                         ],
                         if (stand.notes != null &&
                             stand.notes!.trim().isNotEmpty) ...[
                           const Divider(color: UdoTheme.line),
-                          DetailRow(label: 'Notes', value: stand.notes!),
+                          DetailRow(
+                            label: context.tr('Notes'),
+                            value: stand.notes!,
+                          ),
                         ],
                       ],
                     ),
@@ -215,7 +234,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'Start visit & capture leads',
+                          context.tr('Start visit & capture leads'),
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: UdoTheme.space3),
@@ -227,9 +246,9 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                           controller: _notesController,
                           maxLines: 2,
                           textInputAction: TextInputAction.done,
-                          decoration: const InputDecoration(
-                            labelText: 'Visit notes (optional)',
-                            hintText: 'e.g. Morning stand visit',
+                          decoration: InputDecoration(
+                            labelText: context.tr('Visit notes (optional)'),
+                            hintText: context.tr('e.g. Morning stand visit'),
                           ),
                         ),
                         if (_countsEnabled)
@@ -239,8 +258,10 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
                             ],
-                            decoration: const InputDecoration(
-                              labelText: 'Observed auto count (optional)',
+                            decoration: InputDecoration(
+                              labelText: context.tr(
+                                'Observed auto count (optional)',
+                              ),
                             ),
                           ),
                         if (_gpsEnabled)
@@ -253,10 +274,10 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                             icon: const Icon(Icons.my_location),
                             label: Text(
                               _locating
-                                  ? 'Getting location…'
+                                  ? context.tr('Getting location…')
                                   : _location == null
-                                  ? 'Add location'
-                                  : 'Remove location',
+                                  ? context.tr('Add location')
+                                  : context.tr('Remove location'),
                             ),
                           ),
                         const SizedBox(height: UdoTheme.space4),
@@ -266,7 +287,9 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                               : () => _checkIn(openQr: true),
                           icon: const Icon(Icons.qr_code_2),
                           label: Text(
-                            _working ? 'Starting visit…' : 'Check in & Show QR',
+                            _working
+                                ? context.tr('Starting visit…')
+                                : context.tr('Check in & Show QR'),
                           ),
                         ),
                         const SizedBox(height: UdoTheme.space3),
@@ -275,7 +298,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                               ? null
                               : () => _checkIn(openQr: false),
                           icon: const Icon(Icons.login),
-                          label: const Text('Check in only'),
+                          label: Text(context.tr('Check in only')),
                         ),
                       ],
                     ),
@@ -295,19 +318,22 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Recent visits', style: Theme.of(context).textTheme.titleMedium),
+        Text(
+          context.tr('Recent visits'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
         const SizedBox(height: UdoTheme.space2),
         FutureBuilder<PaginatedResult<VisitRecord>>(
           future: _visitHistory,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
+              return Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
               return ErrorStateCard(
                 message: switch (snapshot.error) {
                   UdoApiException(:final message) => message,
-                  _ => 'Unable to load visits for this stand.',
+                  _ => context.tr('Unable to load visits for this stand.'),
                 },
                 onRetry: _refreshVisitHistory,
               );
@@ -315,10 +341,12 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
 
             final history = snapshot.data!;
             if (history.items.isEmpty) {
-              return const EmptyStateCard(
+              return EmptyStateCard(
                 icon: Icons.history,
-                title: 'No visits yet',
-                message: 'Your visits to this stand will appear here.',
+                title: context.tr('No visits yet'),
+                message: context.tr(
+                  'Your visits to this stand will appear here.',
+                ),
               );
             }
 
@@ -329,7 +357,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${history.total} ${history.total == 1 ? 'visit' : 'visits'}',
+                      '${history.total} ${context.tr(history.total == 1 ? 'visit' : 'visits')}',
                     ),
                     for (final visit in history.items.take(3)) ...[
                       const Divider(color: UdoTheme.line),
@@ -337,9 +365,11 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                         label:
                             visit.startedAtIst ??
                             formatIstTimestamp(context, visit.startedAt) ??
-                            'Visit time not recorded',
+                            context.tr('Visit time not recorded'),
                         value:
-                            '${visit.durationMinutes} min · ${visit.leadsCount} ${visit.leadsCount == 1 ? 'lead' : 'leads'} captured',
+                            Localizations.localeOf(context).languageCode == 'en'
+                            ? '${visit.durationMinutes} min · ${visit.leadsCount} ${visit.leadsCount == 1 ? 'lead' : 'leads'} captured'
+                            : '${visit.durationMinutes} ${context.tr('min')} · ${visit.leadsCount} ${context.tr('leads')}',
                       ),
                     ],
                   ],

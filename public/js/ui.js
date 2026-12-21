@@ -28,9 +28,12 @@ document.querySelectorAll('[data-password-toggle]').forEach((button) => {
 document.querySelectorAll('form[data-referral-check]').forEach((form) => {
     const button = form.querySelector('button[type="submit"]');
     const phone = form.elements.namedItem('wa_number');
+    const language = form.elements.namedItem('language');
     const error = form.querySelector('[data-referral-error]');
     let checking = false;
     let checked = false;
+
+    language.addEventListener('change', () => { error.hidden = true; });
 
     form.addEventListener('submit', async (event) => {
         if (checked) {
@@ -46,20 +49,28 @@ document.querySelectorAll('form[data-referral-check]').forEach((form) => {
         form.setAttribute('aria-busy', 'true');
         error.hidden = true;
         const checkedNumber = phone.value;
+        const data = new FormData(form);
+        let fieldToFocus = phone;
 
         try {
             const response = await fetch(form.action, {
                 method: 'POST',
                 headers: { Accept: 'application/json', 'X-UDO-Referral-Check': '1' },
-                body: new FormData(form),
+                body: data,
                 redirect: 'error',
             });
-            if (response.status === 204 && phone.value === checkedNumber) {
+            if (response.status === 204 && phone.value === checkedNumber
+                && form.elements.namedItem('consent').checked
+                && form.elements.namedItem('consent_text_id').value === data.get('consent_text_id')
+                && language.value === data.get('language')) {
                 checked = true;
             } else if (!response.ok) {
                 const message = await response.json().catch(() => ({}));
-                error.textContent = message.errors?.wa_number?.[0] ?? message.message
+                if (language.value !== data.get('language')) return;
+                const field = Object.keys(message.errors ?? {})[0];
+                error.textContent = message.errors?.[field]?.[0] ?? message.message
                     ?? 'Unable to check your referral. Review the details and try again.';
+                fieldToFocus = form.elements.namedItem(field ?? 'wa_number') ?? phone;
                 error.hidden = false;
             }
         } catch {
@@ -75,7 +86,7 @@ document.querySelectorAll('form[data-referral-check]').forEach((form) => {
             form.requestSubmit();
             checked = false;
         } else if (!error.hidden) {
-            phone.focus();
+            fieldToFocus.focus();
         }
     });
 });

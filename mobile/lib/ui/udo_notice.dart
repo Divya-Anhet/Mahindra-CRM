@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'language.dart';
+
 import 'udo_theme.dart';
 
 class UdoNotice extends StatelessWidget {
@@ -33,7 +35,10 @@ class UdoNotice extends StatelessWidget {
             ),
             const SizedBox(width: UdoTheme.space2),
             Expanded(
-              child: Text(message, style: TextStyle(color: foreground)),
+              child: Text(
+                context.tr(message),
+                style: TextStyle(color: foreground),
+              ),
             ),
           ],
         ),

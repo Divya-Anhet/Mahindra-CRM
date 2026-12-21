@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:flutter/services.dart';
 
 import '../api/udo_api.dart';
@@ -93,11 +96,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     final updated = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Lead location'),
+        title: Text(context.tr('Lead location')),
         content: TextFormField(
           initialValue: description,
-          decoration: const InputDecoration(
-            labelText: 'Auto stand or locality',
+          decoration: InputDecoration(
+            labelText: context.tr('Auto stand or locality'),
           ),
           maxLength: 255,
           onChanged: (value) => description = value,
@@ -105,11 +108,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(description.trim()),
-            child: const Text('Save'),
+            child: Text(context.tr('Save')),
           ),
         ],
       ),
@@ -121,7 +124,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     } on UdoApiException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+            .showSnackBar(SnackBar(content: Text(context.tr(error.message))));
       }
     }
   }
@@ -130,7 +133,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     await Clipboard.setData(ClipboardData(text: _lead.waNumber));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Number copied to clipboard.')),
+      SnackBar(content: Text(context.tr('Number copied to clipboard.'))),
     );
   }
 
@@ -138,9 +141,11 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
   Widget build(BuildContext context) {
     if (_unavailable) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Lead details')),
-        body: const SafeArea(
-          child: Center(child: Text('This lead is no longer available.')),
+        appBar: AppBar(title: Text(context.tr('Lead details'))),
+        body: SafeArea(
+          child: Center(
+            child: Text(context.tr('This lead is no longer available.')),
+          ),
         ),
       );
     }
@@ -151,8 +156,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     final location =
         lead.locationDescription ??
         (coordinates == null
-            ? 'Unrecorded'
-            : '${coordinates.latitude.toStringAsFixed(6)}, ${coordinates.longitude.toStringAsFixed(6)}');
+            ? context.tr('Unrecorded')
+            : context.tr('GPS location recorded'));
     final hasFullNumber = visibleLeadPhone(lead) != null;
     final phoneOnly = lead.source == 'manual' || lead.source == 'website';
     final contactBlocked = isLeadContactBlocked(lead);
@@ -165,7 +170,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
         actions: [
           if (phoneOnly && ownsLead && !contactBlocked)
             IconButton(
-              tooltip: 'Edit phone lead',
+              tooltip: context.tr('Edit phone lead'),
               icon: const Icon(Icons.edit_outlined),
               onPressed: () async {
                 try {
@@ -194,14 +199,15 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                   }
                 } on UdoApiException catch (error) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(SnackBar(content: Text(error.message)));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(context.tr(error.message))),
+                    );
                   }
                 }
               },
             ),
           IconButton(
-            tooltip: 'Refresh lead',
+            tooltip: context.tr('Refresh lead'),
             onPressed: _refreshing ? null : _refresh,
             icon: const Icon(Icons.refresh),
           ),
@@ -244,12 +250,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           const SizedBox(height: UdoTheme.space3),
                           DetailRow(
                             label: phoneOnly
-                                ? 'Mobile number'
-                                : 'WhatsApp number',
+                                ? context.tr('Mobile number')
+                                : context.tr('WhatsApp number'),
                             value: lead.waNumber,
                             trailing: hasFullNumber && !contactBlocked
                                 ? IconButton(
-                                    tooltip: 'Copy number',
+                                    tooltip: context.tr('Copy number'),
                                     onPressed: () => _copyNumber(context),
                                     icon: const Icon(Icons.copy),
                                   )
@@ -257,56 +263,64 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           ),
                           const Divider(color: UdoTheme.line),
                           DetailRow(
-                            label: 'Source',
+                            label: context.tr('Driver language'),
+                            value:
+                                languageNames[lead.language] ?? lead.language,
+                          ),
+                          DetailRow(
+                            label: context.tr('Source'),
                             value: switch (lead.source) {
-                              'referral' => 'Referral link',
-                              'general_qr' => 'General QR',
-                              'manual' => 'Manual entry',
-                              'website' => 'Website sales enquiry',
-                              'whatsapp' => 'WhatsApp chatbot',
-                              'qr' => 'Stand QR',
-                              _ => 'Unknown source',
+                              'referral' => context.tr('Referral link'),
+                              'general_qr' => context.tr('General QR'),
+                              'manual' => context.tr('Manual entry'),
+                              'website' => context.tr('Website sales enquiry'),
+                              'whatsapp' => context.tr('WhatsApp chatbot'),
+                              'qr' => context.tr('Stand QR'),
+                              _ => context.tr('Unknown source'),
                             },
                           ),
                           DetailRow(
-                            label: 'Last activity',
+                            label: context.tr('Last activity'),
                             value:
                                 formatIstTimestamp(
                                   context,
                                   lead.lastActivityAt,
                                 ) ??
-                                'Not recorded',
+                                context.tr('Not recorded'),
                           ),
                           if (lead.classificationLabel case final label?)
-                            DetailRow(label: 'Classification', value: label),
+                            DetailRow(
+                              label: context.tr('Classification'),
+                              value: context.tr(label),
+                            ),
                           if (lead.phoneFollowUpStatus case final status?)
                             DetailRow(
-                              label: 'Phone follow-up',
-                              value: status.replaceAll('_', ' '),
+                              label: context.tr('Phone follow-up'),
+                              value: context.tr(status).replaceAll('_', ' '),
                             ),
                           DetailRow(
-                            label: 'Location',
+                            label: context.tr('Location'),
                             value: location,
                             trailing: contactBlocked
                                 ? null
                                 : IconButton(
-                                    tooltip: 'Edit location',
+                                    tooltip: context.tr('Edit location'),
                                     onPressed: _editLocation,
                                     icon: const Icon(
                                       Icons.edit_location_alt_outlined,
                                     ),
                                   ),
                           ),
-                          if (hasCoordinates)
+                          if (coordinates != null)
                             DetailRow(
-                              label: 'Coordinates',
+                              label: context.tr('Coordinates'),
                               value:
-                                  '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}',
+                                  '${coordinates.latitude.toStringAsFixed(6)}, ${coordinates.longitude.toStringAsFixed(6)}',
                             ),
                           if (lead.standName != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(
-                              label: 'Source stand',
+                              label: context.tr('Source stand'),
                               value: lead.standLocality != null
                                   ? '${lead.standName} (${lead.standLocality})'
                                   : lead.standName!,
@@ -315,13 +329,13 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           if (lead.modelName != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(
-                              label: 'Model interest',
+                              label: context.tr('Model interest'),
                               value: lead.modelName!,
                             ),
                           ],
                           if (lead.referrerName != null)
                             DetailRow(
-                              label: 'Referred by',
+                              label: context.tr('Referred by'),
                               value: lead.referrerName!,
                             ),
                           LeadContactActions(
@@ -333,7 +347,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           if (lead.consentGrantedAtIst != null) ...[
                             const Divider(color: UdoTheme.line),
                             DetailRow(
-                              label: 'Consent granted (IST)',
+                              label: context.tr('Consent granted (IST)'),
                               value: lead.consentGrantedAtIst!,
                             ),
                           ],
@@ -349,13 +363,13 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'WhatsApp automation',
+                            context.tr('WhatsApp automation'),
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: UdoTheme.space3),
                           if (lead.consentWithdrawnAtIst != null)
                             DetailRow(
-                              label: 'Opted out (IST)',
+                              label: context.tr('Opted out (IST)'),
                               value: lead.consentWithdrawnAtIst!,
                             ),
                           DetailRow(
@@ -375,22 +389,22 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Test drive booking',
+                              context.tr('Test drive booking'),
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             const SizedBox(height: UdoTheme.space3),
                             if (drive.date == null || drive.timeSlot == null)
-                              const Text('Awaiting slot assignment'),
+                              Text(context.tr('Awaiting slot assignment')),
                             if (drive.showroomName != null)
                               DetailRow(
-                                label: 'Showroom',
+                                label: context.tr('Showroom'),
                                 value: drive.showroomName!,
                               ),
                             if (drive.date != null ||
                                 drive.timeSlot != null) ...[
                               const Divider(color: UdoTheme.line),
                               DetailRow(
-                                label: 'Slot',
+                                label: context.tr('Slot'),
                                 value: formatIndiaSlot(
                                   drive.date,
                                   drive.timeSlot,
@@ -401,14 +415,14 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                             if (drive.attendance != null) ...[
                               const Divider(color: UdoTheme.line),
                               DetailRow(
-                                label: 'Attendance',
+                                label: context.tr('Attendance'),
                                 value: drive.attendance!,
                               ),
                             ],
                             if (drive.confirmationStatus != null) ...[
                               const Divider(color: UdoTheme.line),
                               DetailRow(
-                                label: 'WhatsApp confirmation',
+                                label: context.tr('WhatsApp confirmation'),
                                 value: _deliveryStatus(
                                   drive.confirmationStatus,
                                 ),
@@ -429,22 +443,22 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
   }
 
   String _messagePurpose(String? purpose) => switch (purpose) {
-    'first_contact' => 'Welcome message',
-    'catalog' || 'catalog_pdf' || 'catalog_image' => 'UDO catalog',
-    'test_drive_question' => 'Test-drive invitation',
-    'test_drive_confirmation' => 'Test-drive confirmation',
-    'decline_thanks' => 'Thank-you message',
-    'faq_reply' => 'FAQ reply',
-    _ => 'Latest message',
+    'first_contact' => context.tr('Welcome message'),
+    'catalog' || 'catalog_pdf' || 'catalog_image' => context.tr('UDO catalog'),
+    'test_drive_question' => context.tr('Test-drive invitation'),
+    'test_drive_confirmation' => context.tr('Test-drive confirmation'),
+    'decline_thanks' => context.tr('Thank-you message'),
+    'faq_reply' => context.tr('FAQ reply'),
+    _ => context.tr('Latest message'),
   };
 
   String _deliveryStatus(String? status) => switch (status) {
-    'queued' => 'Queued',
-    'sent' => 'Sent',
-    'delivered' => 'Delivered',
-    'read' => 'Read',
-    'failed' => 'Failed',
-    null => 'No delivery status yet',
-    _ => 'Status unavailable',
+    'queued' => context.tr('Queued'),
+    'sent' => context.tr('Sent'),
+    'delivered' => context.tr('Delivered'),
+    'read' => context.tr('Read'),
+    'failed' => context.tr('Failed'),
+    null => context.tr('No delivery status yet'),
+    _ => context.tr('Status unavailable'),
   };
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Models\ChatbotDelivery;
 use App\Models\MessageLog;
 use Illuminate\Support\Facades\DB;
 
@@ -69,9 +70,12 @@ class DeliveryStatuses
 
     public function reconcilePending(): void
     {
-        DB::table('pending_whatsapp_statuses as pending')->whereExists(fn ($messages) => $messages
-            ->select('id')->from('message_logs')->whereColumn('message_logs.provider_id', 'pending.provider_id')
-            ->where('direction', 'out'))->select('pending.provider_id')
+        DB::table('pending_whatsapp_statuses as pending')->where(fn ($query) => $query
+            ->whereExists(fn ($messages) => $messages->select('id')->from('message_logs')
+                ->whereColumn('message_logs.provider_id', 'pending.provider_id')->where('direction', 'out'))
+            ->orWhereExists(fn ($direct) => $direct->select('id')->from('chatbot_deliveries')
+                ->whereColumn('chatbot_deliveries.provider_id', 'pending.provider_id')))
+            ->select('pending.provider_id')
             ->eachById(fn ($row) => $this->reconcile($row->provider_id), 100, 'pending.provider_id', 'provider_id');
 
         $cutoff = now('UTC')->subDays(7);
@@ -90,12 +94,13 @@ class DeliveryStatuses
             }, 100, 'provider_id');
     }
 
-    private function findMessage(string $providerId): ?MessageLog
+    private function findMessage(string $providerId): MessageLog|ChatbotDelivery|null
     {
-        return MessageLog::where('direction', 'out')->where('provider_id', $providerId)->lockForUpdate()->first();
+        return MessageLog::where('direction', 'out')->where('provider_id', $providerId)->lockForUpdate()->first()
+            ?? ChatbotDelivery::where('provider_id', $providerId)->lockForUpdate()->first();
     }
 
-    private function applyPending(MessageLog $message, string $providerId): void
+    private function applyPending(MessageLog|ChatbotDelivery $message, string $providerId): void
     {
         $query = DB::table('pending_whatsapp_statuses')->where('provider_id', $providerId);
         $pending = $query->lockForUpdate()->first();
@@ -105,17 +110,21 @@ class DeliveryStatuses
         }
     }
 
-    private function apply(MessageLog $message, string $status, ?string $errorCode, ?int $deliveredAt): void
+    private function apply(MessageLog|ChatbotDelivery $message, string $status, ?string $errorCode, ?int $deliveredAt): void
     {
         $updates = [];
         if (self::RANK[$status] > (self::RANK[$message->status] ?? 0)) {
             $updates = [
                 'status' => $status,
                 'error_code' => $errorCode,
-                'error' => $status === 'failed' ? 'WhatsApp reported a delivery failure.' : null,
             ];
+            if ($message instanceof MessageLog) {
+                $updates['error'] = $status === 'failed' ? 'WhatsApp reported a delivery failure.' : null;
+            }
         }
-        $startedAt = data_get($message->payload_redacted, 'dispatch_started_at', $message->sent_at?->timestamp);
+        $startedAt = $message instanceof ChatbotDelivery
+            ? $message->created_at?->timestamp
+            : data_get($message->payload_redacted, 'dispatch_started_at', $message->sent_at?->timestamp);
         if ($deliveredAt !== null && $startedAt !== null && $deliveredAt >= $startedAt
             && ($message->provider_delivered_at === null || $deliveredAt < $message->provider_delivered_at)) {
             $updates['provider_delivered_at'] = $deliveredAt;

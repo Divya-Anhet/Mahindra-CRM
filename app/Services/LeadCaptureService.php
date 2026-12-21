@@ -15,6 +15,7 @@ use App\Models\Suppression;
 use App\Models\User;
 use App\Support\LeadIntakeFields;
 use App\Support\MobileNumber;
+use App\Support\UdoLanguage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -26,9 +27,19 @@ class LeadCaptureService
 {
     public function __construct(private readonly QrTokenService $qrTokens) {}
 
-    public function activeConsentText(): ?ConsentText
+    public function activeConsentText(string $language = 'en'): ?ConsentText
     {
-        return ConsentText::where('active', true)->orderByDesc('id')->first();
+        return ConsentText::activeFor($language);
+    }
+
+    /** @return array<string, array{id: int, version: string, language: string, controller_name: string, purpose: string, body: string}> */
+    public function publicConsentNotices(): array
+    {
+        $active = ConsentText::where('active', true)->latest('id')->get()->toBase()->unique('language')->keyBy('language');
+
+        return $active->only(array_keys(UdoLanguage::NAMES))
+            ->map(fn (ConsentText $notice) => $notice->only(['id', 'version', 'language', 'controller_name', 'purpose', 'body']))
+            ->all();
     }
 
     /**
@@ -55,14 +66,19 @@ class LeadCaptureService
                     return ['outcome' => 'invalid_token'];
                 }
 
-                $consentText = ConsentText::where('active', true)->orderByDesc('id')->lockForUpdate()->first();
-                if ($consentText === null) {
-                    return ['outcome' => 'consent_unavailable'];
-                }
-
                 $existingByKey = Lead::where('submission_key', $submissionKey)->lockForUpdate()->first();
                 if ($existingByKey !== null) {
                     return $this->resolveIdempotentReplay($existingByKey, $qrCode, $name, $e164);
+                }
+
+                $consentText = ConsentText::activeFor($payload['language'] ?? 'en', lockForUpdate: true);
+                if ($consentText === null) {
+                    return ['outcome' => 'consent_unavailable'];
+                }
+                $acceptedId = $payload['consent_text_id'] ?? null;
+                if (($acceptedId === null && $consentText->language !== 'en')
+                    || ($acceptedId !== null && (int) $acceptedId !== $consentText->id)) {
+                    throw ValidationException::withMessages(['consent' => 'The consent wording changed. Reopen the form and review it again.']);
                 }
 
                 $suppressed = Suppression::active()->where('number_hash', $numberHash)->exists();
@@ -85,7 +101,7 @@ class LeadCaptureService
                 $lead = Lead::create([
                     'name' => $name,
                     'wa_number' => $e164,
-                    'language' => 'en',
+                    'language' => $payload['language'] ?? 'en',
                     ...LeadIntakeFields::attributes($payload),
                     'source' => $qrCode->stand_id === null ? 'general_qr' : 'qr',
                     'stand_id' => $standId,
@@ -198,7 +214,7 @@ class LeadCaptureService
                 return $existing;
             }
 
-            if ($existing !== null || Suppression::where('number_hash', MobileNumber::hashForSuppression($number))->exists()
+            if ($existing !== null || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()
                 || Lead::where('wa_number', $number)->lockForUpdate()->exists()) {
                 throw new ConflictHttpException('This number is already registered or unavailable.');
             }
@@ -208,7 +224,7 @@ class LeadCaptureService
                 ...LeadIntakeFields::attributes($input),
                 'source' => $source,
                 'phone_follow_up_status' => 'pending',
-                'language' => 'en',
+                'language' => $input['language'] ?? 'en',
                 'salesperson_id' => $assignee->id,
                 'status' => LeadStatus::New,
                 'submission_key' => $input['submission_key'],
@@ -243,7 +259,7 @@ class LeadCaptureService
             abort_unless(in_array($locked->source, ['manual', 'website'], true)
                 && ($locked->salesperson_id === $actor->id || $actor->can('view-all-leads-reports')), 404);
             abort_if($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost, 409);
-            $audit = ['stand_id', 'phone_follow_up_status', 'exchange_follow_up'];
+            $audit = ['language', 'stand_id', 'phone_follow_up_status', 'exchange_follow_up'];
             $before = $locked->only($audit);
             if (is_array($input['driver_vehicle_details'] ?? null)) {
                 $input['driver_vehicle_details'] = array_replace($locked->driver_vehicle_details ?? [], $input['driver_vehicle_details']);
@@ -251,7 +267,7 @@ class LeadCaptureService
             $locked->fill([
                 ...LeadIntakeFields::location($input),
                 ...(array_key_exists('driver_vehicle_details', $input) ? LeadIntakeFields::attributes($input) : []),
-                ...array_intersect_key($input, array_flip(['name', 'stand_id', 'phone_follow_up_status'])),
+                ...array_intersect_key($input, array_flip(['name', 'language', 'stand_id', 'phone_follow_up_status'])),
             ]);
             if ($locked->isDirty()) {
                 $changed = array_keys($locked->getDirty());

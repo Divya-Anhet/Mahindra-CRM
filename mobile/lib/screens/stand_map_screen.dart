@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -62,15 +65,17 @@ class _StandMapScreenState extends State<StandMapScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Stand map')),
+      appBar: AppBar(title: Text(context.tr('Stand map'))),
       body: SafeArea(
         child: _pins.isEmpty
-            ? const Padding(
+            ? Padding(
                 padding: EdgeInsets.all(UdoTheme.space4),
                 child: EmptyStateCard(
                   icon: Icons.location_off_outlined,
-                  title: 'No mapped stands on this page',
-                  message: 'Select a stand from the list. Map pins need saved stand coordinates.',
+                  title: context.tr('No mapped stands on this page'),
+                  message: context.tr(
+                    'Select a stand from the list. Map pins need saved stand coordinates.',
+                  ),
                 ),
               )
             : Column(
@@ -79,15 +84,19 @@ class _StandMapScreenState extends State<StandMapScreen> {
                     flex: 3,
                     child: _tilesConfigured
                         ? _buildMap()
-                        : const Center(
-                            child: Text('Map provider setup pending.'),
+                        : Center(
+                            child: Text(
+                              context.tr('Map provider setup pending.'),
+                            ),
                           ),
                   ),
                   if (_tilesUnavailable)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.all(UdoTheme.space2),
                       child: Text(
-                        'Map tiles couldn’t load. Stand details are still available.',
+                        context.tr(
+                          'Map tiles couldn’t load. Stand details are still available.',
+                        ),
                       ),
                     ),
                   if (_selected case final stand?)
@@ -182,11 +191,13 @@ class _StandMapScreenState extends State<StandMapScreen> {
               );
               if (!opened && mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Couldn’t open map credits.')),
+                  SnackBar(
+                    content: Text(context.tr('Couldn’t open map credits.')),
+                  ),
                 );
               }
             },
-            child: const Text(
+            child: Text(
               String.fromEnvironment(
                 'UDO_MAP_ATTRIBUTION',
                 defaultValue: '© OpenStreetMap contributors',
@@ -200,6 +211,9 @@ class _StandMapScreenState extends State<StandMapScreen> {
 
   String _standSummary(BuildContext context, AutoStand stand) {
     final date = formatIstTimestamp(context, stand.lastVisitAt);
-    return [stand.locality, if (date != null) 'Last visit $date'].join(' · ');
+    return [
+      stand.locality,
+      if (date != null) '${context.tr('Last visit')} $date',
+    ].join(' · ');
   }
 }

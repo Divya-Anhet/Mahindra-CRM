@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../ui/language.dart';
+
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_theme.dart';
@@ -78,7 +80,7 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Today’s stands')),
+      appBar: AppBar(title: Text(context.tr('Today’s stands'))),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -96,10 +98,12 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _search(_category),
                       decoration: InputDecoration(
-                        labelText: 'Search by stand name or locality',
+                        labelText: context.tr(
+                          'Search by stand name or locality',
+                        ),
                         counterText: '',
                         suffixIcon: IconButton(
-                          tooltip: 'Search stands',
+                          tooltip: context.tr('Search stands'),
                           onPressed: () => _search(_category),
                           icon: const Icon(Icons.search),
                         ),
@@ -109,10 +113,10 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                     Wrap(
                       spacing: UdoTheme.space2,
                       children: [
-                        for (final (category, label) in const [
-                          (null, 'All'),
-                          ('hot', 'Hot'),
-                          ('weak', 'Weak'),
+                        for (final (category, label) in [
+                          (null, context.tr('All')),
+                          ('hot', context.tr('Hot')),
+                          ('weak', context.tr('Weak')),
                         ])
                           ChoiceChip(
                             label: Text(label),
@@ -123,21 +127,23 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                     ),
                     const SizedBox(height: UdoTheme.space3),
                     if (snapshot.connectionState != ConnectionState.done)
-                      const Center(child: CircularProgressIndicator())
+                      Center(child: CircularProgressIndicator())
                     else if (snapshot.hasError)
                       ErrorStateCard(
                         message: switch (snapshot.error) {
                           UdoApiException(:final message) => message,
-                          _ => 'Unable to load stands.',
+                          _ => context.tr('Unable to load stands.'),
                         },
                         onRetry: () => _loadPage(_page),
                       )
                     else if (result != null) ...[
                       if (result.items.isEmpty)
-                        const EmptyStateCard(
+                        EmptyStateCard(
                           icon: Icons.storefront_outlined,
-                          title: 'No stands found',
-                          message: 'Try a different search or category.',
+                          title: context.tr('No stands found'),
+                          message: context.tr(
+                            'Try a different search or category.',
+                          ),
                         ),
                       for (final stand in result.items)
                         Card(
@@ -155,7 +161,7 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                                   CategoryBadge(category: stand.category),
                                   const SizedBox(height: UdoTheme.space2),
                                   Text(
-                                    'Last visit: ${formatIstTimestamp(context, stand.lastVisitAt) ?? 'Not recorded'}',
+                                    '${context.tr('Last visit')}: ${formatIstTimestamp(context, stand.lastVisitAt) ?? context.tr('Not recorded')}',
                                   ),
                                 ],
                               ),
@@ -170,17 +176,20 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             IconButton(
-                              tooltip: 'Previous stands page',
+                              tooltip: context.tr('Previous stands page'),
                               icon: const Icon(Icons.chevron_left),
                               onPressed: result.currentPage > 1
                                   ? () => _loadPage(result.currentPage - 1)
                                   : null,
                             ),
                             Text(
-                              'Page ${result.currentPage} of ${result.lastPage}',
+                              Localizations.localeOf(context).languageCode ==
+                                      'en'
+                                  ? 'Page ${result.currentPage} of ${result.lastPage}'
+                                  : '${context.tr('Page')} ${result.currentPage} / ${result.lastPage}',
                             ),
                             IconButton(
-                              tooltip: 'Next stands page',
+                              tooltip: context.tr('Next stands page'),
                               icon: const Icon(Icons.chevron_right),
                               onPressed: result.hasMore
                                   ? () => _loadPage(result.currentPage + 1)

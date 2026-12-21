@@ -16,6 +16,10 @@
 - At the end of every phase, cross-check the delivered work against the original requirements and update the matrix. Verify all applicable acceptance criteria using positive, negative, integration and regression tests. Mark a requirement verified only when both implementation and verification evidence are recorded. Report missing, partial, incorrect, blocked, and unverified items with their IDs.
 - Stop after each authorized phase and await explicit approval before proceeding. Before production release, audit every requirement across the entire project. Release requires 100% implementation and verification of all mandatory and approved requirements with zero unresolved mandatory items.
 
+## Release workflow
+
+- After verifying a code change, push the intended commit to `Anees-Crm` in `Divya-Anhet/Mahindra-CRM`. Deploy that pushed revision to the existing EC2 demo after backing up the affected application data and files. Verify the deployed revision and application health. Report the blocker if either step cannot be completed.
+
 ## UI/UX and branding
 
 - Use the supplied CAI Mahindra website screenshot as the primary design reference and approved CAI Mahindra brand guidelines and assets wherever available. Keep a consistent automotive theme with red accents, white and light-grey backgrounds, charcoal text, clear typography, deliberate spacing and useful icons. Use approved logos and product imagery only. Record any fallback reference used.

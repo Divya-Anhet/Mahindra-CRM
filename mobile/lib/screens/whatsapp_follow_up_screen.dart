@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../ui/language.dart';
+
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
 import 'lead_detail_screen.dart';
@@ -89,13 +91,13 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
   Widget build(BuildContext context) {
     final result = _result;
     return Scaffold(
-      appBar: AppBar(title: const Text('WhatsApp follow-ups')),
+      appBar: AppBar(title: Text(context.tr('WhatsApp follow-ups'))),
       body: RefreshIndicator(
         onRefresh: () => _load(result?.currentPage ?? 1),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            if (_busy) const LinearProgressIndicator(),
+            if (_busy) LinearProgressIndicator(),
             if (_error != null) ...[
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -103,20 +105,20 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
               ),
               TextButton(
                 onPressed: _busy ? null : () => _load(),
-                child: const Text('Retry'),
+                child: Text(context.tr('Retry')),
               ),
             ],
             if (result != null && result.items.isEmpty && !_busy)
-              const ListTile(title: Text('No pending follow-ups.')),
+              ListTile(title: Text(context.tr('No pending follow-ups.'))),
             if (result != null) ...[
               for (final task in result.items)
                 ListTile(
-                  title: Text(task.title),
-                  subtitle: const Text('Open lead'),
+                  title: Text(context.tr(task.title)),
+                  subtitle: Text(context.tr('Open lead')),
                   onTap: _busy ? null : () => _open(task),
                   trailing: TextButton(
                     onPressed: _busy ? null : () => _complete(task),
-                    child: const Text('Complete'),
+                    child: Text(context.tr('Complete')),
                   ),
                 ),
               if (result.lastPage > 1)
@@ -127,13 +129,13 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
                       onPressed: _busy || result.currentPage <= 1
                           ? null
                           : () => _load(result.currentPage - 1),
-                      child: const Text('Previous'),
+                      child: Text(context.tr('Previous')),
                     ),
                     TextButton(
                       onPressed: _busy || result.currentPage >= result.lastPage
                           ? null
                           : () => _load(result.currentPage + 1),
-                      child: const Text('Next'),
+                      child: Text(context.tr('Next')),
                     ),
                   ],
                 ),

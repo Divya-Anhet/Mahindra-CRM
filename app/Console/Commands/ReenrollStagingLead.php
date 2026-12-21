@@ -48,7 +48,7 @@ class ReenrollStagingLead extends Command
 
                 $suppression = Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($lead->wa_number))
                     ->where('source_lead_id', $lead->id)->lockForUpdate()->first();
-                $text = ConsentText::where('active', true)->latest('id')->first();
+                $text = ConsentText::activeFor();
                 $template = $templates->resolve(TemplateRegistry::FIRST_CONTACT, $lead->language);
                 if ($suppression === null || $text === null || $template === null) {
                     throw ValidationException::withMessages(['lead' => 'The prior suppression, active consent text, and welcome mapping are required.']);

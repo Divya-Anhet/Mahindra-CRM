@@ -8,7 +8,7 @@ Current application behavior for client review. Dashboard periods start at midni
 | Today's Leads | Leads created today. The comparison uses yesterday's count. |
 | Test Drive Requests | Test-drive records created during the selected period. |
 | Test Drives Confirmed | Test-drive records booked during the period whose lead recorded a positive test-drive response. A current re-enrollment uses its own response. |
-| Test Drives Scheduled | Test-drive records booked during the period with both a date and a showroom. |
+| Test Drives Scheduled | Test-drive records booked during the period with a date and showroom that still await an attendance decision. The dashboard, its drilldown and the Test Drives filter use the same definition. |
 | Total Bookings | Distinct leads currently classified Booked and created in the period, or with an audited change to Booked during the period. |
 | Retail Conversions | Purchased leads created during the period. |
 | Referral Leads | Accepted referral records linked to a lead and created during the period. |
@@ -20,6 +20,6 @@ Current application behavior for client review. Dashboard periods start at midni
 
 Analytics uses its own From and To dates. Its Referral leads column counts lead records created through referral intake and attributed to that salesperson. The same filter and count apply to the performance CSV.
 
-Test-drive drilldowns show the number of matching event records on each lead row. Booking drilldowns include audited bookings that later moved to Retail. Referral drilldowns use the referral or purchase event date, as applicable.
+Test-drive drilldowns show the number of matching event records on each lead row. The dashboard test-drive form carries the date range, stand, salesperson and classification into Test Drives. A booked date narrows that selection using India time. Booking drilldowns include audited bookings that later moved to Retail. Referral drilldowns use the referral or purchase event date, as applicable.
 
 Definitions for confirmation, scheduling and sales booking use distinct events. Confirm which event and reporting date should drive each label before changing the calculations.

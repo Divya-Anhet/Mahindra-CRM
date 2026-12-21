@@ -10,7 +10,7 @@
                 <div>
                     <h2>{{ $notification->subject }}</h2>
                     <p>{{ \App\Support\DisplayTime::format($notification->created_at) }}</p>
-                    @if($notification->type === 'service_callback' && $notification->callback_phone)
+                    @if(in_array($notification->type, ['service_callback', 'chat_sales'], true) && $notification->callback_phone)
                         <a href="tel:{{ $notification->callback_phone }}">Call {{ $notification->callback_phone }}</a>
                     @endif
                     @if($notification->type === 'bonus_pending' && auth()->user()->can('manage-master-data'))

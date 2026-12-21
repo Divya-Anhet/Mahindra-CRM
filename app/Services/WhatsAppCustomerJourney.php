@@ -4,10 +4,8 @@ namespace App\Services;
 
 use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
-use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Consent;
-use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\TestDrive;
@@ -28,9 +26,8 @@ class WhatsAppCustomerJourney
         ?string $replyTo = null,
         bool $providerEvent = false,
     ): ?string {
-        $chatbot = app(ChatbotFlowService::class);
         $clientJourney = (bool) config('udo.client_whatsapp_journey');
-        if (! $clientJourney && ! $chatbot->whatsappEnabled()) {
+        if (! $clientJourney) {
             return null;
         }
         $strictProvider = $providerEvent || config('udo.whatsapp_driver') === 'cloud';
@@ -39,7 +36,7 @@ class WhatsAppCustomerJourney
         }
         $key = hash('sha256', $providerId);
 
-        if ($clientJourney && preg_match('/\A(purchase_interest|finance_assistance|booking_response):(yes|no)\z/', $input, $match)) {
+        if (preg_match('/\A(purchase_interest|finance_assistance|booking_response):(yes|no)\z/', $input, $match)) {
             [, $field, $value] = $match;
             if ($lead->status === LeadStatus::Purchased) {
                 return null;
@@ -58,7 +55,7 @@ class WhatsAppCustomerJourney
                 || ($consent->granted_at !== null && $effectiveAt->lt(CarbonImmutable::instance($consent->granted_at)->utc()))) {
                 return 'ignored';
             }
-            $prompt = $this->activePrompt($lead, $question, replyTo: $replyTo, requireProviderId: $strictProvider);
+            $prompt = $this->activePrompt($lead, $question, replyTo: $replyTo, requireProviderId: $strictProvider, receivedAt: $effectiveAt);
             if ($prompt === null) {
                 return $replyTo !== null ? 'ignored' : null;
             }
@@ -70,6 +67,9 @@ class WhatsAppCustomerJourney
             $answer = $value === 'yes';
             $journey = app(WhatsAppJourney::class);
             $previous = $journey->currentDecision($lead, $field);
+            if ($field === 'booking_response' && ! $this->acceptBookingReply($prompt, $effectiveAt, $previous, $providerId)) {
+                return 'ignored';
+            }
             if ($previous === $answer) {
                 return $field.'_recorded';
             }
@@ -79,7 +79,7 @@ class WhatsAppCustomerJourney
             if ($field === 'purchase_interest' && $answer) {
                 $followUp = $journey->createFollowUp($lead, TemplateRegistry::PURCHASE_INTEREST);
                 if ($followUp->wasRecentlyCreated) {
-                    $this->notifications->customerResponse($lead, $lead->salesperson_id, 'purchase_interest', 'Customer is interested in purchasing', $key);
+                    $this->notifications->notifyFollowUp($lead, $followUp->assigned_staff_id, 'purchase_interest', 'Customer is interested in purchasing', 'purchase_interest:'.$key);
                 }
                 $this->outbound->queuePurchaseInterestAcknowledgement($lead);
                 if ($lead->status === LeadStatus::WhatsappSent) {
@@ -89,8 +89,8 @@ class WhatsAppCustomerJourney
                 $this->outbound->queueDeclineThanks($lead, 'interest_declined:'.$key);
             } elseif ($field === 'finance_assistance' && $answer) {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Finance);
-                $recipient = $this->notifications->financeRecipient()?->id ?? $lead->salesperson_id;
-                $this->notifications->customerResponse($lead, $recipient, 'finance_assistance', 'Customer requested finance assistance', "consent:{$consent->id}");
+                $recipient = $this->notifications->financeRecipient()?->id ?? $this->notifications->followUpRecipient($lead);
+                $this->notifications->notifyFollowUp($lead, $recipient, 'finance_assistance', 'Customer requested finance assistance', "finance_assistance:consent:{$consent->id}");
             } elseif ($field === 'finance_assistance') {
                 $this->outbound->queueDeclineThanks($lead, 'finance_declined:'.$key);
             }
@@ -100,23 +100,37 @@ class WhatsAppCustomerJourney
 
         $hasRating = preg_match('/\A(?:rate:|rating\s+)([1-5])(?:\s+(.{1,1000}))?\z/isu', $input, $match) === 1;
         $hasReview = preg_match('/\A(negative feedback|review)\s+(.{1,1000})\z/isu', $input, $review) === 1;
-        if ($clientJourney && ($hasRating || $hasReview)) {
+        if ($hasRating || $hasReview) {
             return $this->handleFeedback($lead, $providerId, $receivedAt, $replyTo, $hasRating, $hasReview, $match ?? [], $review ?? []);
         }
 
-        if (! $chatbot->whatsappEnabled()) {
+        return null;
+    }
+
+    public function replyToChat(Lead $lead, string $input, string $providerId, ?CarbonImmutable $receivedAt): ?string
+    {
+        $chatbot = app(ChatbotFlowService::class);
+        $greeting = in_array(strtolower(trim($input)), ['hi', 'hello'], true);
+        if (! $chatbot->whatsappEnabled()
+            || (! $greeting && ! in_array($input, ['chat:sales', 'chat:service', 'chat:service_callback'], true))) {
             return null;
         }
-
-        if (in_array(strtolower(trim($input)), ['hi', 'hello'], true)) {
-            return $this->outbound->queueCustomerSession($lead, 'chat_welcome', $key) ? 'chat_welcome_queued' : null;
+        if ($receivedAt === null || $receivedAt->isFuture() || $receivedAt->lte(now('UTC')->subDay())
+            || $this->outbound->customerReplyBlockReason($lead) !== null) {
+            return 'ignored';
+        }
+        $key = hash('sha256', $providerId);
+        if ($greeting) {
+            return $this->outbound->queueCustomerSession($lead, 'chat_welcome', $key) ? 'chat_welcome_queued' : 'ignored';
         }
         if ($input === 'chat:sales') {
-            $recipient = $lead->salesperson_id ?? $chatbot->salesAssignee()?->id;
-            $this->notifications->customerResponse($lead, $recipient, 'chat_sales', 'Customer asked to speak to Sales', $key);
+            $recipient = $chatbot->salesRecipient($lead);
+            if ($recipient !== null) {
+                $this->notifications->salesCallback($lead, $recipient, $key);
+            }
             $this->outbound->queueCustomerSession($lead, 'chat_sales', $key);
 
-            return 'chat_sales_requested';
+            return $recipient === null ? 'chat_sales_info_queued' : 'chat_sales_requested';
         }
         if ($input === 'chat:service' && ($chatbot->serviceContact() !== null || $chatbot->serviceAssignee() !== null)) {
             $this->outbound->queueCustomerSession($lead, 'chat_service', $key);
@@ -124,18 +138,19 @@ class WhatsAppCustomerJourney
             return 'chat_service_requested';
         }
         if ($input === 'chat:service_callback' && $chatbot->serviceAssignee() !== null) {
+            $submissionKey = $chatbot->deterministicUuid($providerId);
             $chatbot->captureServiceCallback([
                 'name' => $lead->name,
                 'wa_number' => $lead->wa_number,
-                'submission_key' => $chatbot->deterministicUuid($providerId),
+                'submission_key' => $submissionKey,
                 'phone_contact_requested' => true,
             ], channel: 'whatsapp', existingLead: $lead);
-            $this->outbound->queueCustomerSession($lead, 'chat_service_callback', $key);
+            $this->outbound->queueCustomerSession($lead, 'chat_service_callback', hash('sha256', $submissionKey));
 
             return 'chat_service_callback_requested';
         }
 
-        return null;
+        return 'chat_service_unconfigured';
     }
 
     /**
@@ -162,7 +177,7 @@ class WhatsAppCustomerJourney
             return 'ignored';
         }
 
-        $prompt = $this->activePrompt($lead, 'test_drive_feedback_question', replyTo: $replyTo);
+        $prompt = $this->activePrompt($lead, 'test_drive_feedback_question', replyTo: $replyTo, receivedAt: $submittedAt);
         if ($prompt === null) {
             return null;
         }
@@ -213,14 +228,8 @@ class WhatsAppCustomerJourney
         ], action: 'test_drive.customer_feedback');
 
         $threshold = (int) config('udo.low_rating_threshold');
-        $assignedManagerId = $lead->salesperson?->manager?->active && in_array($lead->salesperson->manager->role, [StaffRole::Manager, StaffRole::Admin], true)
-            ? $lead->salesperson->manager_id
-            : null;
-        $manager = FollowUpTask::where('test_drive_id', $drive->id)->whereNotNull('manager_id')->latest('id')->value('manager_id')
-            ?? $assignedManagerId
-            ?? ((int) config('udo.feedback_manager_id') ?: null);
         if ($negative || ($rating !== null && $threshold >= 1 && $threshold <= 5 && $rating <= $threshold)) {
-            $this->notifications->customerResponse($lead, $manager, 'test_drive_feedback_alert', 'Test-drive feedback needs review', 'drive:'.$drive->id, $drive->id);
+            $this->notifications->feedbackAlert($lead, $drive);
         }
 
         return 'test_drive_feedback_recorded';
@@ -265,12 +274,35 @@ class WhatsAppCustomerJourney
         return $this->activePrompt($lead, $logical, $key) !== null;
     }
 
+    private function acceptBookingReply(MessageLog $prompt, CarbonImmutable $receivedAt, ?bool $previous, string $providerId): bool
+    {
+        // The inbound transaction holds the lead lock. Keep the last accepted event
+        // time on this question, including when the customer repeats the same choice.
+        $last = $prompt->payload_redacted['booking_response_at'] ?? null;
+        if ($last === null && $previous !== null && $prompt->provider_id !== null) {
+            // Older bookings have no timestamp on the question. Only consider
+            // a recorded button for this exact prompt and the stored decision.
+            $last = MessageLog::where('lead_id', $prompt->lead_id)->where('direction', 'in')
+                ->where('provider_id', '!=', $providerId)
+                ->where('payload_redacted->reply_to', $prompt->provider_id)
+                ->where('payload_redacted->button_id', 'booking_response:'.($previous ? 'yes' : 'no'))
+                ->where('sent_at', '<=', now('UTC'))->latest('sent_at')->first()?->sent_at?->timestamp;
+        }
+        if ($last !== null && $receivedAt->timestamp <= $last) {
+            return false;
+        }
+
+        $prompt->update(['payload_redacted' => [...$prompt->payload_redacted, 'booking_response_at' => $receivedAt->timestamp]]);
+
+        return true;
+    }
+
     private function activeConsent(Lead $lead): ?Consent
     {
         return $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
     }
 
-    private function activePrompt(Lead $lead, string $logical, ?string $key = null, ?string $replyTo = null, bool $requireProviderId = false): ?MessageLog
+    private function activePrompt(Lead $lead, string $logical, ?string $key = null, ?string $replyTo = null, bool $requireProviderId = false, ?CarbonImmutable $receivedAt = null): ?MessageLog
     {
         $consent = $this->activeConsent($lead);
         if ($consent === null) {
@@ -280,13 +312,9 @@ class WhatsAppCustomerJourney
         $isRenewal = $consent->channel === 'staging_reenrollment';
         $grantedAt = $consent->granted_at !== null ? CarbonImmutable::instance($consent->granted_at)->utc() : null;
 
-        return $lead->messageLogs()
+        $prompts = $lead->messageLogs()
             ->where('direction', 'out')
-            ->whereNotNull('sent_at')
-            ->whereIn('status', ['sent', 'delivered', 'read'])
             ->where('payload_redacted->logical_template', $logical)
-            ->when($requireProviderId, fn ($query) => $query->whereNotNull('provider_id'))
-            ->when($replyTo !== null, fn ($query) => $query->where('provider_id', $replyTo))
             ->where(function ($query) use ($consent, $isRenewal, $grantedAt): void {
                 $query->where('payload_redacted->consent_id', $consent->id);
                 if ($isRenewal) {
@@ -323,7 +351,29 @@ class WhatsAppCustomerJourney
                     }
                 });
             })
-            ->latest('id')
+            ->latest('id');
+
+        // A booking decision belongs to the latest question for this consent.
+        // Filtering by the quoted ID first would also accept a superseded question.
+        $booking = $logical === 'vehicle_booking_question';
+        $sent = (clone $prompts)->whereNotNull('sent_at')
+            ->whereIn('status', ['sent', 'delivered', 'read'])
+            ->when($requireProviderId, fn ($query) => $query->whereNotNull('provider_id'))
+            ->when(! $booking && $replyTo !== null, fn ($query) => $query->where('provider_id', $replyTo))
             ->first();
+
+        // A quoted reply may arrive before the outgoing provider ID is available.
+        // An unquoted reply must also wait if a newer question is being sent.
+        if ($receivedAt !== null && ($booking || $sent === null || $replyTo === null)) {
+            $pending = $prompts->where('status', 'queued')->whereNull('provider_id')
+                ->where('payload_redacted->dispatch_in_flight', true)
+                ->when($sent !== null, fn ($query) => $query->where('id', '>', $sent->id))
+                ->first();
+            if ($pending !== null) {
+                app(WhatsAppJourney::class)->deferIfSending($pending, $receivedAt);
+            }
+        }
+
+        return $booking && $replyTo !== null && $sent?->provider_id !== $replyTo ? null : $sent;
     }
 }

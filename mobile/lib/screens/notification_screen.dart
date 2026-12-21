@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/udo_api.dart';
@@ -115,7 +118,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No app could open this contact.')),
+        SnackBar(content: Text(context.tr('No app could open this contact.'))),
       );
     }
   }
@@ -124,7 +127,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Notifications'),
+        title: Text(context.tr('Notifications')),
         actions: [
           TextButton(
             onPressed: () async {
@@ -141,7 +144,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 Navigator.of(this.context).pop(expired);
               }
             },
-            child: const Text('Follow-ups'),
+            child: Text(context.tr('Follow-ups')),
           ),
         ],
       ),
@@ -150,7 +153,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
-            if (_loading) const LinearProgressIndicator(),
+            if (_loading) LinearProgressIndicator(),
             if (_error != null) ...[
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -158,20 +161,22 @@ class _NotificationScreenState extends State<NotificationScreen> {
               ),
               TextButton(
                 onPressed: () => _load(refresh: true),
-                child: const Text('Retry'),
+                child: Text(context.tr('Retry')),
               ),
             ],
             if (!_loading && _error == null && _items.isEmpty)
-              const ListTile(title: Text('No notifications yet.')),
+              ListTile(title: Text(context.tr('No notifications yet.'))),
             for (final item in _items)
               ListTile(
                 leading: Icon(
                   item.isRead
                       ? Icons.notifications_outlined
                       : Icons.notifications_active_outlined,
-                  semanticLabel: item.isRead ? 'Read' : 'Unread',
+                  semanticLabel: item.isRead
+                      ? context.tr('Read')
+                      : context.tr('Unread'),
                 ),
-                title: Text(item.subject),
+                title: Text(context.tr(item.subject)),
                 subtitle: item.createdAt == null && item.callbackPhone == null
                     ? null
                     : Text(
@@ -184,7 +189,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 trailing: item.callbackPhone == null
                     ? null
                     : IconButton(
-                        tooltip: 'Call service customer',
+                        tooltip: item.type == 'chat_sales'
+                            ? context.tr('Call sales customer')
+                            : context.tr('Call service customer'),
                         icon: const Icon(Icons.phone_outlined),
                         onPressed: () => _call(item.callbackPhone!),
                       ),
@@ -194,7 +201,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
             if (_items.isNotEmpty && _hasMore)
               TextButton(
                 onPressed: _loading ? null : () => _load(),
-                child: const Text('Load more'),
+                child: Text(context.tr('Load more')),
               ),
           ],
         ),

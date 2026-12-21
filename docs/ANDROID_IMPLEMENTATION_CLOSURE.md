@@ -1,6 +1,40 @@
 # Android delivery and acceptance review
 
-Branch: `Anees-Crm`. Reviewed application dependency: `e47ca28` on staging. The local Android review includes the previously completed stand discovery, visit summary, activity, direct contact, QR display and IST work plus the location and task-session corrections below. The commit containing this report records the reviewed Android source.
+## Local Android verification on 19 December 2026
+
+The local working tree on `Anees-Crm` is based on `175f2bd`. The merged Lead Detail screen referenced three undefined variables and prevented compilation. The screen now uses the validated coordinate pair from `LeadRecord`. It shows a manual description or GPS status in Location and displays valid coordinates once, even after a manual edit. Partial and invalid pairs stay hidden.
+
+Flutter analysis found zero issues and all 45 tests passed. The targeted Laravel suite passed 19 tests with 291 assertions. The preceding full Laravel run passed 246 tests with 3,171 assertions. The debug APK at `mobile/build/app/outputs/flutter-apk/app-debug.apk` targets the Android emulator at `http://10.0.2.2:8392`. Its SHA-256 is `A70E2AE525B682A4360BF7A9F05D20387B7A4E3A026B636A8781E5FB16848C02`.
+
+**Manual follow-up after stand deactivation.** Android sends a stand on edit only when the selection changes. The original assignment stays intact when updating follow-up status. [Flutter regressions](../mobile/test/widget_test.dart) and [Laravel regressions](../tests/Feature/ClientChangeRequirementsTest.php) verify preservation, reassignment, clearing and rejection of inactive targets. The emulator screenshots below predate this request change.
+
+**Booking counts.** Both dashboard cards and their lists count unique leads with a dated showroom slot. The local API returned one lead booked today and two upcoming leads for Android Review Stand. It excluded the unscheduled request and counted the no-show and subsequent rebooking once. From first slot assignment onward, the booking day uses the assignment time in India. The original request time remains in the creation timestamp. Previously assigned bookings retain their existing timestamps.
+
+**My Leads.** The unfiltered empty state is distinct from an empty classification, stand or dashboard result. For eligible assigned contacts, the list and confirmation keep the number masked. The app requests the current contact after confirmation. The widget tests use a mock launcher and verify cancellation, changed ownership, withdrawal, masked or mismatched responses and phone-only intake.
+
+The Pixel emulator displayed the Retail empty state and the single rebooked driver. Both contact confirmations displayed masked numbers and were cancelled before handoff. No call or WhatsApp message was sent.
+
+[Dashboard](ui-review/mobile-bookings-2026-12-19/booking-counts.png) · [Booked leads](ui-review/mobile-bookings-2026-12-19/booking-list.png) · [Retail filter](ui-review/mobile-bookings-2026-12-19/retail-empty.png) · [Contact actions](ui-review/mobile-bookings-2026-12-19/contact-actions.png) · [Call confirmation](ui-review/mobile-bookings-2026-12-19/masked-call.png) · [WhatsApp confirmation](ui-review/mobile-bookings-2026-12-19/masked-whatsapp.png)
+
+### Earlier referral and manual capture verification
+
+On the Pixel emulator, the salesperson selected Retail in My Leads and then opened Total Referrals for Android Review Stand. The dashboard count and list both returned one accepted referral. The referring lead belonged to the stand and the referred lead had no stand. Selecting Retail again and saving a manual lead opened All classifications with the new lead visible. The API confirmed manual intake and no WhatsApp consent. Widget tests also verified that refreshing My Leads preserves the chosen classification.
+
+[Dashboard count](ui-review/mobile-filters-2026-12-19/referral-total.png) · [Stand referral list](ui-review/mobile-filters-2026-12-19/referral-stand-list.png) · [Manual lead after Retail](ui-review/mobile-filters-2026-12-19/manual-lead-after-retail.png)
+
+### Earlier location and workflow checks on 19 December
+
+The earlier build passed 40 Flutter tests and had SHA-256 `7ECB7AA81C2586B569B6EDEB4AFC39199EA3ACE230525C1B9AD31D460480106C`.
+
+The Pixel emulator used the local Laravel server and a dedicated MySQL review schema. A synthetic General QR submission produced the same coordinates on Android, the API and the admin portal. Another salesperson was denied access. A manual edit in Android preserved both coordinates on the server. The stand-specific QR preserved its stand and visit. WhatsApp statuses in the screenshots came from the fake gateway. Physical GPS and live messaging acceptance remain deferred.
+
+[GPS-only lead](ui-review/mobile-location-2026-12-19/laravel-gps-only-lead.png) · [Same lead after editing](ui-review/mobile-location-2026-12-19/laravel-manual-location-preferred.png)
+
+The same APK saved an admin-assigned task update, created a phone-only lead and changed its follow-up status to Contacted without creating WhatsApp consent. The inbox opened that lead and Profile sign-out returned to the login screen. With an unread badge, Android UI Automator exposed the count as the button description. The emulator check used the bell's position to open the inbox. Screen-reader behavior remains unverified.
+
+## Earlier Android review
+
+The previous review used `e47ca28` as its staging dependency. The following evidence and APK hash refer to that earlier candidate.
 
 ## Requirements and findings
 

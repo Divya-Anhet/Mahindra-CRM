@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../ui/language.dart';
+
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -40,8 +43,8 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
       widget.standName ??
       widget.visit?.standName ??
       (widget.visit == null
-          ? 'All Auto Stands'
-          : 'Auto Stand #${widget.visit!.standId}');
+          ? context.tr('All Auto Stands')
+          : '${context.tr('Auto Stand')} #${widget.visit!.standId}');
 
   @override
   void initState() {
@@ -79,18 +82,20 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Revoke QR code?'),
-        content: const Text(
-          'Drivers will no longer be able to submit leads using this QR link.',
+        title: Text(context.tr('Revoke QR code?')),
+        content: Text(
+          context.tr(
+            'Drivers will no longer be able to submit leads using this QR link.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Revoke'),
+            child: Text(context.tr('Revoke')),
           ),
         ],
       ),
@@ -124,7 +129,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     await Clipboard.setData(ClipboardData(text: url));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('QR link copied to clipboard.')),
+      SnackBar(content: Text(context.tr('QR link copied to clipboard.'))),
     );
   }
 
@@ -145,7 +150,11 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        title: Text(widget.visit == null ? 'General QR Code' : 'Visit QR Code'),
+        title: Text(
+          widget.visit == null
+              ? context.tr('General QR Code')
+              : context.tr('Visit QR Code'),
+        ),
       ),
       body: SafeArea(
         child: LayoutBuilder(
@@ -154,7 +163,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
               return Padding(
                 padding: const EdgeInsets.all(UdoTheme.space4),
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? Center(child: CircularProgressIndicator())
                     : ErrorStateCard(message: _error!, onRetry: _issueQr),
               );
             }
@@ -183,8 +192,10 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                           const SizedBox(height: UdoTheme.space2),
                           if (_error != null) UdoNotice(_error!, isError: true),
                           if (_revoked)
-                            const UdoNotice(
-                              'This QR code has been revoked. Reissue a fresh QR to continue.',
+                            UdoNotice(
+                              context.tr(
+                                'This QR code has been revoked. Reissue a fresh QR to continue.',
+                              ),
                               isError: true,
                             )
                           else if (_loading)
@@ -200,15 +211,15 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                                 viewport.maxHeight * 0.76,
                               ),
                             ),
-                            const Text(
-                              'Ask the driver to scan this code.',
+                            Text(
+                              context.tr('Ask the driver to scan this code.'),
                               textAlign: TextAlign.center,
                             ),
                           ],
                           TextButton.icon(
                             onPressed: () => _scrollTo(_detailsKey),
                             icon: const Icon(Icons.keyboard_arrow_down),
-                            label: const Text('QR details'),
+                            label: Text(context.tr('QR details')),
                           ),
                         ],
                       ),
@@ -229,13 +240,13 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   DetailRow(
-                                    label: 'Salesperson',
+                                    label: context.tr('Salesperson'),
                                     value: widget.session.name,
                                   ),
                                   const Divider(color: UdoTheme.line),
                                   if (widget.visit case final visit?) ...[
                                     DetailRow(
-                                      label: 'Stand ID',
+                                      label: context.tr('Stand ID'),
                                       value: visit.standId.toString(),
                                     ),
                                   ],
@@ -247,40 +258,43 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                                       case final started?) ...[
                                     const Divider(color: UdoTheme.line),
                                     DetailRow(
-                                      label: 'Checked in (IST)',
+                                      label: context.tr('Checked in (IST)'),
                                       value: started,
                                     ),
                                   ],
                                   const Divider(color: UdoTheme.line),
-                                  DetailRow(label: 'QR ID', value: qr.publicId),
+                                  DetailRow(
+                                    label: context.tr('QR ID'),
+                                    value: qr.publicId,
+                                  ),
                                   const Divider(color: UdoTheme.line),
                                   DetailRow(
-                                    label: 'Issued (IST)',
+                                    label: context.tr('Issued (IST)'),
                                     value:
                                         qr.issuedAtIst ??
                                         formatIstTimestamp(
                                           context,
                                           qr.issuedAt,
                                         ) ??
-                                        'Not recorded',
+                                        context.tr('Not recorded'),
                                   ),
                                   const Divider(color: UdoTheme.line),
                                   DetailRow(
-                                    label: 'Expires (IST)',
+                                    label: context.tr('Expires (IST)'),
                                     value:
                                         qr.expiresAtIst ??
                                         formatIstTimestamp(
                                           context,
                                           qr.expiresAt,
                                         ) ??
-                                        'Not recorded',
+                                        context.tr('Not recorded'),
                                   ),
                                   const Divider(color: UdoTheme.line),
                                   DetailRow(
-                                    label: 'QR URL',
+                                    label: context.tr('QR URL'),
                                     value: qr.qrUrl,
                                     trailing: IconButton(
-                                      tooltip: 'Copy QR URL',
+                                      tooltip: context.tr('Copy QR URL'),
                                       onPressed: _loading || _revoked
                                           ? null
                                           : () => _copyUrl(qr.qrUrl),
@@ -296,7 +310,9 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                             onPressed: _loading ? null : _issueQr,
                             icon: const Icon(Icons.refresh),
                             label: Text(
-                              _loading ? 'Refreshing QR…' : 'Reissue fresh QR',
+                              _loading
+                                  ? context.tr('Refreshing QR…')
+                                  : context.tr('Reissue fresh QR'),
                             ),
                           ),
                           const SizedBox(height: UdoTheme.space3),
@@ -305,7 +321,7 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
                                 ? null
                                 : _revokeQr,
                             icon: const Icon(Icons.block),
-                            label: const Text('Revoke QR'),
+                            label: Text(context.tr('Revoke QR')),
                           ),
                         ],
                       ),
@@ -331,7 +347,10 @@ class _ScanCode extends StatelessWidget {
   Widget build(BuildContext context) {
     final qr = QrValidator.validate(data: url).qrCode;
     if (qr == null) {
-      return const UdoNotice('Unable to display this QR code.', isError: true);
+      return UdoNotice(
+        context.tr('Unable to display this QR code.'),
+        isError: true,
+      );
     }
     // Four white modules on each edge, independent of the QR version or screen size.
     final quietZone = size * 4 / (qr.moduleCount + 8);
@@ -340,7 +359,7 @@ class _ScanCode extends StatelessWidget {
       size: size,
       padding: EdgeInsets.all(quietZone),
       backgroundColor: Colors.white,
-      semanticsLabel: 'Registration QR code',
+      semanticsLabel: context.tr('Registration QR code'),
       eyeStyle: const QrEyeStyle(
         eyeShape: QrEyeShape.square,
         color: Colors.black,

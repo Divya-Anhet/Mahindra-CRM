@@ -46,12 +46,13 @@ class ReferralCaptureService
         ?string $providerId = null,
         ?CarbonImmutable $receivedAt = null,
         bool $validateOnly = false,
+        string $language = 'en',
     ): string {
         $hash = MobileNumber::hashForSuppression($number);
 
         try {
-            return DB::transaction(function () use ($referrer, $consent, $number, $name, $submissionKey, $providerId, $receivedAt, $hash, $validateOnly): string {
-                $active = ConsentText::where('active', true)->latest('id')->lockForUpdate()->first();
+            return DB::transaction(function () use ($referrer, $consent, $number, $name, $submissionKey, $providerId, $receivedAt, $hash, $validateOnly, $language): string {
+                $active = ConsentText::activeFor($language, lockForUpdate: true);
                 $locked = Lead::lockForUpdate()->findOrFail($referrer->id);
                 if ($active?->id !== $consent->id || ! $this->canRefer($locked)) {
                     return 'unavailable';
@@ -66,7 +67,7 @@ class ReferralCaptureService
                 }
 
                 $now = $receivedAt ?? CarbonImmutable::now('UTC');
-                [$lead, $referral] = $this->createAcceptedReferral($locked, $number, $name, $submissionKey, $hash, $now);
+                [$lead, $referral] = $this->createAcceptedReferral($locked, $number, $name, $submissionKey, $hash, $now, language: $language);
                 $grant = Consent::create([
                     'lead_id' => $lead->id, 'consent_text_id' => $consent->id, 'purpose' => $consent->purpose,
                     'text_version' => $consent->version, 'channel' => $providerId === null ? 'referral_form' : 'whatsapp_referral',
@@ -179,12 +180,13 @@ class ReferralCaptureService
         string $hash,
         CarbonImmutable $now,
         ?string $phoneFollowUpStatus = null,
+        string $language = 'en',
     ): array {
         $lead = Lead::create([
             'name' => $name,
             'wa_number' => $number,
             'source' => 'referral',
-            'language' => 'en',
+            'language' => $language,
             'referrer_lead_id' => $locked->id,
             'salesperson_id' => $locked->salesperson_id,
             'status' => LeadStatus::New,

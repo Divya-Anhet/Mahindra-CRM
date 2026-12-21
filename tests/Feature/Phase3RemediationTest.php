@@ -7,17 +7,23 @@ use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Jobs\SendWhatsAppMessageJob;
+use App\Models\AppSetting;
 use App\Models\AutoStand;
 use App\Models\Consent;
 use App\Models\ConsentText;
 use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\Purchase;
+use App\Models\Showroom;
+use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\Visit;
 use App\Models\WhatsAppCampaign;
+use App\Services\InboundMessageHandler;
 use App\Services\LeadStateMachine;
+use App\Services\ReferralCaptureService;
+use App\Services\WhatsApp\CloudWhatsAppGateway;
 use App\Services\WhatsApp\WhatsAppSendResult;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
@@ -25,13 +31,18 @@ use Illuminate\Cache\RateLimiting\Unlimited;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Queue\Job as QueueJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class Phase3RemediationTest extends TestCase
@@ -239,6 +250,137 @@ class Phase3RemediationTest extends TestCase
         $this->assertInstanceOf(Unlimited::class, $limiter($journeyJob));
     }
 
+    public static function bulkDispatchCases(): array
+    {
+        return [
+            'STOP during PDF upload' => ['document', 'stop'],
+            'STOP during image upload' => ['image', 'stop'],
+            'STOP during template check' => ['template', 'stop'],
+            'language changes before worker starts' => ['template', 'language_before'],
+            'language changes during template check' => ['template', 'language_during'],
+            'session expires during upload' => ['document', 'expired'],
+            'recipient changes during upload' => ['image', 'changed'],
+            'purpose withdrawn during upload' => ['document', 'purpose'],
+            'suppressed despite existing consent' => ['image', 'suppressed'],
+            'campaign cancelled during upload' => ['document', 'cancelled'],
+            'eligible PDF' => ['document', 'eligible'],
+            'eligible image' => ['image', 'eligible'],
+            'eligible custom text' => ['text', 'eligible'],
+            'eligible template outside session' => ['template', 'eligible'],
+        ];
+    }
+
+    #[DataProvider('bulkDispatchCases')]
+    public function test_bulk_dispatch_checks_eligibility_after_provider_preparation(string $type, string $event): void
+    {
+        $this->freezeTime();
+        Queue::fake([SendWhatsAppMessageJob::class]);
+        Storage::fake('local');
+        Http::preventStrayRequests();
+        config([
+            'udo.whatsapp_bulk.enabled' => true,
+            'udo.whatsapp_bulk.consent_purposes' => ['Approved synthetic messages'],
+            'udo.whatsapp_bulk.attachment_types' => ['pdf', 'png'],
+            'udo.whatsapp_bulk.attachment_max_kb' => 512,
+            'udo.whatsapp_graph_version' => 'v24.0',
+            'udo.whatsapp_phone_number_id' => '10002',
+            'udo.whatsapp_waba_id' => '10003',
+            'udo.whatsapp_access_token' => 'synthetic-bulk-token',
+        ]);
+        $admin = $this->staff(StaffRole::Admin, '9876545091', 'Campaign Admin');
+        $lead = $this->lead($admin, '9876545092', 'Campaign Recipient');
+        $this->grantConsent($lead);
+        $input = ['submission_key' => (string) Str::uuid(), 'lead_ids' => [$lead->id]];
+        if ($type === 'template') {
+            AppSetting::singleton()->update(['template_map' => [
+                'bulk_campaign' => ['name' => 'synthetic_bulk', 'language' => 'en'],
+            ]]);
+            $input['mode'] = 'template';
+        } else {
+            $lead->messageLogs()->create([
+                'direction' => 'in', 'message_type' => 'text', 'status' => 'delivered',
+                'sent_at' => now('UTC'), 'payload_redacted' => [],
+            ]);
+            $input['mode'] = 'session';
+            if ($type === 'text') {
+                $input['message'] = 'Synthetic campaign message.';
+            } else {
+                $input['attachment'] = $type === 'document'
+                    ? UploadedFile::fake()->createWithContent('sample.pdf', "%PDF-1.4\n%%EOF")
+                    : UploadedFile::fake()->createWithContent('sample.png', base64_decode(
+                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+                    ));
+            }
+        }
+        $this->actingAs($admin, 'web')->post(route('admin.leads.whatsapp'), $input)
+            ->assertSessionHasNoErrors()->assertRedirect(route('admin.leads.index'));
+        $job = Queue::pushed(SendWhatsAppMessageJob::class)->sole();
+        $this->assertTrue($job->isBulkCampaign);
+        if ($event === 'language_before') {
+            $lead->update(['language' => 'ta']);
+        }
+
+        // Simulate a cold worker doing the last provider request before dispatch.
+        config(['udo.whatsapp_driver' => 'cloud']);
+        Http::fake(function (Request $request) use ($lead, $event, $type, $job) {
+            $path = parse_url($request->url(), PHP_URL_PATH);
+            if ($path === '/v24.0/10002/messages') {
+                $this->assertSame($type, $request['type']);
+                if ($type === 'text') {
+                    $this->assertSame('Synthetic campaign message.', $request['text']['body']);
+                } elseif (in_array($type, ['document', 'image'], true)) {
+                    $this->assertArrayNotHasKey('caption', $request[$type]);
+                }
+
+                return Http::response(['messages' => [['id' => 'wamid.synthetic.bulk']]]);
+            }
+            $this->assertSame($type === 'template' ? '/v24.0/10003/message_templates' : '/v24.0/10002/media', $path);
+            if ($event === 'stop') {
+                $this->assertSame('opted_out', app(InboundMessageHandler::class)->handle(
+                    'wamid.synthetic.stop', $lead->wa_number, 'text', ['text' => 'STOP'], CarbonImmutable::now('UTC')
+                ));
+            } elseif ($event === 'expired') {
+                $this->travel(24)->hours();
+            } elseif ($event === 'changed') {
+                $lead->update(['wa_number' => '+919876545093']);
+            } elseif ($event === 'language_during') {
+                $lead->update(['language' => 'ta']);
+            } elseif ($event === 'purpose') {
+                $lead->consents()->update(['purpose' => 'Other purpose']);
+            } elseif ($event === 'suppressed') {
+                Suppression::create([
+                    'number_hash' => MobileNumber::hashForSuppression($lead->wa_number),
+                    'reason' => 'whatsapp_stop', 'created_at' => now('UTC'),
+                ]);
+            } elseif ($event === 'cancelled') {
+                MessageLog::findOrFail($job->messageLogId)->update(['status' => 'failed', 'error_code' => 'cancelled']);
+            }
+
+            return $type === 'template'
+                ? Http::response(['data' => [['name' => 'synthetic_bulk', 'language' => 'en', 'status' => 'APPROVED']]])
+                : Http::response(['id' => 'synthetic-media']);
+        });
+        $run = fn () => app()->call([$job, 'handle'], ['gateway' => new CloudWhatsAppGateway]);
+        $run();
+        $run(); // A replay must never deliver the campaign twice or revive a blocked send.
+        $log = MessageLog::findOrFail($job->messageLogId);
+        if ($event === 'eligible') {
+            Http::assertSentCount($type === 'text' ? 1 : 2);
+            $this->assertSame('sent', $log->status);
+            $this->assertSame('wamid.synthetic.bulk', $log->provider_id);
+        } else {
+            Http::assertSentCount($event === 'language_before' ? 0 : 1);
+            Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/messages'));
+            $this->assertSame('failed', $log->status);
+            $this->assertSame(match ($event) {
+                'cancelled' => 'cancelled',
+                'language_before', 'language_during' => 'language_changed',
+                default => 'campaign_ineligible',
+            }, $log->error_code);
+            $this->assertNull($log->provider_id);
+        }
+    }
+
     public function test_bulk_campaign_rate_limited_job_retains_transient_retry_budget(): void
     {
         config([
@@ -287,6 +429,82 @@ class Phase3RemediationTest extends TestCase
         $log->refresh();
         $this->assertSame('queued', $log->status);
         $this->assertSame(1, $log->payload_redacted['bulk_delivery_attempts'] ?? null);
+    }
+
+    public function test_mobile_booked_drive_cards_match_distinct_leads_with_real_slots_in_india_time(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-19 19:00:00', 'UTC'));
+        $seller = $this->staff(StaffRole::Salesperson, '9876545084', 'Seller');
+        $other = $this->staff(StaffRole::Salesperson, '9876545085', 'Other seller');
+        $stand = AutoStand::create(['name' => 'Review stand', 'locality' => 'East', 'auto_count' => 10, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Review showroom', 'address' => 'Test address', 'active' => true]);
+        $midnight = CarbonImmutable::parse('2026-12-20', 'Asia/Kolkata')->utc();
+        $slot = ['date' => '2026-12-20', 'time_slot' => '10:00', 'showroom_id' => $showroom->id];
+        $make = function (int $index, User $owner, ?int $standId) {
+            $lead = $this->lead($owner, '987654509'.$index, 'Driver '.$index, $standId);
+            $lead->update(['status' => LeadStatus::TestDriveRequested]);
+
+            return $lead;
+        };
+        $booked = $make(0, $seller, $stand->id);
+        $booked->testDrives()->create($slot + ['booked_at' => $midnight, 'attendance' => 'no_show']);
+        $booked->testDrives()->create($slot + ['booked_at' => $midnight->addMinute()]);
+        $make(1, $seller, $stand->id)->testDrives()->create(['booked_at' => $midnight]);
+        $make(2, $seller, $stand->id)->testDrives()->create(['time_slot' => '', 'booked_at' => $midnight] + $slot);
+        $make(3, $other, $stand->id)->testDrives()->create($slot + ['booked_at' => $midnight]);
+        $earlier = $make(4, $seller, $stand->id);
+        $earlier->testDrives()->create($slot + ['booked_at' => $midnight->subSecond()]);
+        $make(5, $seller, null)->testDrives()->create($slot + ['booked_at' => $midnight]);
+        $make(6, $seller, $stand->id)->testDrives()->create($slot + ['booked_at' => $midnight, 'attendance' => 'attended']);
+        Sanctum::actingAs($seller);
+        $dashboard = $this->getJson('/api/v1/dashboard?stand_id='.$stand->id)->assertOk();
+        $dashboard->assertJsonPath('data.today_test_drives', 2)->assertJsonPath('data.upcoming_test_drives', 2);
+        $url = '/api/v1/leads?stand_id='.$stand->id.'&dashboard_filter=';
+        $this->getJson($url.'today_drives')->assertOk()->assertJsonPath('meta.total', 2)
+            ->assertJsonFragment(['name' => 'Driver 0'])->assertJsonFragment(['name' => 'Driver 6']);
+        $this->getJson($url.'upcoming_drives')->assertOk()->assertJsonPath('meta.total', 2)
+            ->assertJsonFragment(['name' => 'Driver 0'])->assertJsonFragment(['name' => 'Driver 4']);
+        $this->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('data.today_test_drives', 3)->assertJsonPath('data.upcoming_test_drives', 3);
+    }
+
+    public function test_mobile_referral_totals_open_the_same_owned_leads_by_referring_stand(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876545071', 'Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876545072', 'Seller');
+        $other = $this->staff(StaffRole::Salesperson, '9876545073', 'Other seller');
+        $stand = AutoStand::create(['name' => 'North stand', 'locality' => 'North', 'auto_count' => 12, 'active' => true]);
+        $second = AutoStand::create(['name' => 'South stand', 'locality' => 'South', 'auto_count' => 20, 'active' => true]);
+        $referrer = $this->lead($seller, '9876545074', 'North referrer', $stand->id);
+        $general = $this->lead($seller, '9876545075', 'General referrer');
+        $outsider = $this->lead($other, '9876545076', 'Other referrer', $stand->id);
+        foreach ([$referrer, $general, $outsider] as $index => $parent) {
+            $this->assertSame('created', app(ReferralCaptureService::class)->captureFromPortal(
+                $parent, $admin, '+91987654508'.$index, 'Referral '.$index, (string) Str::uuid(),
+            ));
+        }
+        $child = Lead::where('referrer_lead_id', $referrer->id)->sole();
+        $this->assertNull($child->stand_id);
+        Sanctum::actingAs($seller);
+        foreach ([[$stand->id, 1], [$second->id, 0], [null, 2]] as [$standId, $expected]) {
+            $filters = ['stand_id' => $standId];
+            $this->getJson('/api/v1/dashboard?'.http_build_query($filters))
+                ->assertOk()->assertJsonPath('data.total_referrals', $expected);
+            $this->getJson('/api/v1/leads?'.http_build_query($filters + ['dashboard_filter' => 'referrals']))
+                ->assertOk()->assertJsonPath('meta.total', $expected)
+                ->assertJsonMissing(['name' => 'Referral 2']);
+        }
+        $url = '/api/v1/leads?dashboard_filter=referrals&stand_id='.$stand->id;
+        $this->getJson($url.'&classification=E')->assertOk()->assertJsonPath('data.0.id', $child->id);
+        $this->getJson($url.'&classification=R')->assertOk()->assertJsonPath('meta.total', 0);
+        $this->getJson('/api/v1/leads?stand_id='.$stand->id)->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.0.id', $referrer->id);
+
+        // A later stand on the customer record must not move the referral credit.
+        $child->update(['stand_id' => $second->id]);
+        $this->getJson($url)->assertOk()->assertJsonPath('data.0.id', $child->id);
+        $this->getJson('/api/v1/leads?dashboard_filter=referrals&stand_id='.$second->id)
+            ->assertOk()->assertJsonPath('meta.total', 0);
     }
 
     public function test_analytics_stand_wise_breakdown_computes_exact_metrics_with_filters_and_ist_windows(): void
@@ -363,7 +581,7 @@ class Phase3RemediationTest extends TestCase
             ->get(route('admin.analytics'))
             ->assertOk()
             ->assertSee('Stand performance')
-            ->assertDontSee('Lead locations by source')
+            ->assertSee('Lead locations by source')
             ->assertSee('Avinashi Stand')
             ->assertSee('Ukkadam Stand');
 
@@ -406,9 +624,9 @@ class Phase3RemediationTest extends TestCase
         $this->assertSame(1, $classStands['Avinashi Stand']->referred_count);
         $this->assertSame(0, $classStands['Ukkadam Stand']->leads_count);
 
-        // Existing Overview Dashboard KPIs remain intact.
+        // Authorized staff can access the documented test-drive filters from the dashboard.
         $this->get(route('dashboard'))->assertOk()->assertSee('Total Enquiries')
-            ->assertDontSee('Test Drive Booked Date (IST)');
+            ->assertSee('Test Drive Booked Date (IST)');
         $this->get(route('admin.test-drives.index', ['booked_date' => '2026-12-11']))
             ->assertOk()->assertSee('Test Drive Booked Date (IST)')
             ->assertSee('value="2026-12-11"', false);

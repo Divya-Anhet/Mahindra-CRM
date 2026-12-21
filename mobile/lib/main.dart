@@ -16,6 +16,7 @@ class UdoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      locale: const Locale('en'),
       title: 'CAI Mahindra UDO',
       debugShowCheckedModeBanner: false,
       theme: UdoTheme.light(),

@@ -50,15 +50,9 @@
             </div>
         </form>
 
-        @php
-            $canManageDrives = auth()->user()->can('manage-test-drives');
-            $testDriveLink = $canManageDrives
-                ? route('admin.test-drives.index')
-                : route('admin.leads.index', ['status' => 'test_drive_requested']);
-            $referralLink = auth()->user()->can('view-all-leads-reports')
-                ? route('admin.referrals.tree')
-                : route('admin.leads.index', ['referral' => 'yes']);
-        @endphp
+        @can('manage-test-drives')
+            @include('master.test_drives.filters', ['listScope' => $leadDrilldownFilters])
+        @endcan
         <div class="kpi-grid" aria-label="Key metrics">
             <a class="kpi-card kpi-card--blue" href="{{ route('admin.leads.index', $leadDrilldownFilters) }}">
                 <span class="kpi-icon"><x-ui.icon name="users" /></span>
@@ -69,7 +63,7 @@
                 </div>
             </a>
 
-            <a class="kpi-card kpi-card--green" href="{{ route('admin.leads.index') }}">
+            <a class="kpi-card kpi-card--green" href="{{ route('admin.leads.index', $todayLeadDrilldownFilters) }}">
                 <span class="kpi-icon"><x-ui.icon name="check" /></span>
                 <div class="kpi-body">
                     <span class="kpi-label">Today's Leads</span>

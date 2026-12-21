@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../ui/language.dart';
+
 import '../api/udo_api.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
@@ -62,7 +64,7 @@ class _TasksScreenState extends State<TasksScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Follow-up tasks')),
+      appBar: AppBar(title: Text(context.tr('Follow-up tasks'))),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(UdoTheme.space4),
@@ -70,21 +72,29 @@ class _TasksScreenState extends State<TasksScreen> {
             children: [
               DropdownButtonFormField<String>(
                 initialValue: _status,
-                decoration: const InputDecoration(labelText: 'Show tasks'),
-                items: const [
-                  DropdownMenuItem(value: 'today', child: Text('Due today')),
+                decoration: InputDecoration(
+                  labelText: context.tr('Show tasks'),
+                ),
+                items: [
+                  DropdownMenuItem(
+                    value: 'today',
+                    child: Text(context.tr('Due today')),
+                  ),
                   DropdownMenuItem(
                     value: 'open',
-                    child: Text('Pending and delayed'),
+                    child: Text(context.tr('Pending and delayed')),
                   ),
-                  DropdownMenuItem(value: 'overdue', child: Text('Overdue')),
+                  DropdownMenuItem(
+                    value: 'overdue',
+                    child: Text(context.tr('Overdue')),
+                  ),
                   DropdownMenuItem(
                     value: 'completed',
-                    child: Text('Completed'),
+                    child: Text(context.tr('Completed')),
                   ),
                   DropdownMenuItem(
                     value: 'escalated',
-                    child: Text('Escalated'),
+                    child: Text(context.tr('Escalated')),
                   ),
                 ],
                 onChanged: (value) {
@@ -99,21 +109,21 @@ class _TasksScreenState extends State<TasksScreen> {
                   future: _result,
                   builder: (context, snapshot) {
                     if (snapshot.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
+                      return Center(child: CircularProgressIndicator());
                     }
                     if (snapshot.hasError) {
                       final error = snapshot.error;
                       return ErrorStateCard(
                         message: error is UdoApiException
                             ? error.message
-                            : 'Unable to load tasks.',
+                            : context.tr('Unable to load tasks.'),
                         onRetry: _reload,
                       );
                     }
                     final page = snapshot.data!;
                     if (page.items.isEmpty) {
-                      return const Center(
-                        child: Text('No tasks match this filter.'),
+                      return Center(
+                        child: Text(context.tr('No tasks match this filter.')),
                       );
                     }
                     return ListView(
@@ -121,12 +131,12 @@ class _TasksScreenState extends State<TasksScreen> {
                         for (final task in page.items)
                           Card(
                             child: ListTile(
-                              title: Text(task.subject),
+                              title: Text(context.tr(task.subject)),
                               subtitle: Text(
                                 [
                                   if (task.leadName != null) task.leadName!,
-                                  task.status,
-                                  if (task.escalated) 'Escalated',
+                                  context.tr(task.status),
+                                  if (task.escalated) context.tr('Escalated'),
                                   if (task.dueAt != null)
                                     formatIstDateTime(context, task.dueAt!),
                                 ].join(' · '),
@@ -143,13 +153,13 @@ class _TasksScreenState extends State<TasksScreen> {
                                 onPressed: _page > 1
                                     ? () => _reload(page: _page - 1)
                                     : null,
-                                child: const Text('Previous'),
+                                child: Text(context.tr('Previous')),
                               ),
                               TextButton(
                                 onPressed: _page < page.lastPage
                                     ? () => _reload(page: _page + 1)
                                     : null,
-                                child: const Text('Next'),
+                                child: Text(context.tr('Next')),
                               ),
                             ],
                           ),
@@ -246,7 +256,7 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
     final due =
         _dueIst ?? (initialDue == null ? null : indiaWallTime(initialDue));
     return AlertDialog(
-      title: Text(widget.task.subject),
+      title: Text(context.tr(widget.task.subject)),
       content: SingleChildScrollView(
         child: Form(
           key: _form,
@@ -256,13 +266,19 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
               if (_error != null) UdoNotice(_error!, isError: true),
               DropdownButtonFormField<String>(
                 initialValue: _status,
-                decoration: const InputDecoration(labelText: 'Status'),
-                items: const [
-                  DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                  DropdownMenuItem(value: 'delayed', child: Text('Delayed')),
+                decoration: InputDecoration(labelText: context.tr('Status')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'pending',
+                    child: Text(context.tr('Pending')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'delayed',
+                    child: Text(context.tr('Delayed')),
+                  ),
                   DropdownMenuItem(
                     value: 'completed',
-                    child: Text('Completed'),
+                    child: Text(context.tr('Completed')),
                   ),
                 ],
                 onChanged: (value) => setState(() {
@@ -272,13 +288,13 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
               ),
               TextFormField(
                 initialValue: _remarks,
-                decoration: const InputDecoration(labelText: 'Remarks'),
+                decoration: InputDecoration(labelText: context.tr('Remarks')),
                 maxLength: 2000,
                 maxLines: 2,
                 validator: (value) =>
                     (_status != 'completed' || _escalate) &&
                         (value ?? '').trim().isEmpty
-                    ? 'Enter remarks for this task.'
+                    ? context.tr('Enter remarks for this task.')
                     : null,
                 onSaved: (value) => _remarks = value ?? '',
               ),
@@ -286,14 +302,14 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
                 onPressed: _saving ? null : _pickDueDate,
                 child: Text(
                   due == null
-                      ? 'Set due date (IST)'
+                      ? context.tr('Set due date (IST)')
                       : formatIndiaWallTime(context, due),
                 ),
               ),
               if (widget.task.canEscalate && _status != 'completed')
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Escalate to manager'),
+                  title: Text(context.tr('Escalate to manager')),
                   value: _escalate,
                   onChanged: (value) =>
                       setState(() => _escalate = value ?? false),
@@ -305,11 +321,11 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Saving…' : 'Save'),
+          child: Text(_saving ? context.tr('Saving…') : context.tr('Save')),
         ),
       ],
     );

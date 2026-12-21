@@ -6,6 +6,7 @@ use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -97,6 +98,38 @@ class Lead extends Model
     public function receivedReferral(): HasOne
     {
         return $this->hasOne(Referral::class, 'referred_lead_id');
+    }
+
+    public function scopeWithDriveBookedOn(Builder $query, CarbonImmutable $localDay): Builder
+    {
+        $start = $localDay->startOfDay();
+
+        // A no-show followed by a rebooking can produce two drives for one lead.
+        return $query->whereHas('testDrives', fn (Builder $drives) => $drives
+            ->withBookedSlot()
+            ->where('booked_at', '>=', $start->utc())
+            ->where('booked_at', '<', $start->addDay()->utc()));
+    }
+
+    public function scopeWithUpcomingDrive(Builder $query, CarbonImmutable $localDay): Builder
+    {
+        return $query->whereIn('status', [LeadStatus::TestDriveRequested->value, LeadStatus::TestDriveScheduled->value])
+            ->whereHas('testDrives', fn (Builder $drives) => $drives
+                ->withBookedSlot()
+                ->whereNull('attendance')
+                ->where('date', '>=', $localDay->toDateString()));
+    }
+
+    public function scopeAcceptedReferrals(Builder $query, ?int $standId, ?int $salespersonId): Builder
+    {
+        // Scope access to the referred lead, but credit the stand of the referrer.
+        return $query
+            ->when($salespersonId !== null, fn (Builder $leads) => $leads->where('salesperson_id', $salespersonId))
+            ->whereHas('receivedReferral', fn (Builder $referrals) => $referrals
+                ->where('status', 'accepted')
+                ->whereHas('referrer', fn (Builder $referrers) => $referrers
+                    ->when($salespersonId !== null, fn (Builder $q) => $q->where('salesperson_id', $salespersonId))
+                    ->when($standId !== null, fn (Builder $q) => $q->where('stand_id', $standId))));
     }
 
     public function visit(): BelongsTo

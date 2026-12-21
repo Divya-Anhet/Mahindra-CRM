@@ -14,6 +14,7 @@
 
         <form method="POST" action="{{ route('public.qr.store', ['token' => $token]) }}" data-busy-label="Submitting…">
             @csrf
+            @include('public.language')
             <input type="hidden" name="submission_key" value="{{ old('submission_key', $submissionKey) }}">
 
             <x-ui.input name="name" label="Your full name" maxlength="150" autocomplete="name" required />
@@ -86,7 +87,7 @@
                         <div class="field" data-vehicle-lookup="{{ route('public.qr.vehicle-lookup', $token) }}">
                             <label class="checkbox-row">
                                 <input type="checkbox" data-vehicle-lookup-consent>
-                                I am the registered owner or have their permission. I allow CAI Mahindra to send this registration number to {{ $lookupProvider }} to retrieve vehicle details for this enquiry.
+                                <span data-lookup-provider="{{ $lookupProvider }}">I am the registered owner or have their permission. I allow CAI Mahindra to send this registration number to {{ $lookupProvider }} to retrieve vehicle details for this enquiry.</span>
                             </label>
                             @if($lookupProvider === 'StampMitra' || config('udo.vahan.cashfree.environment') === 'sandbox')
                                 <p class="field-help">Sandbox testing only. Use an approved test registration. Returned details are test data.</p>
@@ -116,12 +117,13 @@
                 <x-ui.field-error name="longitude" />
             </div>
 
-            <div class="consent-box">
+            <div class="consent-box" data-consent-notice="{{ json_encode($consentNotices, JSON_THROW_ON_ERROR) }}">
+                <input type="hidden" name="consent_text_id" value="{{ $consentText['id'] }}">
                 <div class="consent-meta">
-                    <strong>Data controller:</strong> {{ $consentText->controller_name }}<br>
-                    <strong>Purpose:</strong> {{ $consentText->purpose }}
+                    <strong>Data controller:</strong> <span data-consent-controller>{{ $consentText['controller_name'] }}</span><br>
+                    <strong>Purpose:</strong> <span data-consent-purpose lang="{{ $consentText['language'] }}">{{ $consentText['purpose'] }}</span>
                 </div>
-                <p>{{ $consentText->body }}</p>
+                <p id="qr-consent" data-consent-body lang="{{ $consentText['language'] }}">{{ $consentText['body'] }}</p>
                 <div class="field" style="margin-block-end: 0;">
                     <label class="checkbox-row" for="consent">
                         <input
@@ -129,15 +131,16 @@
                             name="consent"
                             type="checkbox"
                             value="1"
-                            @checked(old('consent'))
-                            @error('consent') aria-invalid="true" aria-describedby="consent-error" @enderror
+                            @checked(old('consent') && (int) old('consent_text_id') === $consentText['id'])
+                            aria-describedby="qr-consent @error('consent') consent-error @enderror"
+                            @error('consent') aria-invalid="true" @enderror
                             required
                         >
                         <span>I agree to receive Mahindra UDO details on WhatsApp.</span>
                     </label>
                     <x-ui.field-error name="consent" />
                 </div>
-                <small>Consent version: {{ $consentText->version }}</small>
+                <small><span data-driver-copy>Consent version:</span> <span data-consent-version>{{ $consentText['version'] }}</span></small>
             </div>
 
             <div class="actions">

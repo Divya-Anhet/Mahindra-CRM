@@ -21,6 +21,7 @@
             <h2 id="lead-details-heading">Lead &amp; consent</h2>
             <dl class="profile lead-detail__profile">
                 <div><dt>WhatsApp number</dt><dd>{{ $lead->visibleWhatsAppNumber(auth()->user()) }}</dd></div>
+                <div><dt>Preferred language</dt><dd>{{ \App\Support\UdoLanguage::NAMES[$lead->language] ?? $lead->language }}</dd></div>
                 <div><dt>Source</dt><dd>{{ $lead->sourceLabel() }}</dd></div>
                 <div><dt>Classification</dt><dd>{{ $lead->classification->label() }}</dd></div>
                 @foreach ($lead->driver_vehicle_details ?? [] as $field => $value)

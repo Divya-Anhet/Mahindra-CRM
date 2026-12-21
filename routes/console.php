@@ -34,10 +34,20 @@ Artisan::command('udo:preflight-whatsapp-rollback', function (): int {
     return 0;
 })->purpose('Check all four WhatsApp journey migrations for historical data before schema rollback');
 
+Schedule::call(fn () => app(OutboundMessageService::class)->resumeMissingCatalogues())
+    ->name('udo-whatsapp-catalogues')->everyMinute()->withoutOverlapping(5);
+
 Schedule::call(fn () => app(DeliveryStatuses::class)->reconcilePending())
     ->name('udo-whatsapp-receipts')->everyMinute()->withoutOverlapping();
 
-Schedule::call(fn () => app(OutboundMessageService::class)->resumeCommercialMessages())
+Schedule::call(function (): void {
+    $outbound = app(OutboundMessageService::class);
+    $outbound->resumeCommercialMessages();
+    // The approval poller handles these when it runs the documented journey.
+    if (! config('udo.whatsapp_documented_journey') || ! app(TemplateRegistry::class)->managesFirstContactApproval()) {
+        $outbound->resumePurchaseAcknowledgements();
+    }
+})
     ->name('udo-whatsapp-commercial-mappings')->everyMinute()->withoutOverlapping();
 
 Schedule::call(function (): void {

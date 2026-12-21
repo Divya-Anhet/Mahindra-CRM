@@ -38,9 +38,8 @@ class WhatsAppJourney
 
     public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask
     {
-        $assigneeId = $purpose === TemplateRegistry::FINANCE_ASSISTANCE
-            ? ($this->notifications->financeRecipient()?->id ?? $lead->salesperson_id)
-            : $lead->salesperson_id;
+        $finance = $purpose === TemplateRegistry::FINANCE_ASSISTANCE ? $this->notifications->financeRecipient() : null;
+        $assigneeId = $finance?->id ?? $this->notifications->followUpRecipient($lead);
         $entry = WhatsAppFollowUpTask::firstOrCreate([
             'lead_id' => $lead->id,
             'purpose' => $purpose,
@@ -126,13 +125,7 @@ class WhatsAppJourney
             return false;
         }
 
-        $startedAt = data_get($attempt->payload_redacted, 'dispatch_started_at');
-        if ($attempt->status === 'queued' && $attempt->provider_id === null
-            && data_get($attempt->payload_redacted, 'dispatch_in_flight') === true
-            && is_int($startedAt) && $receivedAt->timestamp >= $startedAt) {
-            // Roll back inbound deduplication and let the provider redeliver once the send is saved.
-            throw new PromptStillSending;
-        }
+        $this->deferIfSending($attempt, $receivedAt);
 
         if ($attempt->provider_id === null || $attempt->sent_at === null
             || ! in_array($attempt->status, ['sent', 'delivered', 'read'], true)) {
@@ -140,6 +133,17 @@ class WhatsAppJourney
         }
 
         return $this->referencesPrompt($attempt, $receivedAt, $replyTo);
+    }
+
+    public function deferIfSending(MessageLog $attempt, CarbonImmutable $receivedAt): void
+    {
+        $startedAt = data_get($attempt->payload_redacted, 'dispatch_started_at');
+        if ($attempt->status === 'queued' && $attempt->provider_id === null
+            && data_get($attempt->payload_redacted, 'dispatch_in_flight') === true
+            && is_int($startedAt) && $receivedAt->timestamp >= $startedAt) {
+            // Roll back inbound deduplication and let the provider redeliver once the send is saved.
+            throw new PromptStillSending;
+        }
     }
 
     public function referencesPrompt(MessageLog $prompt, ?CarbonImmutable $receivedAt, ?string $replyTo): bool
@@ -170,14 +174,14 @@ class WhatsAppJourney
 
     private function needsRetry(?MessageLog $attempt): bool
     {
-        return $attempt === null || $attempt->status === 'failed';
+        return $attempt === null || $attempt->failedDefinitively();
     }
 
     private function offerReferral(Lead $lead): void
     {
         $purposes = [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL];
         if ($lead->messageLogs()->where('direction', 'out')->whereIn('payload_redacted->logical_template', $purposes)
-            ->whereIn('status', ['queued', 'sent', 'delivered', 'read'])->exists()) {
+            ->blocksRedispatch()->exists()) {
             return;
         }
 
@@ -219,16 +223,32 @@ class WhatsAppJourney
             $this->offerReferral($lead);
         }
 
-        if ($this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null) {
-            $finance = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
-            if ($this->needsRetry($finance)) {
-                $this->outbound->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE, retryAfter: $finance);
-            }
+        $this->queueFinanceIfReady($lead);
+    }
+
+    public function queueFinanceIfReady(Lead $lead): void
+    {
+        $requested = $this->decision($lead, 'test_drive_response');
+        if ($requested === null || $this->decision($lead, 'finance_assistance') !== null) {
+            return;
+        }
+
+        // A slot selection is itself an inbound message. Recovery must wait for
+        // the confirmation to be accepted, just like the original request.
+        if ($requested && config('udo.slot_strategy') === 'driver_picked'
+            && in_array($lead->status, [LeadStatus::CatalogSent, LeadStatus::TestDriveRequested], true)) {
+            return;
+        }
+
+        $finance = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+        if ($this->needsRetry($finance)) {
+            $this->outbound->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE, retryAfter: $finance);
         }
     }
 
     public function resumeMappedPrompts(TemplateRegistry $templates): void
     {
+        $this->outbound->resumePurchaseAcknowledgements();
         $purposes = [
             TemplateRegistry::PURCHASE_INTEREST,
             TemplateRegistry::TEST_DRIVE_QUESTION,
@@ -269,8 +289,7 @@ class WhatsAppJourney
                         match ($purpose) {
                             TemplateRegistry::PURCHASE_INTEREST, TemplateRegistry::TEST_DRIVE_QUESTION => $lead->status === LeadStatus::CatalogSent
                                 ? $this->readyForTestDriveAnswer($lead) : null,
-                            TemplateRegistry::FINANCE_ASSISTANCE => $this->decision($lead, 'test_drive_response') !== null && $this->decision($lead, 'finance_assistance') === null
-                                ? $this->outbound->queueJourneyMessage($lead, $purpose, retryAfter: $attempt) : null,
+                            TemplateRegistry::FINANCE_ASSISTANCE => $this->queueFinanceIfReady($lead),
                             TemplateRegistry::DECLINE_THANKS => $this->declinedAny($lead)
                                 ? $this->offerReferral($lead) : null,
                             TemplateRegistry::TEST_DRIVE_FEEDBACK => $this->retryFeedback($lead, $attempt),

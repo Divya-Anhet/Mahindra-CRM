@@ -2,12 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Enums\LeadStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AutoStand;
 use App\Models\Lead;
-use App\Models\Referral;
-use App\Models\TestDrive;
 use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -27,7 +24,6 @@ class SalespersonDashboardController extends Controller
         $tz = (string) config('udo.display_timezone', 'Asia/Kolkata');
         $nowLocal = CarbonImmutable::now($tz);
         $todayStartUtc = $nowLocal->startOfDay()->setTimezone('UTC');
-        $todayDate = $nowLocal->format('Y-m-d');
 
         $leadBase = Lead::query()
             ->where('salesperson_id', $user->id)
@@ -36,34 +32,10 @@ class SalespersonDashboardController extends Controller
         $totalLeads = (clone $leadBase)->count();
         $todayLeads = (clone $leadBase)->where('created_at', '>=', $todayStartUtc)->count();
 
-        $driveBase = TestDrive::query()
-            ->whereHas('lead', function ($q) use ($user, $standId): void {
-                $q->where('salesperson_id', $user->id)
-                    ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
-            });
+        $todayTestDrives = (clone $leadBase)->withDriveBookedOn($nowLocal)->count();
+        $upcomingTestDrives = (clone $leadBase)->withUpcomingDrive($nowLocal)->count();
 
-        $todayTestDrives = (clone $driveBase)
-            ->where('created_at', '>=', $todayStartUtc)
-            ->count();
-
-        $upcomingTestDrives = (clone $driveBase)
-            ->whereNull('attendance')
-            ->where(function ($q) use ($todayDate): void {
-                $q->whereNull('date')->orWhere('date', '>=', $todayDate);
-            })
-            ->whereHas('lead', fn ($lq) => $lq->whereIn('status', [
-                LeadStatus::TestDriveRequested->value,
-                LeadStatus::TestDriveScheduled->value,
-            ]))
-            ->count();
-
-        $totalReferrals = Referral::query()
-            ->where('status', 'accepted')
-            ->whereHas('referrer', function ($q) use ($user, $standId): void {
-                $q->where('salesperson_id', $user->id)
-                    ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
-            })
-            ->count();
+        $totalReferrals = Lead::acceptedReferrals($standId, $user->id)->count();
 
         $stands = AutoStand::query()
             ->where('active', true)

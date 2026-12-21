@@ -4,6 +4,7 @@ import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/main.dart';
 import 'package:cai_mahindra_udo/screens/lead_detail_screen.dart';
 import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
+import 'package:cai_mahindra_udo/screens/notification_screen.dart';
 import 'package:cai_mahindra_udo/screens/qr_display_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_discovery_screen.dart';
@@ -12,6 +13,7 @@ import 'package:cai_mahindra_udo/ui/udo_badges.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:cai_mahindra_udo/ui/udo_time.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +43,8 @@ class FakeUdoApi extends UdoApi {
   final scopedVisitRequests = <int>[];
   String? leadActivity = '2026-12-04T23:00:00+00:00';
   LeadRecord? listedLead;
+  bool emptyLeads = false;
+  int leadReads = 0;
   UdoApiException? leadReadError;
   DateTime? taskDueAt;
   String? taskFilter;
@@ -58,6 +62,7 @@ class FakeUdoApi extends UdoApi {
     }
 
     return StaffSession(
+      id: 7,
       token: 'test-token',
       name: 'Field Staff',
       mobile: mobile,
@@ -322,6 +327,7 @@ class FakeUdoApi extends UdoApi {
   }
 
   String? lastDashboardFilter;
+  String? lastLeadClassification;
 
   @override
   Future<PaginatedResult<LeadRecord>> fetchLeads(
@@ -333,7 +339,8 @@ class FakeUdoApi extends UdoApi {
   }) async {
     leadStandFilter = standId;
     lastDashboardFilter = dashboardFilter;
-    if (standId != null && standId != 1) {
+    lastLeadClassification = classification;
+    if (emptyLeads || (standId != null && standId != 1)) {
       return const PaginatedResult<LeadRecord>(
         items: [],
         currentPage: 1,
@@ -374,6 +381,7 @@ class FakeUdoApi extends UdoApi {
 
   @override
   Future<LeadRecord> fetchLead(String token, int leadId) async {
+    leadReads++;
     expect(token, 'test-token');
     expect(leadId, 99);
     if (leadReadError case final error?) throw error;
@@ -394,14 +402,62 @@ Future<void> _signInAsTestStaff(WidgetTester tester, FakeUdoApi api) async {
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  testWidgets(
+    'staff sign-in and profile stay in English with a legacy language preference',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'udo.appLanguage': 'ta'});
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      await tester.tap(find.byTooltip('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign out'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      expect(api.submittedLead, isNull);
+    },
+  );
+
+  testWidgets('translates classification and phone follow-up in lead detail', (
+    tester,
+  ) async {
+    final lead = LeadRecord.fromJson({
+      'id': 99,
+      'name': 'Example Driver',
+      'classification_label': 'Booked',
+      'phone_follow_up_status': 'no_answer',
+    });
+    final api = FakeUdoApi()..updatedLead = lead;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ta'),
+        supportedLocales: const [Locale('en'), Locale('ta')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: LeadDetailScreen(
+          api: api,
+          token: 'test-token',
+          lead: lead,
+          staffId: 4,
+          pollInterval: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('முன்பதிவு'), findsOneWidget);
+    expect(find.text('பதில் இல்லை'), findsOneWidget);
+    expect(find.text('Booked'), findsNothing);
+    expect(find.text('no answer'), findsNothing);
+  });
+
   testWidgets('edits an owned phone follow-up without unmasking its number', (
     tester,
   ) async {
     final lead = LeadRecord.fromJson({
       'id': 99,
       'name': 'Phone follow-up driver',
+      'language': 'hi',
       'wa_number': '+91********06',
       'source': 'manual',
+      'stand_id': 81,
+      'stand': {'id': 81, 'name': 'Former stand'},
       'salesperson_id': 4,
       'phone_follow_up_status': 'pending',
     });
@@ -424,6 +480,8 @@ void main() {
     expect(find.byTooltip('Copy number'), findsNothing);
     await tester.tap(find.byTooltip('Edit phone lead'));
     await tester.pumpAndSettle();
+    // The active stand list no longer includes this lead's original stand.
+    expect(find.text('Former stand'), findsOneWidget);
     final followUp = find.widgetWithText(
       DropdownButtonFormField<String>,
       'Phone follow-up',
@@ -438,7 +496,9 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.submittedLeadId, 99);
+    expect(api.submittedLead?['language'], 'hi');
     expect(api.submittedLead?['phone_follow_up_status'], 'contacted');
+    expect(api.submittedLead, isNot(contains('stand_id')));
     expect(api.submittedLead, isNot(contains('wa_number')));
     expect(api.submittedLead, isNot(contains('submission_key')));
     expect(find.text('+91********06'), findsOneWidget);
@@ -449,9 +509,13 @@ void main() {
     'displays GPS-only leads and prefers a valid manual description',
     (tester) async {
       const identity = {'id': 99, 'name': 'Location test driver'};
-      final cases = <(Map<String, Object?>, String)>[
-        ({'latitude': 11.0023, 'longitude': 76.9921}, '11.002300, 76.992100'),
-        ({'location_description': 'Test locality'}, 'Test locality'),
+      final cases = <(Map<String, Object?>, String, String?)>[
+        (
+          {'latitude': 11.0023, 'longitude': 76.9921},
+          'GPS location recorded',
+          '11.002300, 76.992100',
+        ),
+        ({'location_description': 'Test locality'}, 'Test locality', null),
         (
           {
             'latitude': 11.0023,
@@ -459,22 +523,30 @@ void main() {
             'location_description': 'Test locality',
           },
           'Test locality',
+          '11.002300, 76.992100',
         ),
         (
           {'latitude': '0', 'longitude': '-180', 'location_description': '  '},
+          'GPS location recorded',
           '0.000000, -180.000000',
         ),
-        ({'latitude': 11.0023}, 'Unrecorded'),
-        ({'latitude': 91, 'longitude': 76}, 'Unrecorded'),
-        ({'latitude': 'NaN', 'longitude': 76}, 'Unrecorded'),
-        ({'latitude': 11, 'longitude': 'Infinity'}, 'Unrecorded'),
+        ({'latitude': 11.0023}, 'Unrecorded', null),
+        ({'latitude': 91, 'longitude': 76}, 'Unrecorded', null),
+        ({'latitude': 'NaN', 'longitude': 76}, 'Unrecorded', null),
+        ({'latitude': 11, 'longitude': 'Infinity'}, 'Unrecorded', null),
         (
           {'latitude': 11, 'longitude': 181, 'location_description': 9},
           'Unrecorded',
+          null,
+        ),
+        (
+          {'longitude': 76, 'location_description': 'Test locality'},
+          'Test locality',
+          null,
         ),
       ];
 
-      for (final (index, (fields, expected)) in cases.indexed) {
+      for (final (index, (fields, expected, gps)) in cases.indexed) {
         final lead = LeadRecord.fromJson({...identity, ...fields});
         final api = FakeUdoApi()..updatedLead = lead;
         await tester.pumpWidget(
@@ -494,6 +566,16 @@ void main() {
           find.descendant(of: location, matching: find.text(expected)),
           findsOneWidget,
         );
+        final coordinates = find.widgetWithText(DetailRow, 'Coordinates');
+        if (gps == null) {
+          expect(coordinates, findsNothing);
+        } else {
+          expect(find.text(gps), findsOneWidget);
+          expect(
+            find.descendant(of: coordinates, matching: find.text(gps)),
+            findsOneWidget,
+          );
+        }
         expect(tester.takeException(), isNull);
       }
     },
@@ -696,6 +778,90 @@ void main() {
       await tester.pumpAndSettle();
       expect(launches, hasLength(2));
       expect(find.text('This lead is unavailable.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'masked My Leads actions confirm and recheck the assigned contact',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 920));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final launches = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/url_launcher'),
+        (call) async {
+          launches.add(call.arguments['url'] as String);
+          return true;
+        },
+      );
+      LeadRecord contact(
+        String number, {
+        int owner = 7,
+        bool withdrawn = false,
+        bool manual = false,
+      }) => LeadRecord.fromJson({
+        'id': 99,
+        'name': 'Test Driver',
+        'wa_number': number,
+        'salesperson_id': owner,
+        'source': manual ? 'manual' : 'qr',
+        if (!manual) 'consent_granted_at_ist': '19 Dec 2026',
+        if (withdrawn) 'consent_withdrawn_at_ist': '20 Dec 2026',
+      });
+      const masked = '+91********10';
+      const full = '+919000000010';
+      final api = FakeUdoApi()
+        ..listedLead = contact(masked)
+        ..updatedLead = contact(full);
+      await _signInAsTestStaff(tester, api);
+      await tester.tap(find.text('My leads'));
+      await tester.pumpAndSettle();
+      Future<void> act(String label, String confirmation) async {
+        final button = find.widgetWithText(OutlinedButton, label);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(full), findsNothing);
+        await tester.tap(
+          find.widgetWithText(
+            confirmation == 'Cancel' ? TextButton : FilledButton,
+            confirmation,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await act('Call', 'Cancel');
+      expect(api.leadReads, 0);
+      expect(launches, isEmpty);
+      await act('Call', 'Open dialer');
+      await act('Open WhatsApp', 'Open WhatsApp');
+      expect(launches, ['tel:$full', 'https://wa.me/919000000010']);
+      expect(find.textContaining(full), findsNothing);
+      for (final unavailable in [
+        contact(masked),
+        contact(full, withdrawn: true),
+        contact(full, owner: 8),
+        contact('+919000000011'),
+        contact(full, manual: true),
+      ]) {
+        api.updatedLead = unavailable;
+        await act('Open WhatsApp', 'Open WhatsApp');
+        expect(launches, hasLength(2));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      api.listedLead = contact(masked, manual: true);
+      api.updatedLead = contact(full, manual: true);
+      await tester.tap(find.byTooltip('Refresh leads'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(OutlinedButton, 'Open WhatsApp'),
+        findsNothing,
+      );
+      await act('Call', 'Open dialer');
+      expect(launches, hasLength(3));
+      expect(launches.last, 'tel:$full');
     },
   );
 
@@ -998,9 +1164,89 @@ void main() {
     },
   );
 
+  testWidgets(
+    'empty My Leads distinguishes classification and dashboard filters from first use',
+    (tester) async {
+      final api = FakeUdoApi()..emptyLeads = true;
+      await _signInAsTestStaff(tester, api);
+      await tester.tap(find.text('My leads').last);
+      await tester.pumpAndSettle();
+      expect(find.text('No leads captured yet'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retail').last);
+      await tester.pumpAndSettle();
+      expect(find.text('No matching leads'), findsOneWidget);
+      expect(find.text('No leads captured yet'), findsNothing);
+      await tester.tap(find.text('Dashboard').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Booked Test Drive (Today)'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Booked Test Drive (Today)'));
+      await tester.pumpAndSettle();
+      expect(api.lastDashboardFilter, 'today_drives');
+      expect(api.lastLeadClassification, isNull);
+      expect(find.text('No matching leads'), findsOneWidget);
+      expect(find.text('No leads captured yet'), findsNothing);
+    },
+  );
+
+  Future<void> selectRetailAndReturnToDashboard(
+    WidgetTester tester,
+    FakeUdoApi api,
+  ) async {
+    await tester.tap(find.text('My leads').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Retail').last);
+    await tester.pumpAndSettle();
+    expect(api.lastLeadClassification, 'R');
+    await tester.tap(find.byTooltip('Refresh leads'));
+    await tester.pumpAndSettle();
+    expect(api.lastLeadClassification, 'R');
+    await tester.tap(find.text('Dashboard').last);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'dashboard totals clear stale classification and keep stand and metric',
+    (tester) async {
+      final api = FakeUdoApi();
+      await _signInAsTestStaff(tester, api);
+      await selectRetailAndReturnToDashboard(tester, api);
+      await tester.tap(find.text('Total Leads'));
+      await tester.pumpAndSettle();
+      expect(api.lastLeadClassification, isNull);
+      expect(api.lastDashboardFilter, isNull);
+      expect(find.text('All classifications').hitTestable(), findsOneWidget);
+
+      await selectRetailAndReturnToDashboard(tester, api);
+      await tester.tap(find.text('All Auto Stands'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Central Auto Stand').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Total Referrals'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Total Referrals'));
+      await tester.pumpAndSettle();
+      expect(api.lastLeadClassification, isNull);
+      expect(api.lastDashboardFilter, 'referrals');
+      expect(api.leadStandFilter, 2);
+      expect(find.text('All classifications').hitTestable(), findsOneWidget);
+    },
+  );
+
   testWidgets('captures a phone lead from the dashboard', (tester) async {
     final api = FakeUdoApi();
     await _signInAsTestStaff(tester, api);
+    await selectRetailAndReturnToDashboard(tester, api);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -480));
     await tester.pumpAndSettle();
@@ -1009,6 +1255,15 @@ void main() {
     await tester.tap(manual);
     await tester.pumpAndSettle();
 
+    final language = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Driver language',
+    );
+    await tester.ensureVisible(language);
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('தமிழ்').last);
+    await tester.pumpAndSettle();
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), 'Demo Manual');
     await tester.enterText(fields.at(1), '9876543210');
@@ -1024,9 +1279,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(api.submittedLead?['name'], 'Demo Manual');
+    expect(api.submittedLead?['language'], 'ta');
     expect(api.submittedLead?['wa_number'], '9876543210');
     expect(api.submittedLead?['consent'], isNull);
     expect(find.text('My leads'), findsWidgets);
+    expect(api.lastLeadClassification, isNull);
+    expect(api.lastDashboardFilter, isNull);
+    expect(api.leadStandFilter, isNull);
+    expect(find.text('All classifications').hitTestable(), findsOneWidget);
   });
 
   testWidgets(
@@ -1639,6 +1899,138 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('localizes booking and callback subjects from the inbox API', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..notifications = const [
+        StaffNotification(
+          id: 1,
+          leadId: 99,
+          type: "test_drive_scheduled",
+          subject: "Test drive booked",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 2,
+          leadId: 99,
+          type: "chat_sales",
+          subject: "Customer asked to speak to Sales",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 3,
+          leadId: 99,
+          type: "service_callback",
+          subject: "Service callback requested via WhatsApp",
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 4,
+          leadId: 99,
+          type: "service_callback",
+          subject: "Service callback requested via website",
+          createdAt: null,
+          isRead: false,
+        ),
+      ];
+    const subjects = {
+      "ta": [
+        "சோதனை ஓட்டம் முன்பதிவு செய்யப்பட்டது",
+        "வாடிக்கையாளர் விற்பனைக் குழுவுடன் பேசக் கேட்டுள்ளார்",
+        "WhatsApp மூலம் சேவை அழைப்புக் கோரிக்கை",
+        "இணையதளம் மூலம் சேவை அழைப்புக் கோரிக்கை",
+      ],
+      "kn": [
+        "ಟೆಸ್ಟ್ ಡ್ರೈವ್ ಬುಕ್ ಮಾಡಲಾಗಿದೆ",
+        "ಗ್ರಾಹಕರು ಮಾರಾಟ ತಂಡದೊಂದಿಗೆ ಮಾತನಾಡಲು ಕೇಳಿದ್ದಾರೆ",
+        "WhatsApp ಮೂಲಕ ಸೇವಾ ಮರುಕರೆ ಕೋರಿಕೆ",
+        "ವೆಬ್‌ಸೈಟ್ ಮೂಲಕ ಸೇವಾ ಮರುಕರೆ ಕೋರಿಕೆ",
+      ],
+      "hi": [
+        "टेस्ट ड्राइव बुक हो गई",
+        "ग्राहक बिक्री टीम से बात करना चाहता है",
+        "WhatsApp से सेवा कॉलबैक का अनुरोध",
+        "वेबसाइट से सेवा कॉलबैक का अनुरोध",
+      ],
+    };
+    for (final entry in subjects.entries) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(entry.key),
+          supportedLocales: const [
+            Locale('en'),
+            Locale('ta'),
+            Locale('kn'),
+            Locale('hi'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: NotificationScreen(api: api, token: 'test-token'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final subject in entry.value) {
+        expect(find.text(subject), findsOneWidget);
+      }
+      expect(find.text('Test drive booked'), findsNothing);
+    }
+  });
+
+  testWidgets('localizes assigned and pending follow-up notifications', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..notifications = const [
+        StaffNotification(
+          id: 1,
+          leadId: 99,
+          type: 'task_assigned',
+          subject: 'New follow-up task assigned',
+          createdAt: null,
+          isRead: false,
+        ),
+        StaffNotification(
+          id: 2,
+          leadId: 99,
+          type: 'task_d1',
+          subject: 'D+1 follow-up is pending',
+          createdAt: null,
+          isRead: false,
+        ),
+      ];
+    const subjects = {
+      'en': ['New follow-up task assigned', 'D+1 follow-up is pending'],
+      'ta': [
+        'புதிய தொடர் தொடர்புப் பணி ஒதுக்கப்பட்டது',
+        'அடுத்த நாள் தொடர் தொடர்பு நிலுவையில் உள்ளது',
+      ],
+      'kn': ['ಹೊಸ ಅನುಸರಣಾ ಕೆಲಸವನ್ನು ನಿಯೋಜಿಸಲಾಗಿದೆ', 'ಮರುದಿನದ ಅನುಸರಣೆ ಬಾಕಿ ಇದೆ'],
+      'hi': ['नया फ़ॉलो-अप कार्य सौंपा गया है', 'अगले दिन का फ़ॉलो-अप बाकी है'],
+    };
+    for (final entry in subjects.entries) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(entry.key),
+          supportedLocales: const [
+            Locale('en'),
+            Locale('ta'),
+            Locale('kn'),
+            Locale('hi'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: NotificationScreen(api: api, token: 'test-token'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final subject in entry.value) {
+        expect(find.text(subject), findsOneWidget);
+      }
+    }
+  });
+
   testWidgets('shows unread alerts and opens the related lead', (tester) async {
     final api = FakeUdoApi()
       ..notifications = const [
@@ -1702,16 +2094,29 @@ void main() {
           'subject': 'Service callback requested',
           'callback_phone': '+919876560053',
         }),
+        StaffNotification.fromJson({
+          'id': 4,
+          'lead_id': null,
+          'type': 'chat_sales',
+          'subject': 'Customer asked to speak to Sales',
+          'callback_phone': '+919876560054',
+        }),
       ];
     await _signInAsTestStaff(tester, api);
     await tester.tap(find.byTooltip('Notifications'));
     await tester.pumpAndSettle();
     expect(find.text('+919876560053'), findsOneWidget);
     expect(find.byTooltip('Call service customer'), findsOneWidget);
+    expect(find.text('+919876560054'), findsOneWidget);
+    expect(find.byTooltip('Call sales customer'), findsOneWidget);
     await tester.tap(find.text('Service callback requested'));
     await tester.pumpAndSettle();
     expect(api.readNotices, {3});
     expect(find.text('+919876560053'), findsOneWidget);
+    await tester.tap(find.text('Customer asked to speak to Sales'));
+    await tester.pumpAndSettle();
+    expect(api.readNotices, {3, 4});
+    expect(find.text('+919876560054'), findsOneWidget);
   });
 
   testWidgets('shows busy and network failure states, then allows retry', (
@@ -1886,6 +2291,44 @@ void main() {
     expect(UdoApi.normalizeStaffMobile('1234567890'), isNull);
     expect(UdoApi.normalizeStaffMobile(''), isNull);
   });
+
+  for (final option in {'Central Auto Stand': 2, 'Unassigned': null}.entries) {
+    testWidgets('phone lead edits send an explicit change to ${option.key}', (
+      tester,
+    ) async {
+      final api = FakeUdoApi();
+      final dashboard = await api.fetchDashboard('test-token');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ManualLeadScreen(
+            api: api,
+            token: 'test-token',
+            stands: dashboard.stands,
+            lead: LeadRecord.fromJson({
+              'id': 99,
+              'name': 'Existing driver',
+              'source': 'manual',
+              'wa_number': '+91********06',
+              'stand_id': 81,
+              'stand': {'id': 81, 'name': 'Former stand'},
+            }),
+          ),
+        ),
+      );
+      final stand = find.byType(DropdownButtonFormField<int>);
+      await tester.ensureVisible(stand);
+      await tester.tap(stand);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option.key).last);
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Save lead');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(api.submittedLeadId, 99);
+      expect(api.submittedLead, containsPair('stand_id', option.value));
+    });
+  }
 
   testWidgets(
     'supports configured vehicle brand dropdown and preserves historical unlisted brands',

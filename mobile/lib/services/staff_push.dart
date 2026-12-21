@@ -14,6 +14,8 @@ class StaffPush {
 
   StreamSubscription<String>? _registration;
   StreamSubscription<RemoteMessage>? _foreground;
+  Future<void> _pendingRegistration = Future<void>.value();
+  String? _registered;
   bool _disposed = false;
 
   Future<void> start(
@@ -52,13 +54,17 @@ class StaffPush {
         return;
       }
 
-      _registration = messaging.onRegistered.listen((installationId) async {
-        if (_disposed) return;
-        try {
-          await api.registerNotificationDevice(token, installationId);
-        } on UdoApiException {
-          // The in-app inbox remains available when push registration fails.
-        }
+      _registration = messaging.onRegistered.listen((installationId) {
+        _pendingRegistration = _pendingRegistration.then((_) async {
+          if (_disposed || _registered == installationId) return;
+          try {
+            await api.registerNotificationDevice(token, installationId);
+            _registered = installationId;
+          } on UdoApiException {
+            _registered = null;
+            // The in-app inbox remains available when push registration fails.
+          }
+        });
       }, onError: (Object _) {});
       _foreground = FirebaseMessaging.onMessage.listen((_) => onNotification());
       await messaging.register();
