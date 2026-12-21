@@ -2422,6 +2422,65 @@ class WhatsAppAndTestDriveTest extends TestCase
             ->assertSee('test_drive_scheduled');
     }
 
+    public function test_staff_slot_dropdown_and_whatsapp_share_available_appointments(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 10:00', 'Asia/Kolkata'));
+        config(['udo.slot_strategy' => 'driver_picked']);
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Slot stand', 'locality' => 'Central', 'auto_count' => 8, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Slot showroom', 'address' => 'Test address', 'active' => true]);
+        $otherShowroom = Showroom::create(['name' => 'Other showroom', 'address' => 'Test address', 'active' => true]);
+        $this->configureTemplates($admin);
+        $lead = $this->captureQrLead($seller, $stand, '9876543030', 'Staff slot lead');
+        $whatsappLead = $this->captureQrLead($seller, $stand, '9876543031', 'WhatsApp slot lead');
+        $lead->update(['status' => LeadStatus::TestDriveRequested]);
+        $whatsappLead->update(['status' => LeadStatus::TestDriveRequested]);
+        $drive = $lead->testDrives()->create(['booked_at' => now('UTC')]);
+        $whatsappDrive = $whatsappLead->testDrives()->create(['booked_at' => now('UTC')]);
+        $scope = ['showroom_id' => $showroom->id, 'date' => '2026-12-20'];
+        $slot = TestDriveSlot::create($scope + ['time_slot' => '11:00']);
+        $next = TestDriveSlot::create($scope + ['time_slot' => '12:00']);
+        TestDriveSlot::create($scope + ['time_slot' => '10:00']);
+        TestDriveSlot::create($scope + ['time_slot' => '13:00', 'active' => false]);
+        $otherSlot = TestDriveSlot::create(['showroom_id' => $otherShowroom->id, 'date' => $scope['date'], 'time_slot' => '14:00']);
+
+        // A historical staff booking may predate inventory tracking.
+        $legacyLead = $this->captureQrLead($seller, $stand, '9876543032', 'Legacy booked lead');
+        $legacyLead->testDrives()->create($scope + ['time_slot' => '15:00', 'booked_at' => now('UTC')]);
+        TestDriveSlot::create($scope + ['time_slot' => '15:00']);
+        $list = route('admin.test-drives.available-slots', [$drive, ...$scope]);
+        $update = route('admin.test-drives.update', $drive);
+        $this->actingAs($seller, 'web')->getJson($list)->assertRedirect(route('login'));
+        $this->actingAs($admin, 'web')->getJson($list)->assertOk()
+            ->assertExactJson(['data' => [['id' => $slot->id, 'time_slot' => '11:00'], ['id' => $next->id, 'time_slot' => '12:00']]]);
+        $this->get(route('admin.test-drives.index'))->assertOk()
+            ->assertSee('name="slot_choice"', false)->assertDontSee('name="time_slot" type="text"', false);
+        $this->patchJson($update, $scope + ['slot_choice' => $otherSlot->id])->assertUnprocessable();
+        $this->patch($update, $scope + ['slot_choice' => $slot->id])->assertRedirect(route('admin.test-drives.index'));
+        $this->assertSame($drive->id, $slot->fresh()->test_drive_id);
+        $this->assertSame('11:00', $drive->fresh()->time_slot);
+        $this->patch($update, $scope + ['slot_choice' => 'current', 'assigned_staff_id' => $admin->id])
+            ->assertRedirect(route('admin.test-drives.index'));
+        $this->assertSame($admin->id, $drive->fresh()->assigned_staff_id);
+        $this->patchJson(route('admin.test-drives.update', $whatsappDrive), $scope + ['slot_choice' => $slot->id])
+            ->assertUnprocessable();
+
+        $gateway = app(WhatsAppGateway::class);
+        $gateway->reset();
+        $whatsappLead->messageLogs()->create([
+            'direction' => 'in', 'message_type' => 'text', 'status' => 'received', 'sent_at' => now('UTC'), 'payload_redacted' => [],
+        ]);
+        app(OutboundMessageService::class)->queueTestDriveSlots($whatsappLead->fresh(), $whatsappDrive->id, 'slots-after-staff-booking');
+        $offer = collect($gateway->sent())->sole();
+        $this->assertSame(['slot_select:'.$next->id, 'slot_select:'.$otherSlot->id], array_column($offer['payload']['sections'][0]['rows'], 'id'));
+
+        $this->patch($update, $scope + ['slot_choice' => $next->id])->assertRedirect(route('admin.test-drives.index'));
+        $this->assertNull($slot->fresh()->test_drive_id);
+        $this->assertSame($drive->id, $next->fresh()->test_drive_id);
+        $this->getJson($list)->assertExactJson(['data' => [['id' => $slot->id, 'time_slot' => '11:00']]]);
+    }
+
     public function test_rag_faq_uses_approved_passages_without_exporting_the_question_or_changing_lead_state(): void
     {
         [$lead, $gateway] = $this->prepareFaqLead('9876543224');

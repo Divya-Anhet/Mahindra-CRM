@@ -128,6 +128,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
         Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
+        Route::get('test-drives/{testDrive}/available-slots', [TestDriveController::class, 'availableSlots'])->name('test-drives.available-slots');
         Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
         Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])
             ->middleware('staff.access:confirm-attendance')

@@ -10,6 +10,61 @@ window.addEventListener('online', updateConnectionNotice);
 window.addEventListener('offline', updateConnectionNotice);
 updateConnectionNotice();
 
+document.querySelectorAll('form[data-drive-slots]').forEach((form) => {
+    const showroom = form.elements.namedItem('showroom_id');
+    const date = form.elements.namedItem('date');
+    const slots = form.elements.namedItem('slot_choice');
+    const submit = form.querySelector('button[type="submit"]');
+    const status = form.querySelector('[data-slot-status]');
+    const retry = form.querySelector('[data-slot-retry]');
+    let request;
+
+    async function loadSlots() {
+        request?.abort();
+        request = new AbortController();
+        const { signal } = request;
+        const selection = slots.value;
+        const keepCurrent = slots.dataset.currentTime && showroom.value === slots.dataset.currentShowroom
+            && date.value === slots.dataset.currentDate;
+        slots.replaceChildren(new Option('Select an available time', ''));
+        if (keepCurrent) {
+            slots.add(new Option(`Keep ${slots.dataset.currentTime} (current)`, 'current'));
+            if (selection === 'current') slots.value = 'current';
+        }
+        submit.disabled = !slots.value;
+        retry.hidden = true;
+        if (!showroom.value || !date.value) {
+            status.textContent = 'Choose a showroom and date to see available times.';
+            return;
+        }
+
+        status.textContent = 'Loading available times…';
+        const url = new URL(form.dataset.driveSlots, window.location.href);
+        url.search = new URLSearchParams({ showroom_id: showroom.value, date: date.value });
+        try {
+            const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+            if (!response.ok) throw new Error('Slot request failed');
+            const { data } = await response.json();
+            if (signal.aborted) return;
+            for (const slot of data) {
+                slots.add(new Option(`${slot.time_slot} IST`, String(slot.id)));
+            }
+            status.textContent = data.length ? '' : 'No available slots for this showroom and date.';
+        } catch {
+            if (signal.aborted) return;
+            status.textContent = 'Could not load the available slots.';
+            retry.hidden = false;
+        }
+    }
+
+    showroom.addEventListener('change', loadSlots);
+    date.addEventListener('change', loadSlots);
+    retry.addEventListener('click', loadSlots);
+    slots.addEventListener('change', () => { submit.disabled = !slots.value; });
+    window.addEventListener('pageshow', (event) => { if (event.persisted) loadSlots(); });
+    loadSlots();
+});
+
 document.querySelectorAll('[data-password-toggle]').forEach((button) => {
     const input = document.getElementById(button.dataset.passwordToggle);
 
