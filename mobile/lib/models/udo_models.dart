@@ -348,7 +348,9 @@ class FollowUpTask {
     subject: json['subject'] as String,
     status: json['status'] as String,
     escalated: json['escalated_at'] != null,
-    canEscalate: json['manager_id'] != null && json['escalated_at'] == null,
+    canEscalate:
+        json['can_escalate'] as bool? ??
+        (json['manager_id'] != null && json['escalated_at'] == null),
     leadName: (json['lead'] as Map?)?['name'] as String?,
     dueAt: DateTime.tryParse(json['due_at'] as String? ?? ''),
     remarks: json['remarks'] as String?,

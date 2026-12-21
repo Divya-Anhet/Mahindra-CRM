@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
@@ -398,6 +399,58 @@ class ManagerRoleTest extends TestCase
             ->assertOk()->assertViewHas('drives', fn ($results) => $results->pluck('id')->all() === [$matching->id]);
         $this->get(route('admin.test-drives.index', $scope + ['filter' => 'scheduled', 'booked_date' => '2026-12-12']))
             ->assertOk()->assertViewHas('drives', fn ($results) => $results->total() === 0);
+    }
+
+    public function test_task_summary_counts_every_matching_page_and_respects_the_manager_team(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '9876570021', 'Summary manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570022', 'Summary seller', $manager->id);
+        $other = $this->staff(StaffRole::Salesperson, '9876570023', 'Other seller');
+        $lead = $this->lead($seller, '9876570024', 'Summary lead');
+        $otherLead = $this->lead($other, '9876570025', 'Other lead');
+        $due = now('UTC')->subDay();
+        foreach (range(1, 21) as $number) {
+            FollowUpTask::create(['lead_id' => $lead->id, 'salesperson_id' => $seller->id, 'subject' => "Pending $number", 'due_at' => $due, 'status' => 'pending']);
+        }
+        FollowUpTask::create(['lead_id' => $lead->id, 'salesperson_id' => $seller->id, 'subject' => 'Completed', 'due_at' => $due, 'status' => 'completed']);
+        FollowUpTask::create(['lead_id' => $otherLead->id, 'salesperson_id' => $other->id, 'subject' => 'Out of scope', 'due_at' => $due, 'status' => 'pending']);
+
+        $this->actingAs($manager, 'web');
+        foreach ([1, 2] as $page) {
+            $this->get(route('admin.tasks.index', ['page' => $page]))->assertOk()
+                ->assertViewHas('taskSummary', ['pending' => 21, 'delayed' => 0, 'completed' => 1, 'escalated' => 0]);
+        }
+        $this->get(route('admin.tasks.index', ['status' => 'overdue']))->assertOk()
+            ->assertViewHas('taskSummary', ['pending' => 21, 'delayed' => 0, 'completed' => 0, 'escalated' => 0]);
+    }
+
+    public function test_web_assigned_task_exposes_its_resolved_manager_and_can_be_completed_from_the_api(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876570021', 'Task admin');
+        $manager = $this->staff(StaffRole::Manager, '9876570022', 'Task manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570023', 'Task seller', $manager->id);
+        $lead = $this->lead($seller, '9876570024', 'Task lead');
+
+        $this->actingAs($admin, 'web')->post(route('admin.leads.tasks.store', $lead), [
+            'subject' => 'Call driver', 'due_at' => now('Asia/Kolkata')->format('Y-m-d\TH:i'),
+        ])->assertRedirect(route('admin.tasks.index'));
+        $task = FollowUpTask::where('lead_id', $lead->id)->sole();
+        $this->assertNull($task->manager_id);
+        $this->get(route('admin.tasks.index'))->assertOk()->assertSeeText('Escalate to Task manager');
+
+        Sanctum::actingAs($seller);
+        $this->getJson('/api/v1/tasks?status=today')->assertOk()
+            ->assertJsonPath('data.0.can_escalate', true)->assertJsonPath('data.0.manager_id', null);
+        $this->patchJson("/api/v1/tasks/{$task->id}", [
+            'status' => 'delayed', 'remarks' => 'Waiting for driver.', 'escalate' => true,
+        ])->assertOk()->assertJsonPath('data.manager_id', $manager->id);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $manager->id, 'type' => 'task_escalated', 'lead_id' => $lead->id]);
+        $this->getJson('/api/v1/tasks?status=escalated')->assertOk()->assertJsonPath('data.0.can_escalate', false);
+        $this->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed', 'remarks' => 'Driver reached.'])
+            ->assertOk()->assertJsonPath('data.status', 'completed');
+
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'completed']))
+            ->assertOk()->assertSeeText('Driver reached.');
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void

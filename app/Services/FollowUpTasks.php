@@ -12,6 +12,7 @@ use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\WhatsAppFollowUpTask;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -217,12 +218,7 @@ class FollowUpTasks
         if ($task->escalated_at !== null) {
             return true;
         }
-        $managerId = $task->whatsapp_follow_up_task_id !== null
-            ? $this->resolveManagerId($task->lead->salesperson)
-            : ($task->manager_id ?? $this->resolveManagerId($task->salesperson));
-        $manager = $managerId === null ? null : User::where('active', true)
-            ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
-            ->find($managerId);
+        $manager = $this->escalationRecipients(new Collection([$task]))[$task->id] ?? null;
         if ($manager === null) {
             return false;
         }
@@ -236,6 +232,39 @@ class FollowUpTasks
         AuditLog::record($actor, $task, null, $this->state($task), action: 'follow_up.escalated');
 
         return true;
+    }
+
+    /**
+     * @param  Collection<int, FollowUpTask>  $tasks
+     * @return array<int, User|null>
+     */
+    public function escalationRecipients(Collection $tasks): array
+    {
+        $eligibleTasks = $tasks->whereNull('escalated_at');
+        if ($eligibleTasks->isEmpty()) {
+            return [];
+        }
+
+        $eligibleTasks->loadMissing(['salesperson', 'lead.salesperson']);
+        $fallbackId = (int) config('udo.follow_up_automation.manager_id');
+        $explicitIds = $eligibleTasks->mapWithKeys(fn (FollowUpTask $task) => [
+            $task->id => $task->whatsapp_follow_up_task_id === null ? $task->manager_id : null,
+        ]);
+        $assignedIds = $eligibleTasks->mapWithKeys(fn (FollowUpTask $task) => [
+            $task->id => ($task->whatsapp_follow_up_task_id === null ? $task->salesperson : $task->lead->salesperson)?->manager_id,
+        ]);
+        $ids = collect([$fallbackId])->merge($explicitIds->values())->merge($assignedIds->values())->filter()->unique();
+        $managers = User::where('active', true)->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
+            ->whereKey($ids->all())->get(['id', 'name'])->keyBy('id');
+
+        return $eligibleTasks->mapWithKeys(function (FollowUpTask $task) use ($explicitIds, $assignedIds, $managers, $fallbackId): array {
+            $explicitId = $explicitIds[$task->id];
+            $manager = $explicitId !== null
+                ? $managers->get($explicitId)
+                : ($managers->get($assignedIds[$task->id]) ?? $managers->get($fallbackId));
+
+            return [$task->id => $manager];
+        })->all();
     }
 
     private function resolveManagerId(?User $salesperson): ?int

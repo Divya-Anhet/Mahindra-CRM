@@ -47,6 +47,7 @@ class FakeUdoApi extends UdoApi {
   int leadReads = 0;
   UdoApiException? leadReadError;
   DateTime? taskDueAt;
+  FollowUpTask? assignedTask;
   String? taskFilter;
   UdoApiException? taskLoadError;
   UdoApiException? taskSaveError;
@@ -263,14 +264,15 @@ class FakeUdoApi extends UdoApi {
     if (taskLoadError case final error?) throw error;
     return PaginatedResult(
       items: [
-        FollowUpTask(
-          id: 10,
-          subject: 'Call demo driver',
-          status: 'pending',
-          escalated: false,
-          canEscalate: true,
-          dueAt: taskDueAt,
-        ),
+        assignedTask ??
+            FollowUpTask(
+              id: 10,
+              subject: 'Call demo driver',
+              status: 'pending',
+              escalated: false,
+              canEscalate: true,
+              dueAt: taskDueAt,
+            ),
       ],
       currentPage: 1,
       lastPage: 1,
@@ -1364,6 +1366,43 @@ void main() {
 
     expect(api.submittedTask?['status'], 'pending');
     expect(api.submittedTask?['remarks'], 'Call again this evening.');
+  });
+
+  testWidgets('offers escalation when the task API resolves a manager', (
+    tester,
+  ) async {
+    final api = FakeUdoApi()
+      ..assignedTask = FollowUpTask.fromJson({
+        'id': 10,
+        'subject': 'Call demo driver',
+        'status': 'pending',
+        'manager_id': null,
+        'can_escalate': true,
+      });
+    await _signInAsTestStaff(tester, api);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -480));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Tasks'));
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Call demo driver'));
+    await tester.pumpAndSettle();
+    final escalation = find.widgetWithText(
+      CheckboxListTile,
+      'Escalate to manager',
+    );
+    await tester.ensureVisible(escalation);
+    await tester.tap(escalation);
+    await tester.enterText(
+      find.byType(TextFormField),
+      'Driver requested a callback.',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+
+    expect(api.submittedTask?['escalate'], isTrue);
+    expect(api.submittedTask?['remarks'], 'Driver requested a callback.');
   });
 
   testWidgets('selects a dashboard stand and shows the visit QR', (
