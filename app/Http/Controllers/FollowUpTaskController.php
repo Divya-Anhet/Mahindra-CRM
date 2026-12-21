@@ -49,7 +49,7 @@ class FollowUpTaskController extends Controller
             'today' => $tasks->where('due_at', '>=', $today->utc())->where('due_at', '<', $today->addDay()->utc()),
             'd1' => $tasks->open()->whereNotNull('reminded_at'),
             'd2' => $tasks->open()->where('escalation_trigger', 'd2'),
-            'escalated' => $tasks->open()->whereNotNull('escalated_at'),
+            'escalated' => $tasks->whereNotNull('escalated_at'),
             null => null,
             default => $tasks->where('status', $filters['status']),
         };

@@ -88,7 +88,8 @@ class OperationsReport
                 $referral->where('status', 'accepted'), 'created_at', $filters)),
             'referral_conversions' => $leads->where('source', 'referral')->whereHas('purchase',
                 fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
-            'retail_conversions' => $this->within($leads->where('status', LeadStatus::Purchased), 'created_at', $filters),
+            'retail_conversions' => $leads->whereHas('purchase',
+                fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
             default => $this->within($leads, 'created_at', $filters),
         };
     }

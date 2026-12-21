@@ -449,8 +449,16 @@ class ManagerRoleTest extends TestCase
         $this->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed', 'remarks' => 'Driver reached.'])
             ->assertOk()->assertJsonPath('data.status', 'completed');
 
-        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'completed']))
-            ->assertOk()->assertSeeText('Driver reached.');
+        $this->getJson('/api/v1/tasks?status=escalated')->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $task->id)
+            ->assertJsonPath('data.0.status', 'completed')
+            ->assertJsonPath('data.0.can_escalate', false);
+        $this->getJson('/api/v1/tasks?status=open')->assertOk()->assertJsonPath('meta.total', 0);
+
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'escalated']))
+            ->assertOk()->assertSeeText('Driver reached.')
+            ->assertViewHas('taskSummary', ['pending' => 0, 'delayed' => 0, 'completed' => 1, 'escalated' => 1]);
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
@@ -607,6 +615,41 @@ class ManagerRoleTest extends TestCase
                 $this->assertSame([$retail->id], $rows->pluck('id')->all());
             }
         }
+    }
+
+    public function test_retail_conversion_reports_use_purchase_verification_date_in_india_time(): void
+    {
+        $startOfDay = CarbonImmutable::parse('2026-12-20 00:00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($startOfDay->addHour());
+        $admin = $this->staff(StaffRole::Admin, '9876570180', 'Retail Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570181', 'Retail Sales');
+        $convertedToday = $this->lead($seller, '9876570182', 'Converted today');
+        $convertedYesterday = $this->lead($seller, '9876570183', 'Converted yesterday');
+        $classificationOnly = $this->lead($seller, '9876570184', 'Retail classification only');
+        $classificationOnly->update(['classification' => LeadClassification::Retail]);
+
+        foreach ([[$convertedToday, $startOfDay], [$convertedYesterday, $startOfDay->subSecond()]] as [$lead, $verifiedAt]) {
+            $lead->forceFill([
+                'status' => LeadStatus::Purchased,
+                'classification' => LeadClassification::Retail,
+                'created_at' => $startOfDay->subMonth(),
+            ])->save();
+            Purchase::create(['lead_id' => $lead->id, 'verified_by' => $admin->id, 'verified_at' => $verifiedAt]);
+        }
+
+        $scope = ['stand_id' => $convertedToday->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'R'];
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', $scope + ['range' => 'today']))->assertOk();
+        $this->assertSame(1, $dashboard->viewData('stats')['purchased_count']);
+        $this->assertSame(1, $dashboard->viewData('stats')['total_leads']);
+
+        $drilldown = route('admin.leads.index', ['dashboard_metric' => 'retail_conversions', 'from' => '2026-12-20', ...$scope]);
+        $dashboard->assertSee($drilldown);
+        $this->get($drilldown)->assertOk()
+            ->assertViewHas('leads', fn ($leads) => $leads->pluck('id')->all() === [$convertedToday->id]);
+
+        $analytics = $this->get(route('admin.analytics', $scope + ['from' => '2026-12-20', 'to' => '2026-12-20']))->assertOk();
+        $this->assertSame(1, $analytics->viewData('people')->first()->purchased_count);
+        $this->assertSame(1, $analytics->viewData('standPerformance')->first()->purchased_count);
     }
 
     public function test_todays_leads_drilldown_preserves_all_filters_and_uses_india_midnight(): void
