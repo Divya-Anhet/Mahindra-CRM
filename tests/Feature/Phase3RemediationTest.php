@@ -622,7 +622,9 @@ class Phase3RemediationTest extends TestCase
             ->assertSee('Test Drive Booked Date (IST)');
         $this->get(route('admin.test-drives.index', ['booked_date' => '2026-12-11']))
             ->assertOk()->assertSee('Test Drive Booked Date (IST)')
+            ->assertSee('Available slots')->assertSee(route('admin.test-drive-slots.index'))
             ->assertSee('value="2026-12-11"', false);
+        $this->get(route('admin.test-drive-slots.index'))->assertOk()->assertSee('Test-drive slots');
     }
 
     public function test_web_funnel_counts_each_recorded_stage_once_and_drills_into_the_same_team_leads(): void
