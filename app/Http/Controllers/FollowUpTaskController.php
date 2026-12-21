@@ -28,9 +28,11 @@ class FollowUpTaskController extends Controller
             'stand_id' => ['nullable', 'integer', 'min:1'],
             'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', Rule::when($request->filled('from'), 'after_or_equal:from')],
         ]);
         $today = CarbonImmutable::today('Asia/Kolkata');
         $from = isset($filters['from']) ? CarbonImmutable::parse($filters['from'], 'Asia/Kolkata')->startOfDay()->utc() : null;
+        $until = isset($filters['to']) ? CarbonImmutable::parse($filters['to'], 'Asia/Kolkata')->addDay()->startOfDay()->utc() : null;
         $leadScope = fn ($query) => $query->whereNull('anonymized_at')
             ->when(isset($filters['stand_id']), fn ($leads) => $leads->where('stand_id', $filters['stand_id']))
             ->when(isset($filters['classification']), fn ($leads) => $leads->where('classification', $filters['classification']));
@@ -39,7 +41,7 @@ class FollowUpTaskController extends Controller
             'salesperson:id,name,manager_id', 'manager:id,name',
         ])
             ->whereHas('lead', $leadScope)
-            ->fromTaskDate($from)
+            ->withinTaskDates($from, $until)
             ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
 
@@ -74,6 +76,7 @@ class FollowUpTaskController extends Controller
             ->whereDoesntHave('followUpTask')
             ->whereHas('lead', $leadScope)
             ->when($from, fn ($query) => $query->where('created_at', '>=', $from))
+            ->when($until, fn ($query) => $query->where('created_at', '<', $until))
             ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));
@@ -106,6 +109,7 @@ class FollowUpTaskController extends Controller
 
         return view('master.tasks.index', [
             'tasks' => $page,
+            'leadAndDateFilters' => array_intersect_key($filters, array_flip(['stand_id', 'classification', 'from', 'to'])),
             'whatsappTasks' => $whatsappTasks,
             'escalationRecipients' => $recipients,
             'taskSummary' => [

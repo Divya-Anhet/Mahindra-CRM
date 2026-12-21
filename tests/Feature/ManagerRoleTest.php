@@ -700,18 +700,80 @@ class ManagerRoleTest extends TestCase
         $outsideLead->testDrives()->create($slot + ['booked_at' => $now]);
 
         $this->actingAs($manager, 'web');
-        $today = $this->get(route('dashboard', ['range' => 'today', 'stand_id' => $older->stand_id]))->assertOk();
-        $this->assertSame([$seller->id => 1], $today->viewData('topSalespeople')->pluck('test_drives_count', 'id')->map(fn ($count) => (int) $count)->all());
+        $today = $this->get(route('dashboard', [
+            'range' => 'today', 'stand_id' => $older->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'E',
+        ]))->assertOk();
+        $this->assertSame([$seller->id => 1], $today->viewData('topSalespeople')->pluck('booked_count', 'id')->all());
         $this->assertSame(2, $today->viewData('stats')['total_leads']);
         $todaySlices = collect($today->viewData('statusSlices'))->pluck('count', 'label');
         $this->assertSame(1, $todaySlices['Test Drive Requested']);
         $this->assertSame(0, $todaySlices['Test Drive Booked']);
+        $analyticsUrl = route('admin.analytics', [
+            'from' => '2026-12-20', 'to' => '2026-12-20', 'stand_id' => $older->stand_id,
+            'salesperson_id' => $seller->id, 'classification' => 'E',
+        ]);
+        $today->assertSee($analyticsUrl.'#salesperson-performance');
+        $analytics = $this->get($analyticsUrl)->assertOk();
+        $this->assertSame([$seller->id => 1], $analytics->viewData('people')->pluck('booked_count', 'id')->all());
+        $this->assertSame(1, $analytics->viewData('standPerformance')->first()->booked_count);
 
         $all = $this->get(route('dashboard', ['range' => 'all']))->assertOk();
-        $this->assertSame(2, (int) $all->viewData('topSalespeople')->first()->test_drives_count);
+        $this->assertSame(2, $all->viewData('topSalespeople')->first()->booked_count);
+        $analytics = $this->get(route('admin.analytics'))->assertOk();
+        $this->assertSame(2, $analytics->viewData('people')->first()->booked_count);
+        $this->assertSame(2, $analytics->viewData('standPerformance')->first()->booked_count);
         $allSlices = collect($all->viewData('statusSlices'))->pluck('count', 'label');
         $this->assertSame(1, $allSlices['Test Drive Booked']);
         $this->assertSame($all->viewData('stats')['total_leads'], $allSlices->sum());
+    }
+
+    public function test_today_pending_tasks_and_escalation_drilldowns_share_the_ist_date_range(): void
+    {
+        $start = CarbonImmutable::parse('2026-12-20 00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($start->addHour());
+        $admin = $this->staff(StaffRole::Admin, '9876570216', 'Task Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570217', 'Task Sales');
+        $lead = $this->lead($seller, '9876570218', 'Tasks in the date range');
+
+        foreach ([
+            'Before today' => $start->subSecond(),
+            'First second today' => $start,
+            'Last second today' => $start->addDay()->subSecond(),
+            'First second tomorrow' => $start->addDay(),
+        ] as $subject => $dueAt) {
+            FollowUpTask::create([
+                'lead_id' => $lead->id, 'salesperson_id' => $seller->id,
+                'subject' => $subject, 'status' => 'pending', 'due_at' => $dueAt,
+                'reminded_at' => $start, 'escalated_at' => $start, 'escalation_trigger' => 'd2',
+            ]);
+        }
+        FollowUpTask::create([
+            'lead_id' => $lead->id, 'salesperson_id' => $seller->id,
+            'subject' => 'Unscheduled today', 'status' => 'delayed',
+        ]);
+        $lead->whatsappFollowUpTasks()->create(['assigned_staff_id' => $seller->id, 'purpose' => 'purchase_interest']);
+        $lead->whatsappFollowUpTasks()->create(['assigned_staff_id' => $seller->id, 'purpose' => 'finance_assistance'])
+            ->forceFill(['created_at' => $start->addDay()])->save();
+
+        $filters = ['salesperson_id' => $seller->id, 'stand_id' => $lead->stand_id];
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', ['range' => 'today', ...$filters]))->assertOk();
+        foreach (['open' => ['pending_tasks', 4], 'd1' => ['d1_tasks', 2], 'd2' => ['d2_tasks', 2]] as $status => [$metric, $expected]) {
+            $this->assertSame($expected, $dashboard->viewData('stats')[$metric]);
+            $url = route('admin.tasks.index', ['status' => $status, ...$dashboard->viewData('leadDrilldownFilters')]);
+            $dashboard->assertSee($url);
+            $page = $this->get($url)->assertOk()
+                ->assertSee('First second today')->assertSee('Last second today')
+                ->assertDontSee('Before today')->assertDontSee('First second tomorrow');
+            $this->assertSame($expected, $page->viewData('tasks')->total() + $page->viewData('whatsappTasks')->total());
+        }
+        $this->get(route('admin.tasks.index', ['status' => 'open', 'from' => '2026-12-20', 'to' => '2026-12-20', ...$filters]))
+            ->assertOk()->assertSee('Unscheduled today');
+        $this->get(route('admin.tasks.index', ['status' => 'open', 'from' => '2026-12-21', ...$filters]))
+            ->assertOk()->assertSee('First second tomorrow');
+        foreach (['7d' => 5, '30d' => 5, 'all' => 7] as $range => $expected) {
+            $this->get(route('dashboard', ['range' => $range, ...$filters]))->assertOk()
+                ->assertViewHas('stats', fn (array $stats) => $stats['pending_tasks'] === $expected);
+        }
     }
 
     public function test_retail_conversion_reports_use_purchase_verification_date_in_india_time(): void

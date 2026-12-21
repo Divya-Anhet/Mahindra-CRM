@@ -530,6 +530,8 @@ class Phase3RemediationTest extends TestCase
         $beforeIstMidnight = CarbonImmutable::parse('2026-12-10 18:29:59', 'UTC');
         // Dec 11 00:00:00 IST = Dec 10 18:30:00 UTC (target day in IST)
         $afterIstMidnight = CarbonImmutable::parse('2026-12-10 18:30:00', 'UTC');
+        $showroom = Showroom::create(['name' => 'Analytics Showroom', 'address' => 'Test address', 'active' => true]);
+        $slot = ['showroom_id' => $showroom->id, 'date' => '2026-12-11', 'time_slot' => '11:00'];
 
         // 2 visits at Avinashi on Dec 11 IST by Suresh, 1 visit on Dec 10 IST by Suresh, 1 at Ukkadam on Dec 11 IST by Ramesh
         Visit::create(['salesperson_id' => $suresh->id, 'stand_id' => $avinashi->id, 'started_at' => $afterIstMidnight, 'ended_at' => $afterIstMidnight->addMinutes(30)]);
@@ -544,7 +546,7 @@ class Phase3RemediationTest extends TestCase
             'message_type' => 'template',
             'template_name' => 'test_drive_confirmation',
             'status' => 'sent',
-            'sent_at' => $afterIstMidnight->addMinutes(10),
+            'sent_at' => $afterIstMidnight->addDay(),
             'payload_redacted' => [],
         ]);
         $driveA = TestDrive::create([
@@ -553,22 +555,13 @@ class Phase3RemediationTest extends TestCase
             'attendance' => 'attended',
             'attended_at' => $afterIstMidnight->addHours(2),
             'recorded_by' => $suresh->id,
-        ]);
+        ] + $slot);
         $driveA->forceFill(['confirmation_message_id' => $confirmA->id])->save();
         Purchase::create(['lead_id' => $leadA->id, 'verified_by' => $admin->id, 'verified_at' => $afterIstMidnight->addHours(3)]);
 
         // Avinashi lead 2 (Ramesh, TestDrive T, referral on Dec 11 IST, booked Dec 11 IST, no attendance/purchase)
         $leadB = $this->lead($ramesh, '9876545062', 'Avinashi Referral', $avinashi->id, LeadClassification::TestDrive, 'referral', $afterIstMidnight->addHour());
-        $confirmB = $leadB->messageLogs()->create([
-            'direction' => 'out',
-            'message_type' => 'template',
-            'template_name' => 'test_drive_confirmation',
-            'status' => 'sent',
-            'sent_at' => $afterIstMidnight->addHours(1),
-            'payload_redacted' => [],
-        ]);
-        $driveB = TestDrive::create(['lead_id' => $leadB->id, 'booked_at' => $afterIstMidnight]);
-        $driveB->forceFill(['confirmation_message_id' => $confirmB->id])->save();
+        TestDrive::create(['lead_id' => $leadB->id, 'booked_at' => $afterIstMidnight] + $slot);
 
         // Avinashi lead 3 (Suresh, Booked B, before IST midnight Dec 10 IST)
         $this->lead($suresh, '9876545063', 'Avinashi Prior Day', $avinashi->id, LeadClassification::Booked, 'qr', $beforeIstMidnight);

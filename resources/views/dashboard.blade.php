@@ -230,7 +230,7 @@
             <section class="card" aria-labelledby="leaderboard-heading">
                 <div class="section-head">
                     <h2 id="leaderboard-heading">Salesperson Performance</h2>
-                    <a href="{{ route('admin.analytics').'#salesperson-performance' }}">View All &rarr;</a>
+                    <a href="{{ route('admin.analytics', $leadDrilldownFilters).'#salesperson-performance' }}">View All &rarr;</a>
                 </div>
                 <div class="table-responsive">
                     <table class="resource-table" aria-label="Top salespeople">
@@ -252,8 +252,8 @@
                                     </td>
                                     <td data-label="Salesperson">{{ $person->name }}</td>
                                     <td data-label="Leads">{{ $person->leads_count }}</td>
-                                    <td data-label="Test Drives Booked">{{ $person->test_drives_count }}</td>
-                                    <td data-label="Referrals">{{ $person->referrals_count }}</td>
+                                    <td data-label="Test Drives Booked">{{ $person->booked_count }}</td>
+                                    <td data-label="Referrals">{{ $person->referred_count }}</td>
                                 </tr>
                             @empty
                                 <tr>

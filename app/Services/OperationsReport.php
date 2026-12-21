@@ -7,6 +7,7 @@ use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AutoStand;
 use App\Models\Lead;
+use App\Models\TestDrive;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -123,6 +124,9 @@ class OperationsReport
 
     public function performance(array $filters): Builder
     {
+        $bookings = $this->bookedAppointmentCount($filters)
+            ->whereHas('lead', fn (Builder $lead) => $this->forStand($lead, $filters)->whereColumn('salesperson_id', 'users.id'));
+
         return User::select(['id', 'name', 'active'])->where('role', StaffRole::Salesperson)
             ->when(isset($filters['team_salesperson_ids']), fn (Builder $query) => $query->whereIn('id', $filters['team_salesperson_ids'] ?: [-1]))
             ->when($filters['salesperson_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
@@ -130,30 +134,34 @@ class OperationsReport
                 'visits' => fn (Builder $query) => $this->within($this->forStand($query, $filters), 'started_at', $filters),
                 'leads' => fn (Builder $query) => $this->within($this->forStand($query, $filters), 'created_at', $filters),
                 'leads as referred_count' => fn (Builder $query) => $this->within($this->forStand($query, $filters)->where('source', 'referral'), 'created_at', $filters),
-                'leads as booked_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('testDrives.confirmationMessage',
-                    fn (Builder $message) => $this->within($message->whereNotNull('sent_at'), 'sent_at', $filters)),
                 'leads as attended_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('testDrives',
                     fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
                 'leads as purchased_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('purchase',
                     fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
-            ]);
+            ])->addSelect(['booked_count' => $bookings]);
     }
 
     public function standPerformance(array $filters): Builder
     {
+        $bookings = $this->bookedAppointmentCount($filters)
+            ->whereHas('lead', fn (Builder $lead) => $this->forStaff($lead, $filters)->whereColumn('stand_id', 'auto_stands.id'));
+
         return AutoStand::select(['id', 'name', 'locality', 'active'])
             ->when($filters['stand_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
             ->withCount([
                 'visits' => fn (Builder $query) => $this->within($this->forStaff($query, $filters), 'started_at', $filters),
                 'leads' => fn (Builder $query) => $this->within($this->forStaff($query, $filters), 'created_at', $filters),
                 'leads as referred_count' => fn (Builder $query) => $this->within($this->forStaff($query, $filters)->where('source', 'referral'), 'created_at', $filters),
-                'leads as booked_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('testDrives.confirmationMessage',
-                    fn (Builder $message) => $this->within($message->whereNotNull('sent_at'), 'sent_at', $filters)),
                 'leads as attended_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('testDrives',
                     fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
                 'leads as purchased_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('purchase',
                     fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
-            ]);
+            ])->addSelect(['booked_count' => $bookings]);
+    }
+
+    private function bookedAppointmentCount(array $filters): Builder
+    {
+        return $this->testDriveEvents(TestDrive::query()->withBookedSlot(), 'booked', $filters)->selectRaw('COUNT(*)');
     }
 
     public function geography(array $filters): Builder

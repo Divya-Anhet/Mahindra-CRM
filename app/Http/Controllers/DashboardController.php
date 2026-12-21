@@ -61,7 +61,7 @@ class DashboardController extends Controller
             '30d' => $nowLocal->subDays(29)->startOfDay()->setTimezone('UTC'),
             'all' => null,
         };
-        $rangeEndUtc = $range === 'today' ? $nowLocal->addDay()->startOfDay()->utc() : null;
+        $rangeEndUtc = $rangeStartUtc === null ? null : $nowLocal->addDay()->startOfDay()->utc();
 
         $scopeLeads = fn ($query) => $query
             ->when($teamIds !== null, fn ($q) => $q->whereIn('salesperson_id', $teamIds ?: [-1]))
@@ -116,7 +116,7 @@ class DashboardController extends Controller
             ->whereHas('lead', $taskLeadScope)
             ->visibleTo($actor)
             ->when($salespersonId, fn ($query) => $query->where('salesperson_id', $salespersonId))
-            ->fromTaskDate($rangeStartUtc);
+            ->withinTaskDates($rangeStartUtc, $rangeEndUtc);
 
         $pendingWhatsAppTasks = WhatsAppFollowUpTask::query()->where('status', 'pending')
             ->whereDoesntHave('followUpTask')
@@ -124,6 +124,7 @@ class DashboardController extends Controller
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
             ->when($salespersonId, fn ($query) => $query->where('assigned_staff_id', $salespersonId))
             ->when($rangeStartUtc, fn ($query) => $query->where('created_at', '>=', $rangeStartUtc))
+            ->when($rangeEndUtc, fn ($query) => $query->where('created_at', '<', $rangeEndUtc))
             ->count();
 
         $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
@@ -137,34 +138,9 @@ class DashboardController extends Controller
         $referralConversions = $countMetric('referral_conversions');
 
         $trendSeries = $this->trendSeries(clone $filteredLeads, $driveRequests, $nowLocal, $rangeStartUtc);
-        $salespersonBookings = $reports->testDriveEvents(
-            (clone $driveBase)->withBookedSlot()->whereHas('lead', fn ($query) => $query->whereColumn('salesperson_id', 'users.id')),
-            'booked',
-            $leadDrilldownFilters,
-        )->selectRaw('COUNT(*)');
-
         // Top 5 Salesperson Performance
-        $topSalespeople = User::select(['id', 'name'])
-            ->when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),
-                fn ($q) => $q->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin]))
+        $topSalespeople = $reports->performance($reportFilters)
             ->where('active', true)
-            ->when($salespersonId, fn ($q) => $q->where('id', $salespersonId))
-            ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $rangeEndUtc, $standId, $classification): void {
-                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
-                    $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
-                        ->when($rangeEndUtc, fn ($sq) => $sq->where('created_at', '<', $rangeEndUtc))
-                        ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
-                },
-                'leads as referrals_count' => function ($q) use ($rangeStartUtc, $rangeEndUtc, $standId, $classification): void {
-                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
-                    $q->where('source', 'referral')
-                        ->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
-                        ->when($rangeEndUtc, fn ($sq) => $sq->where('created_at', '<', $rangeEndUtc))
-                        ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
-                },
-            ])
-            ->addSelect(['test_drives_count' => $salespersonBookings])
             ->orderByDesc('leads_count')
             ->orderBy('name')
             ->limit(5)

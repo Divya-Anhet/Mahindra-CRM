@@ -42,6 +42,11 @@
     </div>
 
     <form method="GET" action="{{ route('admin.tasks.index') }}" class="card filter-grid filter-grid--3" style="margin-block-end: var(--s4);">
+        @foreach($leadAndDateFilters as $field => $value)
+            @if($value !== null)
+                <input type="hidden" name="{{ $field }}" value="{{ $value }}">
+            @endif
+        @endforeach
         <x-ui.select name="status" label="Task status">
             <option value="">All tasks</option>
             @foreach(['today' => 'Due today', 'open' => 'Open', 'pending' => 'Pending', 'delayed' => 'Delayed', 'completed' => 'Completed', 'overdue' => 'Overdue', 'd1' => 'D+1 reminded', 'd2' => 'D+2 escalated', 'escalated' => 'All escalations'] as $value => $label)
@@ -54,7 +59,12 @@
                 <option value="{{ $person->id }}" @selected((string) $person->id === request('salesperson_id'))>{{ $person->name }}</option>
             @endforeach
         </x-ui.select>
-        <div class="actions"><button class="btn" type="submit">Apply filters</button></div>
+        <div class="actions">
+            <button class="btn" type="submit">Apply filters</button>
+            @if($leadAndDateFilters)
+                <a class="btn btn-outline" href="{{ route('admin.tasks.index') }}">Clear filters</a>
+            @endif
+        </div>
     </form>
 
     <section class="card table-responsive" aria-label="Follow-up tasks list">

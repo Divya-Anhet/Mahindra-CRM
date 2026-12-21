@@ -40,7 +40,7 @@ class ReportExportController extends Controller
         AuditLog::record($actor, $actor, null, $filters, action: 'report.performance_exported');
         $staff = $reports->performance($filters)->orderBy('name')->orderBy('id')->cursor();
 
-        return $this->csv('salesperson-performance.csv', ['Salesperson', 'Visits', 'Leads', 'Scheduled test drives', 'Attended', 'Purchased', 'Referral leads'],
+        return $this->csv('salesperson-performance.csv', ['Salesperson', 'Visits', 'Leads', 'Test drives booked', 'Attended', 'Purchased', 'Referral leads'],
             function () use ($staff): iterable {
                 foreach ($staff as $person) {
                     yield [$person->name, $person->visits_count, $person->leads_count, $person->booked_count,
