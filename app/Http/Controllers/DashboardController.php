@@ -14,6 +14,7 @@ use App\Models\WhatsAppFollowUpTask;
 use App\Services\OperationsReport;
 use App\Services\TestDriveFeedback;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -60,6 +61,7 @@ class DashboardController extends Controller
             '30d' => $nowLocal->subDays(29)->startOfDay()->setTimezone('UTC'),
             'all' => null,
         };
+        $rangeEndUtc = $range === 'today' ? $nowLocal->addDay()->startOfDay()->utc() : null;
 
         $scopeLeads = fn ($query) => $query
             ->when($teamIds !== null, fn ($q) => $q->whereIn('salesperson_id', $teamIds ?: [-1]))
@@ -70,7 +72,8 @@ class DashboardController extends Controller
         $leadBase = $scopeLeads(Lead::query());
 
         $filteredLeads = (clone $leadBase)
-            ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc));
+            ->when($rangeStartUtc, fn ($q) => $q->where('created_at', '>=', $rangeStartUtc))
+            ->when($rangeEndUtc, fn ($q) => $q->where('created_at', '<', $rangeEndUtc));
 
         $todayStartUtc = $nowLocal->startOfDay()->setTimezone('UTC');
         $yesterdayStartUtc = $nowLocal->subDay()->startOfDay()->setTimezone('UTC');
@@ -88,19 +91,19 @@ class DashboardController extends Controller
         $driveBase = TestDrive::query()->whereHas('lead', $scopeLeads);
 
         $reports = app(OperationsReport::class);
-        $testDrivesBooked = $reports->testDriveEvents(clone $driveBase, 'requested', [
-            'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
-        ])->count();
-        $todayTestDrives = (clone $driveBase)
-            ->where('created_at', '>=', $todayStartUtc)
-            ->count();
-
         $leadDrilldownFilters = array_filter([
             'from' => $rangeStartUtc?->setTimezone($tz)->toDateString(),
+            'to' => $rangeEndUtc ? $nowLocal->toDateString() : null,
             'stand_id' => $standId,
             'salesperson_id' => $salespersonId,
             'classification' => $classification,
         ], fn ($value) => $value !== null);
+        $driveRequests = $reports->testDriveEvents(clone $driveBase, 'requested', $leadDrilldownFilters);
+        $testDrivesBooked = (clone $driveRequests)->count();
+        $todayTestDrives = (clone $driveBase)
+            ->where('created_at', '>=', $todayStartUtc)
+            ->where('created_at', '<', $nowLocal->addDay()->startOfDay()->utc())
+            ->count();
         $reportFilters = $leadDrilldownFilters + ($teamIds === null ? [] : ['team_salesperson_ids' => $teamIds]);
         $countMetric = fn (string $metric) => $reports->leads($reportFilters + ['dashboard_metric' => $metric])->count();
         $purchasedCount = $countMetric('retail_conversions');
@@ -133,78 +136,50 @@ class DashboardController extends Controller
         $scheduledDriveCount = $reports->testDriveEvents(clone $driveBase, 'scheduled', $leadDrilldownFilters)->count();
         $referralConversions = $countMetric('referral_conversions');
 
-        // Trend chart series (last 7 days or 30 days)
-        $trendDays = $range === '30d' ? 30 : 7;
-        $trendStartLocal = $nowLocal->subDays($trendDays - 1)->startOfDay();
-        $trendStartUtc = $trendStartLocal->setTimezone('UTC');
-
-        $leadDates = (clone $leadBase)
-            ->where('created_at', '>=', $trendStartUtc)
-            ->get(['created_at'])
-            ->groupBy(fn ($row) => $row->created_at->setTimezone($tz)->format('Y-m-d'))
-            ->map->count();
-
-        $driveDates = (clone $driveBase)
-            ->where('created_at', '>=', $trendStartUtc)
-            ->get(['created_at'])
-            ->groupBy(fn ($row) => $row->created_at->setTimezone($tz)->format('Y-m-d'))
-            ->map->count();
-
-        $trendSeries = [];
-        for ($i = 0; $i < $trendDays; $i++) {
-            $day = $trendStartLocal->addDays($i);
-            $key = $day->format('Y-m-d');
-            $trendSeries[] = [
-                'label' => $day->format('d M'),
-                'leads' => (int) ($leadDates[$key] ?? 0),
-                'drives' => (int) ($driveDates[$key] ?? 0),
-            ];
-        }
+        $trendSeries = $this->trendSeries(clone $filteredLeads, $driveRequests, $nowLocal, $rangeStartUtc);
+        $salespersonBookings = $reports->testDriveEvents(
+            (clone $driveBase)->withBookedSlot()->whereHas('lead', fn ($query) => $query->whereColumn('salesperson_id', 'users.id')),
+            'booked',
+            $leadDrilldownFilters,
+        )->selectRaw('COUNT(*)');
 
         // Top 5 Salesperson Performance
-        $topSalespeople = User::query()
+        $topSalespeople = User::select(['id', 'name'])
             ->when($teamIds !== null, fn ($q) => $q->whereIn('id', $teamIds ?: [-1]),
                 fn ($q) => $q->whereIn('role', [StaffRole::Salesperson, StaffRole::Admin]))
             ->where('active', true)
             ->when($salespersonId, fn ($q) => $q->where('id', $salespersonId))
             ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
+                'leads as leads_count' => function ($q) use ($rangeStartUtc, $rangeEndUtc, $standId, $classification): void {
                     $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
+                        ->when($rangeEndUtc, fn ($sq) => $sq->where('created_at', '<', $rangeEndUtc))
                         ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
                 },
-                'leads as test_drives_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
-                    $q->when($classification, fn ($r) => $r->where('classification', $classification));
-                    $q->whereIn('status', [
-                        LeadStatus::TestDriveRequested->value,
-                        LeadStatus::TestDriveScheduled->value,
-                        LeadStatus::TestDriveCompleted->value,
-                        LeadStatus::Purchased->value,
-                    ])
-                        ->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
-                        ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
-                },
-                'leads as referrals_count' => function ($q) use ($rangeStartUtc, $standId, $classification): void {
+                'leads as referrals_count' => function ($q) use ($rangeStartUtc, $rangeEndUtc, $standId, $classification): void {
                     $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->where('source', 'referral')
                         ->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
+                        ->when($rangeEndUtc, fn ($sq) => $sq->where('created_at', '<', $rangeEndUtc))
                         ->when($standId, fn ($sq) => $sq->where('stand_id', $standId));
                 },
             ])
+            ->addSelect(['test_drives_count' => $salespersonBookings])
             ->orderByDesc('leads_count')
             ->orderBy('name')
             ->limit(5)
-            ->get(['id', 'name']);
+            ->get();
 
         // Top 5 Leads by Auto Stand
         $topStands = AutoStand::query()
             ->where('active', true)
             ->when($standId, fn ($q) => $q->where('id', $standId))
             ->withCount([
-                'leads as leads_count' => function ($q) use ($rangeStartUtc, $salespersonId, $classification, $teamIds): void {
+                'leads as leads_count' => function ($q) use ($rangeStartUtc, $rangeEndUtc, $salespersonId, $classification, $teamIds): void {
                     $q->when($teamIds !== null, fn ($r) => $r->whereIn('salesperson_id', $teamIds ?: [-1]));
                     $q->when($classification, fn ($r) => $r->where('classification', $classification));
                     $q->when($rangeStartUtc, fn ($sq) => $sq->where('created_at', '>=', $rangeStartUtc))
+                        ->when($rangeEndUtc, fn ($sq) => $sq->where('created_at', '<', $rangeEndUtc))
                         ->when($salespersonId, fn ($sq) => $sq->where('salesperson_id', $salespersonId));
                 },
             ])
@@ -225,16 +200,17 @@ class DashboardController extends Controller
             + (int) ($statusRaw[LeadStatus::ModelSelected->value] ?? 0)
             + (int) ($statusRaw[LeadStatus::CatalogSent->value] ?? 0);
 
-        $bookedCount = (int) ($statusRaw[LeadStatus::TestDriveRequested->value] ?? 0)
-            + (int) ($statusRaw[LeadStatus::TestDriveScheduled->value] ?? 0);
+        $requestedCount = (int) ($statusRaw[LeadStatus::TestDriveRequested->value] ?? 0);
+        $bookedCount = (int) ($statusRaw[LeadStatus::TestDriveScheduled->value] ?? 0);
 
         $completedOrPurchased = (int) ($statusRaw[LeadStatus::TestDriveCompleted->value] ?? 0)
             + (int) ($statusRaw[LeadStatus::Purchased->value] ?? 0);
 
-        $otherCount = max(0, $totalLeads - ($newCount + $bookedCount + $completedOrPurchased));
+        $otherCount = max(0, $totalLeads - ($newCount + $requestedCount + $bookedCount + $completedOrPurchased));
 
         $statusSlices = [
             ['label' => 'New & Engaging', 'count' => $newCount, 'color' => '#1d72f3'],
+            ['label' => 'Test Drive Requested', 'count' => $requestedCount, 'color' => '#0891b2'],
             ['label' => 'Test Drive Booked', 'count' => $bookedCount, 'color' => '#16a34a'],
             ['label' => 'Attended / Purchased', 'count' => $completedOrPurchased, 'color' => '#f59e0b'],
             ['label' => 'Declined / Lost / Other', 'count' => $otherCount, 'color' => '#8b5cf6'],
@@ -285,6 +261,35 @@ class DashboardController extends Controller
             'statusSlices' => $statusSlices,
             'todayLabel' => $nowLocal->format('d M Y'),
         ];
+    }
+
+    private function trendSeries(Builder $leads, Builder $drives, CarbonImmutable $today, ?CarbonImmutable $rangeStartUtc): array
+    {
+        $monthly = $rangeStartUtc === null;
+        $dateFormat = $monthly ? '%Y-%m-01' : '%Y-%m-%d';
+        $counts = fn (Builder $query) => $query->toBase()
+            ->selectRaw('DATE_FORMAT(CONVERT_TZ(created_at, ?, ?), ?) AS period, COUNT(*) AS total', [
+                '+00:00', $today->format('P'), $dateFormat,
+            ])
+            ->groupBy('period')->orderBy('period')->pluck('total', 'period')->all();
+        $leadCounts = $counts($leads);
+        $driveCounts = $counts($drives);
+
+        $start = $rangeStartUtc?->setTimezone($today->getTimezone()) ?? CarbonImmutable::parse(min(
+            array_key_first($leadCounts) ?? $today->startOfMonth()->toDateString(),
+            array_key_first($driveCounts) ?? $today->startOfMonth()->toDateString(),
+        ), $today->getTimezone());
+        $series = [];
+        for ($period = $start; $period->lte($today); $period = $monthly ? $period->addMonth() : $period->addDay()) {
+            $key = $period->toDateString();
+            $series[] = [
+                'label' => $period->format($monthly ? 'M Y' : 'd M'),
+                'leads' => (int) ($leadCounts[$key] ?? 0),
+                'drives' => (int) ($driveCounts[$key] ?? 0),
+            ];
+        }
+
+        return $series;
     }
 
     /**

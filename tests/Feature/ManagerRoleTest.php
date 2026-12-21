@@ -603,7 +603,8 @@ class ManagerRoleTest extends TestCase
             $dashboard = $this->actingAs($viewer, 'web')->get(route('dashboard', $scope + ['range' => 'today']))->assertOk();
             $drilldown = $dashboard->viewData('leadDrilldownFilters');
             $this->assertSame(now('Asia/Kolkata')->toDateString(), $drilldown['from']);
-            $this->assertEquals($scope, array_diff_key($drilldown, ['from' => null]));
+            $this->assertSame($drilldown['from'], $drilldown['to']);
+            $this->assertEquals($scope, array_diff_key($drilldown, ['from' => null, 'to' => null]));
             foreach ([
                 'vehicle_bookings' => 'vehicle_bookings', 'retail_conversions' => 'purchased_count',
                 'referral_leads' => 'total_referrals', 'referral_conversions' => 'referral_conversions',
@@ -615,6 +616,102 @@ class ManagerRoleTest extends TestCase
                 $this->assertSame([$retail->id], $rows->pluck('id')->all());
             }
         }
+    }
+
+    public function test_dashboard_counts_a_vehicle_booking_on_its_recorded_transition_date(): void
+    {
+        $enquiryDay = CarbonImmutable::parse('2026-12-01 12:00', 'Asia/Kolkata')->utc();
+        $bookingDay = CarbonImmutable::parse('2026-12-05 00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($enquiryDay);
+        $admin = $this->staff(StaffRole::Admin, '9876570200', 'Bookings Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570201', 'Bookings Sales');
+        $lead = $this->lead($seller, '9876570202', 'Booked after enquiry');
+        $legacy = $this->lead($seller, '9876570203', 'Booking without dated history');
+        $legacy->update(['classification' => LeadClassification::Booked]);
+
+        $this->travelTo($bookingDay);
+        $lead->update(['classification' => LeadClassification::Booked]);
+        AuditLog::record($admin, $lead, ['classification' => 'E'], ['classification' => 'B'], action: 'lead.classification');
+
+        $this->actingAs($admin, 'web');
+        foreach (['2026-12-01' => [], '2026-12-05' => [$lead->id]] as $date => $ids) {
+            $this->get(route('admin.leads.index', [
+                'dashboard_metric' => 'vehicle_bookings', 'from' => $date, 'to' => $date,
+            ]))->assertOk()->assertViewHas('leads', fn ($rows) => $rows->pluck('id')->all() === $ids);
+        }
+
+        $today = $this->get(route('dashboard', ['range' => 'today']))->assertOk();
+        $this->assertSame(1, $today->viewData('stats')['vehicle_bookings']);
+        $all = $this->get(route('dashboard', ['range' => 'all']))->assertOk();
+        $this->assertSame(2, $all->viewData('stats')['vehicle_bookings']);
+    }
+
+    public function test_dashboard_trend_follows_the_selected_india_date_range(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 00:01', 'Asia/Kolkata')->utc());
+        $admin = $this->staff(StaffRole::Admin, '9876570204', 'Trend Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570205', 'Trend Sales');
+        $this->lead($seller, '9876570206', 'Older enquiry')->forceFill([
+            'created_at' => CarbonImmutable::parse('2026-10-01 00:00', 'Asia/Kolkata')->utc(),
+        ])->save();
+        $this->lead($seller, '9876570207', 'Previous India day')->forceFill([
+            'created_at' => now('UTC')->subMinutes(2),
+        ])->save();
+        $lead = $this->lead($seller, '9876570208', 'Current India day');
+        $lead->testDrives()->create(['booked_at' => now('UTC')]);
+
+        $this->actingAs($admin, 'web');
+        foreach ([
+            'today' => ['20 Dec', 1, 1],
+            '7d' => ['14 Dec', 7, 2],
+            '30d' => ['21 Nov', 30, 2],
+            'all' => ['Oct 2026', 3, 3],
+        ] as $range => [$firstLabel, $points, $enquiries]) {
+            $response = $this->get(route('dashboard', ['range' => $range, 'salesperson_id' => $seller->id]))->assertOk();
+            $series = collect($response->viewData('trendSeries'));
+            $this->assertCount($points, $series);
+            $this->assertSame($firstLabel, $series->first()['label']);
+            $this->assertSame($enquiries, $series->sum('leads'));
+            $this->assertSame($response->viewData('stats')['total_leads'], $series->sum('leads'));
+            $this->assertSame(1, $series->sum('drives'));
+            $this->assertSame($response->viewData('stats')['test_drives_booked'], $series->sum('drives'));
+        }
+    }
+
+    public function test_dashboard_salesperson_counts_actual_test_drive_bookings_and_separates_requests(): void
+    {
+        $now = CarbonImmutable::parse('2026-12-20 00:01', 'Asia/Kolkata')->utc();
+        $this->travelTo($now);
+        $manager = $this->staff(StaffRole::Manager, '9876570209', 'Performance Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570210', 'Team Performance Sales', $manager->id);
+        $outside = $this->staff(StaffRole::Salesperson, '9876570211', 'Outside Performance Sales');
+        $older = $this->lead($seller, '9876570212', 'Older enquiry booked today');
+        $older->forceFill(['status' => LeadStatus::TestDriveScheduled, 'created_at' => $now->subWeek()])->save();
+        $showroom = Showroom::create(['name' => 'Performance Showroom', 'address' => 'Test address', 'active' => true]);
+        $slot = ['showroom_id' => $showroom->id, 'date' => '2026-12-22', 'time_slot' => '11:00'];
+        $older->testDrives()->create($slot + ['booked_at' => $now->subMinutes(2), 'attendance' => 'no_show']);
+        $older->testDrives()->create($slot + ['booked_at' => $now]);
+        $request = $this->lead($seller, '9876570213', 'Unscheduled request');
+        $request->update(['status' => LeadStatus::TestDriveRequested]);
+        $request->testDrives()->create(['booked_at' => $now]);
+        $purchased = $this->lead($seller, '9876570214', 'Purchased without a drive');
+        $purchased->update(['status' => LeadStatus::Purchased]);
+        $outsideLead = $this->lead($outside, '9876570215', 'Outside team appointment');
+        $outsideLead->testDrives()->create($slot + ['booked_at' => $now]);
+
+        $this->actingAs($manager, 'web');
+        $today = $this->get(route('dashboard', ['range' => 'today', 'stand_id' => $older->stand_id]))->assertOk();
+        $this->assertSame([$seller->id => 1], $today->viewData('topSalespeople')->pluck('test_drives_count', 'id')->map(fn ($count) => (int) $count)->all());
+        $this->assertSame(2, $today->viewData('stats')['total_leads']);
+        $todaySlices = collect($today->viewData('statusSlices'))->pluck('count', 'label');
+        $this->assertSame(1, $todaySlices['Test Drive Requested']);
+        $this->assertSame(0, $todaySlices['Test Drive Booked']);
+
+        $all = $this->get(route('dashboard', ['range' => 'all']))->assertOk();
+        $this->assertSame(2, (int) $all->viewData('topSalespeople')->first()->test_drives_count);
+        $allSlices = collect($all->viewData('statusSlices'))->pluck('count', 'label');
+        $this->assertSame(1, $allSlices['Test Drive Booked']);
+        $this->assertSame($all->viewData('stats')['total_leads'], $allSlices->sum());
     }
 
     public function test_retail_conversion_reports_use_purchase_verification_date_in_india_time(): void
@@ -642,7 +739,7 @@ class ManagerRoleTest extends TestCase
         $this->assertSame(1, $dashboard->viewData('stats')['purchased_count']);
         $this->assertSame(1, $dashboard->viewData('stats')['total_leads']);
 
-        $drilldown = route('admin.leads.index', ['dashboard_metric' => 'retail_conversions', 'from' => '2026-12-20', ...$scope]);
+        $drilldown = route('admin.leads.index', ['dashboard_metric' => 'retail_conversions', 'from' => '2026-12-20', 'to' => '2026-12-20', ...$scope]);
         $dashboard->assertSee($drilldown);
         $this->get($drilldown)->assertOk()
             ->assertViewHas('leads', fn ($leads) => $leads->pluck('id')->all() === [$convertedToday->id]);

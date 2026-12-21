@@ -168,8 +168,8 @@
             $leadLine = collect($leadPts)->map(fn ($p) => "{$p['x']},{$p['y']}")->implode(' ');
             $driveLine = collect($drivePts)->map(fn ($p) => "{$p['x']},{$p['y']}")->implode(' ');
             $baseY = $padTop + $plotH;
-            $leadArea = $leadLine !== '' ? "{$padLeft},{$baseY} {$leadLine} ".end($leadPts)['x'].",{$baseY}" : '';
-            $driveArea = $driveLine !== '' ? "{$padLeft},{$baseY} {$driveLine} ".end($drivePts)['x'].",{$baseY}" : '';
+            $leadArea = $pointCount > 1 ? "{$padLeft},{$baseY} {$leadLine} ".end($leadPts)['x'].",{$baseY}" : '';
+            $driveArea = $pointCount > 1 ? "{$padLeft},{$baseY} {$driveLine} ".end($drivePts)['x'].",{$baseY}" : '';
             $labelStep = max(1, (int) ceil($pointCount / 7));
         @endphp
 
@@ -179,7 +179,7 @@
                     <h2 id="trend-heading">Leads Trend</h2>
                     <div class="chart-legend">
                         <span><span class="chart-dot" style="background:#1d72f3;"></span>Leads ({{ collect($trendSeries)->sum('leads') }})</span>
-                        <span><span class="chart-dot" style="background:#8b5cf6;"></span>Test Drives ({{ collect($trendSeries)->sum('drives') }})</span>
+                        <span><span class="chart-dot" style="background:#8b5cf6;"></span>Test Drive Requests ({{ collect($trendSeries)->sum('drives') }})</span>
                     </div>
                 </div>
                 <svg class="trend-svg" viewBox="0 0 {{ $chartWidth }} {{ $chartHeight }}" role="img" aria-label="Leads and test drives trend">
@@ -221,7 +221,7 @@
                     @endforeach
                     @foreach($drivePts as $p)
                         <circle cx="{{ $p['x'] }}" cy="{{ $p['y'] }}" r="3" fill="#ffffff" stroke="#8b5cf6" stroke-width="2">
-                            <title>{{ $p['label'] }}: {{ $p['val'] }} test drives</title>
+                            <title>{{ $p['label'] }}: {{ $p['val'] }} test drive requests</title>
                         </circle>
                     @endforeach
                 </svg>
@@ -239,7 +239,7 @@
                                 <th scope="col">#</th>
                                 <th scope="col">Salesperson</th>
                                 <th scope="col">Leads</th>
-                                <th scope="col">Test Drives</th>
+                                <th scope="col">Test Drives Booked</th>
                                 <th scope="col">Referrals</th>
                             </tr>
                         </thead>
@@ -252,7 +252,7 @@
                                     </td>
                                     <td data-label="Salesperson">{{ $person->name }}</td>
                                     <td data-label="Leads">{{ $person->leads_count }}</td>
-                                    <td data-label="Test Drives">{{ $person->test_drives_count }}</td>
+                                    <td data-label="Test Drives Booked">{{ $person->test_drives_count }}</td>
                                     <td data-label="Referrals">{{ $person->referrals_count }}</td>
                                 </tr>
                             @empty

@@ -80,10 +80,15 @@ class OperationsReport
     private function applyDashboardMetric(Builder $leads, ?string $metric, array $filters): Builder
     {
         return match ($metric) {
-            'vehicle_bookings' => $leads->where(fn (Builder $query) => $query
-                ->where(fn (Builder $current) => $this->within($current->where('classification', LeadClassification::Booked), 'created_at', $filters))
-                ->orWhereHas('statusHistory', fn (Builder $history) => $this->within($history->where('action', 'lead.classification')
-                    ->where('after_json->classification', LeadClassification::Booked->value), 'created_at', $filters))),
+            'vehicle_bookings' => $leads->where(function (Builder $query) use ($filters): void {
+                $query->whereHas('statusHistory', fn (Builder $history) => $this->within($history->where('action', 'lead.classification')
+                    ->where('after_json->classification', LeadClassification::Booked->value), 'created_at', $filters));
+
+                // A legacy Booked classification without history has no known booking date.
+                if (! isset($filters['from']) && ! isset($filters['to'])) {
+                    $query->orWhere('classification', LeadClassification::Booked);
+                }
+            }),
             'referral_leads' => $leads->whereHas('receivedReferral', fn (Builder $referral) => $this->within(
                 $referral->where('status', 'accepted'), 'created_at', $filters)),
             'referral_conversions' => $leads->where('source', 'referral')->whereHas('purchase',
