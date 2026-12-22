@@ -35,6 +35,7 @@ class FakeUdoApi extends UdoApi {
   LeadRecord? updatedLead;
   List<StaffNotification> notifications = const [];
   final readNotices = <int>{};
+  Future<void>? pendingNotificationRefresh;
   bool duplicatePlateResult = false;
   final standRequests = <({String? query, String? category, int page})>[];
   Future<PaginatedResult<AutoStand>> Function(String?, String?, int)?
@@ -109,23 +110,26 @@ class FakeUdoApi extends UdoApi {
   Future<PaginatedResult<StaffNotification>> fetchNotifications(
     String token, {
     int page = 1,
-  }) async => PaginatedResult(
-    items: [
-      for (final item in notifications)
-        StaffNotification(
-          id: item.id,
-          leadId: item.leadId,
-          type: item.type,
-          subject: item.subject,
-          createdAt: item.createdAt,
-          isRead: item.isRead || readNotices.contains(item.id),
-          callbackPhone: item.callbackPhone,
-        ),
-    ],
-    currentPage: 1,
-    lastPage: 1,
-    total: notifications.length,
-  );
+  }) async {
+    await pendingNotificationRefresh;
+    return PaginatedResult(
+      items: [
+        for (final item in notifications)
+          StaffNotification(
+            id: item.id,
+            leadId: item.leadId,
+            type: item.type,
+            subject: item.subject,
+            createdAt: item.createdAt,
+            isRead: item.isRead || readNotices.contains(item.id),
+            callbackPhone: item.callbackPhone,
+          ),
+      ],
+      currentPage: 1,
+      lastPage: 1,
+      total: notifications.length,
+    );
+  }
 
   @override
   Future<bool> checkDuplicateRegistrationNumber(
@@ -2069,6 +2073,66 @@ void main() {
       }
     }
   });
+
+  testWidgets(
+    'keeps follow-up rows attached to their notifications while refreshing',
+    (tester) async {
+      final refresh = Completer<void>();
+      final api = FakeUdoApi()
+        ..notifications = [
+          for (var id = 1; id <= 3; id++)
+            StaffNotification(
+              id: id,
+              leadId: 96 + id,
+              type: 'task_assigned',
+              subject: 'Follow-up $id',
+              createdAt: null,
+              isRead: false,
+            ),
+        ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotificationScreen(api: api, token: 'test-token'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rows = [
+        for (var id = 1; id <= 3; id++)
+          find.widgetWithText(ListTile, 'Follow-up $id'),
+      ];
+      final originalRows = [for (final row in rows) tester.element(row)];
+
+      await tester.tap(rows[2]);
+      await tester.pumpAndSettle();
+      expect(api.readNotices, {3});
+      expect(
+        tester.widget<LeadDetailScreen>(find.byType(LeadDetailScreen)).lead.id,
+        99,
+      );
+
+      api.pendingNotificationRefresh = refresh.future;
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      for (var index = 0; index < rows.length; index++) {
+        expect(tester.element(rows[index]), same(originalRows[index]));
+      }
+
+      refresh.complete();
+      await tester.pumpAndSettle();
+      for (var index = 0; index < rows.length; index++) {
+        final icon = index == 2
+            ? Icons.notifications_outlined
+            : Icons.notifications_active_outlined;
+        expect(
+          find.descendant(of: rows[index], matching: find.byIcon(icon)),
+          findsOneWidget,
+        );
+      }
+    },
+  );
 
   testWidgets('shows unread alerts and opens the related lead', (tester) async {
     final api = FakeUdoApi()

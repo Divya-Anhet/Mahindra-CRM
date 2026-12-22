@@ -168,6 +168,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
               ListTile(title: Text(context.tr('No notifications yet.'))),
             for (final item in _items)
               ListTile(
+                key: ValueKey(item.id),
                 leading: Icon(
                   item.isRead
                       ? Icons.notifications_outlined
