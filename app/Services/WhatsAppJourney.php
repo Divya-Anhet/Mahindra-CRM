@@ -195,11 +195,17 @@ class WhatsAppJourney
             return false;
         }
 
+        $documentedJourney = config('udo.whatsapp_documented_journey');
+        $purchaseInterest = $documentedJourney ? $this->decision($lead, TemplateRegistry::PURCHASE_INTEREST) : null;
+        if ($purchaseInterest === false) {
+            return false;
+        }
+
         $purchase = $this->latestAttempt($lead, TemplateRegistry::PURCHASE_INTEREST);
         $testDrive = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_QUESTION);
         $purchaseIsNewer = $purchase !== null && ($testDrive === null || $purchase->id > $testDrive->id);
         // Preserve an active legacy question when the additional journey steps are enabled.
-        if (config('udo.whatsapp_documented_journey') && $this->decision($lead, 'purchase_interest') === null && ($purchaseIsNewer || $testDrive === null)) {
+        if ($documentedJourney && $purchaseInterest === null && ($purchaseIsNewer || $testDrive === null)) {
             if ($this->needsRetry($purchase)) {
                 $this->outbound->queueJourneyMessage($lead, TemplateRegistry::PURCHASE_INTEREST, retryAfter: $purchase);
             }
@@ -358,11 +364,10 @@ class WhatsAppJourney
             return 'ignored';
         }
 
-        $this->recordDecision($lead, $purpose, $reply[2] === 'yes');
-        if ($purpose === TemplateRegistry::PURCHASE_INTEREST) {
-            if ($reply[2] === 'yes') {
-                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
-            }
+        $answer = $reply[2] === 'yes';
+        $this->recordDecision($lead, $purpose, $answer);
+        if ($purpose === TemplateRegistry::PURCHASE_INTEREST && $answer) {
+            $this->outbound->queuePurchaseInterestAcknowledgement($lead);
             $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}");
         }
 

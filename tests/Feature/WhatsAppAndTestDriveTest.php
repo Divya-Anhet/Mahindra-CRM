@@ -218,7 +218,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         $reply = fn (string $id, string $button) => $inbound->handle($id, $lead->wa_number, 'interactive', ['button_id' => $button]);
         $this->assertSame('vehicle_menu_requested', $reply('menu', 'open_udo_menu'));
         $this->assertSame('model_selected', $reply('model', 'model_select:UDO'));
-        $this->assertSame('purchase_interest_recorded', $reply('interest', 'purchase_interest:no'));
+        $this->assertSame('purchase_interest_recorded', $reply('interest', 'purchase_interest:yes'));
         $sent = collect(app(WhatsAppGateway::class)->sent());
         $this->assertSame($asset->storage_key, $sent->sole('method', 'document')['payload']['storage_key']);
         $this->assertNotSame('Thank you for choosing CAI Mahindra. Which vehicle do you like?', $sent->sole('method', 'interactive_list')['payload']['body']);
@@ -322,9 +322,11 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame($asset->storage_key, $document['payload']['storage_key']);
     }
 
-    public function test_documented_journey_records_answers_and_only_one_decline_referral(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_documented_journey_routes_purchase_interest_and_sends_only_one_decline_referral(bool $interested): void
     {
-        config(['udo.whatsapp_documented_journey' => true]);
+        config(['udo.whatsapp_documented_journey' => true, 'udo.referral_intake' => 'web']);
         $admin = $this->staff(StaffRole::Admin, '+919333333301');
         $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
         $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
@@ -337,7 +339,32 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame('vehicle_menu_requested', $reply('journey-menu', 'open_udo_menu'));
         $this->assertSame('model_selected', $reply('journey-model', 'model_select:UDO'));
         $this->assertSame('ignored', $reply('journey-early', 'test_drive_yes'));
-        $this->assertSame('purchase_interest_recorded', $reply('journey-interest', 'purchase_interest:no'));
+        $answer = $interested ? 'purchase_interest:yes' : 'purchase_interest:no';
+        $this->assertSame('purchase_interest_recorded', $reply('journey-interest', $answer));
+        if (! $interested) {
+            $this->assertFalse($lead->fresh()->purchase_interest);
+            $this->assertSame('ignored', $reply('journey-interest-repeat', $answer));
+            $this->assertSame('ignored', $reply('journey-unexpected-drive', 'test_drive_yes'));
+            $this->assertSame('ignored', $reply('journey-unexpected-finance', 'finance_assistance:yes'));
+            $this->assertNull($lead->fresh()->test_drive_response);
+            $this->assertNull($lead->fresh()->finance_assistance);
+            $this->assertFalse($lead->testDrives()->exists());
+            $this->assertSame([TemplateRegistry::DECLINE_THANKS], $lead->messageLogs()
+                ->where('direction', 'out')->whereIn('payload_redacted->logical_template', [
+                    TemplateRegistry::DECLINE_THANKS, TemplateRegistry::TEST_DRIVE_QUESTION, TemplateRegistry::FINANCE_ASSISTANCE,
+                ])->pluck('payload_redacted')->pluck('logical_template')->all());
+            $this->assertSame('Open referral form', collect(app(WhatsAppGateway::class)->sent())
+                ->sole('method', 'url_button')['payload']['label']);
+
+            $stalePrompt = $lead->messageLogs()->create([
+                'direction' => 'out', 'message_type' => 'template', 'status' => 'queued',
+                'payload_redacted' => ['logical_template' => TemplateRegistry::TEST_DRIVE_QUESTION],
+            ]);
+            app()->call([(new SendWhatsAppMessageJob($stalePrompt->id))->withFakeQueueInteractions(), 'handle']);
+            $this->assertSame('purchase_interest_declined', $stalePrompt->fresh()->error_code);
+
+            return;
+        }
         $prompt = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_QUESTION)->sole();
         $this->assertSame('test_drive_declined', $inbound->handle('journey-drive', $lead->wa_number, 'button', [
             'button_id' => 'test_drive_no', 'reply_to' => $prompt->provider_id,
@@ -356,7 +383,7 @@ class WhatsAppAndTestDriveTest extends TestCase
             'Do you require assistance with vehicle finance?',
         ], $questions);
         $this->assertSame('ignored', $reply('journey-finance-repeat', 'finance_assistance:no'));
-        $this->assertSame([false, false, true], array_values($lead->fresh()->only([
+        $this->assertSame([true, false, true], array_values($lead->fresh()->only([
             'purchase_interest', 'test_drive_response', 'finance_assistance',
         ])));
         $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)->count());

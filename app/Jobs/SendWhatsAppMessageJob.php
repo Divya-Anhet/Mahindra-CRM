@@ -161,6 +161,12 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         $meta = $log->payload_redacted ?? [];
         $logicalName = (string) ($meta['logical_template'] ?? '');
+        if ($logicalName === TemplateRegistry::TEST_DRIVE_QUESTION && config('udo.whatsapp_documented_journey')
+            && app(WhatsAppJourney::class)->currentDecision($lead, TemplateRegistry::PURCHASE_INTEREST) === false) {
+            $log->update(['status' => 'failed', 'error_code' => 'purchase_interest_declined']);
+
+            return;
+        }
         $language = (string) ($meta['language'] ?? $lead->language);
         if (UdoLanguage::base($language) !== UdoLanguage::base($lead->language)) {
             $log->update(['status' => 'failed', 'error_code' => 'language_changed', 'error' => 'The lead language changed before delivery.']);
