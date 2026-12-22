@@ -496,6 +496,35 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame(LeadStatus::TestDriveRequested, $lead->fresh()->status);
     }
 
+    public function test_receipt_is_applied_immediately_if_sender_finishes_between_lookup_and_buffering(): void
+    {
+        $this->freezeTime();
+        $lead = Lead::create([
+            'name' => 'Receipt Test', 'language' => 'en', 'source' => 'qr', 'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC'),
+        ]);
+        $message = $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'status' => 'queued',
+            'payload_redacted' => ['dispatch_started_at' => now()->subSeconds(2)->timestamp],
+        ]);
+        $providerId = 'wamid.concurrent-send';
+        $statuses = app(DeliveryStatuses::class);
+        // Simulate a worker linking the ID and checking for receipts just before the insert.
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use ($message, $providerId, $statuses): void {
+            if (str_starts_with($sql, 'insert') && str_contains($sql, 'pending_whatsapp_statuses') && in_array($providerId, $bindings, true)) {
+                $message->update(['provider_id' => $providerId, 'status' => 'sent', 'sent_at' => now('UTC')]);
+                $statuses->reconcile($providerId);
+            }
+        });
+        $deliveredAt = now()->subSecond()->timestamp;
+
+        $statuses->record(['id' => $providerId, 'status' => 'delivered', 'timestamp' => $deliveredAt]);
+
+        $this->assertSame('delivered', $message->refresh()->status);
+        $this->assertSame($deliveredAt, $message->provider_delivered_at);
+        $this->assertDatabaseMissing('pending_whatsapp_statuses', ['provider_id' => $providerId]);
+    }
+
     public function test_receipt_maintenance_is_scheduled_without_template_approval_configuration(): void
     {
         config(['udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => null, 'udo.whatsapp_documented_journey' => false]);
@@ -931,7 +960,9 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame($menu ? LeadStatus::WhatsappSent : LeadStatus::ModelSelected, $lead->fresh()->status);
     }
 
-    public function test_qr_welcome_checks_uncached_approval_without_waiting_for_the_minute_scheduler(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_qr_welcome_checks_uncached_approval_without_waiting_for_the_minute_scheduler(bool $withStand): void
     {
         config([
             'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10001',
@@ -949,13 +980,15 @@ class WhatsAppAndTestDriveTest extends TestCase
         $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
         $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
 
-        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+        $lead = $this->captureQrLead($seller, $withStand ? $stand : null, '9876543001', 'Test Driver');
 
+        $this->assertSame($withStand ? $stand->id : null, $lead->stand_id);
         $this->assertSame(LeadStatus::WhatsappSent, $lead->fresh()->status);
         $this->assertSame('wamid.immediate-welcome', $lead->messageLogs()->sole()->provider_id);
         app(OutboundMessageService::class)->queueFirstContact($lead);
         Http::assertSentCount(2);
-        Http::assertSent(fn ($request): bool => data_get($request->data(), 'template.name') === 'udo_first_contact');
+        Http::assertSent(fn ($request): bool => data_get($request->data(), 'template.name') === 'udo_first_contact'
+            && data_get($request->data(), 'template.components.0.parameters.*.text') === ['Test Driver', $withStand ? 'Town Hall' : 'CAI Mahindra']);
     }
 
     public function test_cloud_welcome_waits_for_approval_and_resumes_without_another_scan(): void
@@ -2621,7 +2654,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         return $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_QUESTION)->latest('id')->firstOrFail()->provider_id;
     }
 
-    private function captureQrLead(User $salesperson, AutoStand $stand, string $tenDigitMobile, string $name, string $locale = 'en'): Lead
+    private function captureQrLead(User $salesperson, ?AutoStand $stand, string $tenDigitMobile, string $name, string $locale = 'en'): Lead
     {
         if (! ConsentText::where('active', true)->exists()) {
             ConsentText::create([
@@ -2633,13 +2666,18 @@ class WhatsAppAndTestDriveTest extends TestCase
             ]);
         }
 
-        $visit = Visit::where('salesperson_id', $salesperson->id)
-            ->where('stand_id', $stand->id)
-            ->whereNull('ended_at')
-            ->first()
-            ?? Visit::create(['salesperson_id' => $salesperson->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
+        $qr = app(QrTokenService::class);
+        if ($stand === null) {
+            $token = $qr->issueGeneral($salesperson)['token'];
+        } else {
+            $visit = Visit::where('salesperson_id', $salesperson->id)
+                ->where('stand_id', $stand->id)
+                ->whereNull('ended_at')
+                ->first()
+                ?? Visit::create(['salesperson_id' => $salesperson->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
 
-        $token = app(QrTokenService::class)->issue($visit, $salesperson)['token'];
+            $token = $qr->issue($visit, $salesperson)['token'];
+        }
 
         $this->post("/p/q/{$token}/leads", [
             'name' => $name,

@@ -55,6 +55,10 @@ class DeliveryStatuses
                     $pending->update($updates);
                 }
             }
+
+            // The sender may have linked the ID and checked for receipts after our
+            // initial lookup but before this receipt became visible to it.
+            DB::afterCommit(fn () => $this->reconcile($providerId));
         }, 3);
     }
 

@@ -227,6 +227,11 @@ class TemplateRegistry
      */
     public static function orderedBody(string $logicalName, array $placeholders): array
     {
+        // General QR permits no stand, but the approved welcome requires a second text value.
+        if ($logicalName === self::FIRST_CONTACT && blank($placeholders['stand_name'] ?? null)) {
+            $placeholders['stand_name'] = 'CAI Mahindra';
+        }
+
         // MySQL JSON objects may return keys in a different order than they were stored.
         $order = match ($logicalName) {
             self::FIRST_CONTACT => ['driver_name', 'stand_name'],
