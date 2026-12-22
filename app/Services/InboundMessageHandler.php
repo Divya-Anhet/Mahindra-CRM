@@ -147,6 +147,12 @@ class InboundMessageHandler
                         return $feedback;
                     }
                 }
+                if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
+                    $feedback = $journey->feedbackSelection($lockedLead, $type, $payload, $messageAt, $replyTo, $providerMessageId);
+                    if ($feedback !== null) {
+                        return $feedback;
+                    }
+                }
                 if ($lockedLead->status !== LeadStatus::Purchased) {
                     $journey?->retryOutstandingOffers($lockedLead);
                     if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {

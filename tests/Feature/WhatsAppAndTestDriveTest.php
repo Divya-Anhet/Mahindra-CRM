@@ -15,6 +15,7 @@ use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\Purchase;
 use App\Models\Showroom;
+use App\Models\StaffNotification;
 use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
@@ -468,6 +469,80 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertDatabaseHas('staff_notifications', [
             'user_id' => $admin->id, 'test_drive_id' => $drive->id, 'type' => 'low_test_drive_rating',
         ]);
+    }
+
+    #[TestWith(['en', true])]
+    #[TestWith(['ta', false])]
+    #[TestWith(['kn', true])]
+    #[TestWith(['hi', false])]
+    public function test_attended_drive_feedback_uses_a_localized_rating_list_and_optional_comment(string $locale, bool $openWindow): void
+    {
+        config(['udo.whatsapp_documented_journey' => true, 'udo.whatsapp_feedback_alert_below' => 3]);
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Town Hub', 'address' => '100 Town Rd', 'active' => true]);
+        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver', $locale);
+        $lead->update(['status' => LeadStatus::TestDriveScheduled]);
+        AppSetting::singleton()->update(['template_map' => [
+            TemplateRegistry::TEST_DRIVE_FEEDBACK.':'.$locale => ['name' => 'udo_legacy_feedback', 'language' => $locale],
+            TemplateRegistry::TEST_DRIVE_FEEDBACK_INVITATION.':'.$locale => ['name' => 'udo_feedback_invitation', 'language' => $locale],
+        ]]);
+        $drive = $lead->testDrives()->create([
+            'showroom_id' => $showroom->id, 'date' => today()->toDateString(),
+            'time_slot' => '10:00 AM', 'booked_at' => now(),
+        ]);
+        if ($openWindow) {
+            app(InboundMessageHandler::class)->handle('open-session', $lead->wa_number, 'text', ['text' => 'Thanks']);
+        }
+        $webhook = function (array $fields) use ($lead): void {
+            $message = ['from' => $lead->wa_number, 'timestamp' => now('UTC')->timestamp, ...$fields];
+            $this->postSignedWebhook(['entry' => [['changes' => [['value' => ['messages' => [$message]]]]]]])->assertOk();
+        };
+        $attempts = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK);
+        $gateway = app(WhatsAppGateway::class);
+        $gateway->reset();
+        $this->authenticate($admin);
+        $this->postJson("/api/v1/admin/test-drives/{$drive->id}/attendance", ['attendance' => 'attended'])->assertOk();
+
+        if (! $openWindow) {
+            $invite = $attempts->sole();
+            $this->assertSame('feedback_invitation', $invite->message_type);
+            $this->assertSame('udo_feedback_invitation', $gateway->sent()[0]['payload']['template_name']);
+            $this->assertSame(["feedback_open:{$invite->id}"], $gateway->sent()[0]['payload']['quick_replies']);
+            $fields = ['type' => 'button', 'context' => ['id' => $invite->provider_id],
+                'button' => ['payload' => "feedback_open:{$invite->id}"]];
+            $webhook(['id' => 'open-rating', ...$fields]);
+            $webhook(['id' => 'open-rating-again', ...$fields]);
+            $this->assertSame(2, $attempts->count());
+        }
+
+        $session = $attempts->latest('id')->firstOrFail();
+        $list = collect($gateway->sent())->sole('method', 'interactive_list')['payload'];
+        $this->assertSame(UdoLanguage::text($locale, 'Rate test drive'), $list['button_text']);
+        $this->assertLessThanOrEqual(20, mb_strlen($list['button_text']));
+        $rows = $list['sections'][0]['rows'];
+        $this->assertSame(['⭐ 1', '⭐⭐ 2', '⭐⭐⭐ 3', '⭐⭐⭐⭐ 4', '⭐⭐⭐⭐⭐ 5'], array_column($rows, 'title'));
+        $this->assertSame(UdoLanguage::text($locale, 'Poor'), $rows[1]['description']);
+        $this->assertSame("feedback_rate:{$session->id}:2", $rows[1]['id']);
+
+        $rating = ['type' => 'interactive', 'interactive' => ['list_reply' => ['id' => $rows[1]['id']]]];
+        $webhook(['id' => 'wrong-rating-context', 'context' => ['id' => 'other-prompt'], ...$rating]);
+        $this->assertNull($drive->fresh()->feedback_rating);
+        $webhook(['id' => 'correct-rating-context', 'context' => ['id' => $session->provider_id], ...$rating]);
+        $webhook(['id' => 'already-rated', 'context' => ['id' => $session->provider_id], ...$rating]);
+        $this->assertSame(2, $drive->fresh()->feedback_rating);
+        $this->assertNotNull($drive->fresh()->feedback_at);
+        $this->assertNull($drive->fresh()->feedback_text);
+        $this->assertSame(1, StaffNotification::where('lead_id', $lead->id)
+            ->where('user_id', $admin->id)->where('type', 'low_test_drive_rating')->count());
+
+        $thanks = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS)->sole();
+        $webhook(['id' => 'unrelated-text', 'type' => 'text', 'text' => ['body' => 'I have another question.']]);
+        $this->assertNull($drive->fresh()->feedback_text);
+        $webhook(['id' => 'optional-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Long wait']]);
+        $webhook(['id' => 'second-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Another comment']]);
+        $this->assertSame('Long wait', $drive->fresh()->feedback_text);
     }
 
     public static function promptReplyTypes(): array

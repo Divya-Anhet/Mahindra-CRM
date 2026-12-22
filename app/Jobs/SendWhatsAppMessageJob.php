@@ -161,6 +161,13 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         $meta = $log->payload_redacted ?? [];
         $logicalName = (string) ($meta['logical_template'] ?? '');
+        if (in_array($logicalName, [TemplateRegistry::TEST_DRIVE_FEEDBACK, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS], true)
+            && ($consentId = data_get($meta, 'consent_id')) !== null
+            && ! $lead->consents()->whereKey($consentId)->whereNull('withdrawn_at')->exists()) {
+            $log->update(['status' => 'failed', 'error_code' => 'consent_withdrawn']);
+
+            return;
+        }
         if ($logicalName === TemplateRegistry::TEST_DRIVE_QUESTION && config('udo.whatsapp_documented_journey')
             && app(WhatsAppJourney::class)->currentDecision($lead, TemplateRegistry::PURCHASE_INTEREST) === false) {
             $log->update(['status' => 'failed', 'error_code' => 'purchase_interest_declined']);
@@ -701,11 +708,57 @@ class SendWhatsAppMessageJob implements ShouldQueue
             ])];
         }
 
-        if ($useSession && $logicalName === TemplateRegistry::TEST_DRIVE_FEEDBACK) {
-            return ['session_text', $gateway->sendText(
-                $lead->wa_number,
-                $text('How was your Mahindra UDO test drive? Reply FEEDBACK followed by a rating from 1 to 5. You can add an optional comment after the rating.'),
+        if ($logicalName === TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS) {
+            return ['session_text', $useSession
+                ? $gateway->sendText($lead->wa_number, $text('Thanks for your feedback. To tell us more, reply to this message with a comment.'))
+                : WhatsAppSendResult::permanentFailure('window_closed', 'The feedback conversation window closed.')];
+        }
+
+        if ($logicalName === TemplateRegistry::TEST_DRIVE_FEEDBACK && $useSession) {
+            $rows = [];
+            foreach (['Very poor', 'Poor', 'Okay', 'Good', 'Excellent'] as $index => $label) {
+                $rating = $index + 1;
+                $rows[] = [
+                    'id' => "feedback_rate:{$log->id}:{$rating}",
+                    'title' => str_repeat('⭐', $rating).' '.$rating,
+                    'description' => $text($label),
+                ];
+            }
+
+            return ['session_list', $gateway->sendInteractiveList(
+                $lead->wa_number, $text('How was your Mahindra UDO test drive?'),
+                $text('Rate test drive'), [['title' => $text('Test-drive rating'), 'rows' => $rows]],
             )];
+        }
+
+        if ($logicalName === TemplateRegistry::TEST_DRIVE_FEEDBACK) {
+            if ($log->template_name === TemplateRegistry::TEST_DRIVE_FEEDBACK.'_session') {
+                return ['session_list', WhatsAppSendResult::permanentFailure('window_closed', 'The feedback conversation window closed.')];
+            }
+
+            $registry = app(TemplateRegistry::class);
+            $invitation = $registry->resolve(TemplateRegistry::TEST_DRIVE_FEEDBACK_INVITATION, $lead->language);
+            if ($invitation !== null) {
+                $approved = ! $registry->managesFirstContactApproval() || $registry->templateApproved($invitation, checkOnCacheMiss: true);
+                $current = $lead->fresh();
+                $outbound = app(OutboundMessageService::class);
+                $consentId = data_get($log->payload_redacted, 'consent_id');
+                if ($current === null || $current->wa_number !== $lead->wa_number
+                    || $outbound->canSendToLead($current) !== null
+                    || ($consentId !== null && ! $current->consents()->whereKey($consentId)->whereNull('withdrawn_at')->exists())) {
+                    return ['feedback_invitation', WhatsAppSendResult::permanentFailure('consent_withdrawn', 'Feedback consent is no longer active.')];
+                }
+                if (UdoLanguage::base($current->language) !== UdoLanguage::base($language)) {
+                    return ['feedback_invitation', WhatsAppSendResult::permanentFailure('language_changed', 'The lead language changed before feedback delivery.')];
+                }
+                if ($approved) {
+                    $log->payload_redacted = [...$log->payload_redacted, 'feedback_invitation_template' => $invitation['name']];
+
+                    return ['feedback_invitation', $gateway->sendTemplate(
+                        $current->wa_number, $invitation['name'], $invitation['language'], quickReplies: ["feedback_open:{$log->id}"],
+                    )];
+                }
+            }
         }
 
         if ($useSession && $logicalName === TemplateRegistry::TEST_DRIVE_SLOT_CHOICE) {

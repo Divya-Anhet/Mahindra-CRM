@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Lead;
 use App\Models\MessageLog;
+use App\Models\TestDrive;
 use App\Models\WhatsAppFollowUpTask;
 use App\Services\WhatsApp\PromptStillSending;
 use Carbon\CarbonImmutable;
@@ -377,25 +378,89 @@ class WhatsAppJourney
     public function feedback(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo, ?string $providerMessageId = null): ?string
     {
         if (! preg_match('/\Afeedback\s+([1-5])(?:\s+(.{1,1000}))?\z/isu', trim($message), $reply)) {
-            return null;
+            return $this->feedbackComment($lead, $message, $receivedAt, $replyTo);
         }
 
-        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
-        $request = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK);
-        if ($consent === null || $request === null
-            || ! $this->belongsToActiveBookingConsent($lead, $request)
-            || ! $this->canAnswer($request, $receivedAt, $replyTo)
-            || $receivedAt->lt($consent->granted_at)) {
-            return 'ignored';
-        }
-        $drive = $lead->testDrives()->whereKey(data_get($request->payload_redacted, 'feedback_drive_id'))
-            ->where('attendance', 'attended')->lockForUpdate()->first();
+        $request = $replyTo === null ? $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)
+            : $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)->where('provider_id', $replyTo)->first();
+        $drive = $this->feedbackDrive($lead, $request, $receivedAt, $replyTo);
         if ($drive === null || $drive->hasRecordedFeedback()) {
             return 'ignored';
         }
 
-        $rating = (int) $reply[1];
-        $text = isset($reply[2]) ? trim($reply[2]) : null;
+        return $this->recordFeedback($lead, $drive, (int) $reply[1], isset($reply[2]) ? trim($reply[2]) : null, $receivedAt, $providerMessageId);
+    }
+
+    public function feedbackSelection(Lead $lead, string $type, array $payload, ?CarbonImmutable $receivedAt, ?string $replyTo, string $providerMessageId): ?string
+    {
+        $opening = in_array($type, ['button', 'interactive'], true)
+            && preg_match('/\Afeedback_open:([1-9][0-9]{0,17})\z/', (string) ($payload['button_id'] ?? ''), $selection);
+        if (! $opening && ($type !== 'interactive'
+            || ! preg_match('/\Afeedback_rate:([1-9][0-9]{0,17}):([1-5])\z/', (string) ($payload['list_reply_id'] ?? ''), $selection))) {
+            return null;
+        }
+
+        $request = $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)->whereKey($selection[1])->first();
+        $drive = $this->feedbackDrive($lead, $request, $receivedAt, $replyTo);
+        if ($request === null || $drive === null || $drive->hasRecordedFeedback()
+            || $request->message_type !== ($opening ? 'feedback_invitation' : 'session_list')) {
+            return 'ignored';
+        }
+
+        if ($opening) {
+            $menu = $this->outbound->queueFeedbackSession($lead, $drive, TemplateRegistry::TEST_DRIVE_FEEDBACK);
+
+            return $menu !== null ? 'test_drive_feedback_menu' : 'ignored';
+        }
+
+        $result = $this->recordFeedback($lead, $drive, (int) $selection[2], null, $receivedAt, $providerMessageId);
+        $this->outbound->queueFeedbackSession($lead, $drive, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS);
+
+        return $result;
+    }
+
+    private function feedbackDrive(Lead $lead, ?MessageLog $request, ?CarbonImmutable $receivedAt, ?string $replyTo): ?TestDrive
+    {
+        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
+        if ($consent === null || $request === null
+            || ! $this->belongsToActiveBookingConsent($lead, $request)
+            || ! $this->canAnswer($request, $receivedAt, $replyTo)
+            || $receivedAt->lt($consent->granted_at)) {
+            return null;
+        }
+
+        return $lead->testDrives()->whereKey(data_get($request->payload_redacted, 'feedback_drive_id'))
+            ->where('attendance', 'attended')->lockForUpdate()->first();
+    }
+
+    private function feedbackComment(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo): ?string
+    {
+        if ($replyTo === null) {
+            return null;
+        }
+        $prompt = $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS)->where('provider_id', $replyTo)->first();
+        if ($prompt === null) {
+            return null;
+        }
+
+        $drive = $this->feedbackDrive($lead, $prompt, $receivedAt, $replyTo);
+        $comment = trim($message);
+        if ($drive === null || $drive->feedback_rating === null || $drive->feedback_text !== null
+            || $comment === '' || mb_strlen($comment) > 1000) {
+            return 'ignored';
+        }
+
+        $drive->forceFill(['feedback_text' => $comment])->save();
+        AuditLog::record(null, $drive, ['has_feedback' => false], ['has_feedback' => true], action: 'test_drive.feedback_comment');
+        if (app(TestDriveFeedback::class)->isNegative($comment)) {
+            $this->notifications->lowTestDriveRating($lead, $drive, false);
+        }
+
+        return 'test_drive_feedback_comment_recorded';
+    }
+
+    private function recordFeedback(Lead $lead, TestDrive $drive, int $rating, ?string $text, CarbonImmutable $receivedAt, ?string $providerMessageId): string
+    {
         $text = $text === '' ? null : $text;
         $submittedAt = $receivedAt->utc();
         $before = $drive->only(['feedback_rating']);
