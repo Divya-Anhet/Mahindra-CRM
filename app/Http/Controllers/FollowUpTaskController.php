@@ -16,7 +16,7 @@ use Illuminate\Validation\Rule;
 
 class FollowUpTaskController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, FollowUpTasks $followUps)
     {
         $user = $request->user();
         $isAdmin = $user->can('view-all-leads-reports');
@@ -28,15 +28,20 @@ class FollowUpTaskController extends Controller
             'stand_id' => ['nullable', 'integer', 'min:1'],
             'classification' => ['nullable', Rule::enum(LeadClassification::class)],
             'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', Rule::when($request->filled('from'), 'after_or_equal:from')],
         ]);
         $today = CarbonImmutable::today('Asia/Kolkata');
         $from = isset($filters['from']) ? CarbonImmutable::parse($filters['from'], 'Asia/Kolkata')->startOfDay()->utc() : null;
+        $until = isset($filters['to']) ? CarbonImmutable::parse($filters['to'], 'Asia/Kolkata')->addDay()->startOfDay()->utc() : null;
         $leadScope = fn ($query) => $query->whereNull('anonymized_at')
             ->when(isset($filters['stand_id']), fn ($leads) => $leads->where('stand_id', $filters['stand_id']))
             ->when(isset($filters['classification']), fn ($leads) => $leads->where('classification', $filters['classification']));
-        $tasks = FollowUpTask::with(['lead:id,name,anonymized_at', 'salesperson:id,name', 'manager:id,name'])
+        $tasks = FollowUpTask::with([
+            'lead:id,name,anonymized_at,salesperson_id', 'lead.salesperson:id,manager_id',
+            'salesperson:id,name,manager_id', 'manager:id,name',
+        ])
             ->whereHas('lead', $leadScope)
-            ->fromTaskDate($from)
+            ->withinTaskDates($from, $until)
             ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('salesperson_id', $filters['salesperson_id']));
 
@@ -46,15 +51,23 @@ class FollowUpTaskController extends Controller
             'today' => $tasks->where('due_at', '>=', $today->utc())->where('due_at', '<', $today->addDay()->utc()),
             'd1' => $tasks->open()->whereNotNull('reminded_at'),
             'd2' => $tasks->open()->where('escalation_trigger', 'd2'),
-            'escalated' => $tasks->open()->whereNotNull('escalated_at'),
+            'escalated' => $tasks->whereNotNull('escalated_at'),
             null => null,
             default => $tasks->where('status', $filters['status']),
         };
 
-        $page = $tasks->orderBy('due_at')->orderBy('id')->paginate(20)->withQueryString();
+        $page = (clone $tasks)->orderBy('due_at')->orderBy('id')->paginate(20)->withQueryString();
+        $recipients = $followUps->escalationRecipients($page->getCollection());
         if ($request->routeIs('api.*')) {
+            $items = $page->getCollection()->map(function (FollowUpTask $task) use ($recipients): array {
+                $task->lead->makeHidden(['salesperson_id', 'salesperson']);
+                $task->salesperson->makeHidden('manager_id');
+
+                return [...$task->toArray(), 'can_escalate' => isset($recipients[$task->id])];
+            });
+
             return response()->json([
-                'data' => $page->items(),
+                'data' => $items,
                 'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()],
             ]);
         }
@@ -63,6 +76,7 @@ class FollowUpTaskController extends Controller
             ->whereDoesntHave('followUpTask')
             ->whereHas('lead', $leadScope)
             ->when($from, fn ($query) => $query->where('created_at', '>=', $from))
+            ->when($until, fn ($query) => $query->where('created_at', '<', $until))
             ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
             ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));
@@ -73,6 +87,11 @@ class FollowUpTaskController extends Controller
             null => null,
             default => $whatsappQuery->whereRaw('1 = 0'),
         };
+
+        $whatsappStatusTotals = (clone $whatsappQuery)->toBase()->select('status')->selectRaw('COUNT(*) AS total')
+            ->groupBy('status')->pluck('total', 'status');
+        $statusTotals = (clone $tasks)->toBase()->select('status')->selectRaw('COUNT(*) AS total')
+            ->groupBy('status')->pluck('total', 'status');
 
         $whatsappTasks = $whatsappQuery
             ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
@@ -90,7 +109,15 @@ class FollowUpTaskController extends Controller
 
         return view('master.tasks.index', [
             'tasks' => $page,
+            'leadAndDateFilters' => array_intersect_key($filters, array_flip(['stand_id', 'classification', 'from', 'to'])),
             'whatsappTasks' => $whatsappTasks,
+            'escalationRecipients' => $recipients,
+            'taskSummary' => [
+                'pending' => (int) $statusTotals->get('pending', 0) + (int) $whatsappStatusTotals->get('pending', 0),
+                'delayed' => (int) $statusTotals->get('delayed', 0),
+                'completed' => (int) $statusTotals->get('completed', 0) + (int) $whatsappStatusTotals->get('completed', 0),
+                'escalated' => (clone $tasks)->whereNotNull('escalated_at')->count(),
+            ],
             'salespeople' => $salespeopleQuery->orderBy('name')->get(['id', 'name']),
         ]);
     }

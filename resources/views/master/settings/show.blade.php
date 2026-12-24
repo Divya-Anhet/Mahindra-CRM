@@ -6,78 +6,59 @@
     <div class="page-heading">
         <div>
             <h1>Workspace settings</h1>
+            @if($settings->updated_at)
+                <p>Last updated {{ \App\Support\DisplayTime::format($settings->updated_at) }}@if($settings->updatedBy) by {{ $settings->updatedBy->name }}@endif</p>
+            @endif
         </div>
     </div>
 
-    <section class="card narrow">
-        @if($settings->updated_at)
-            <p class="record-meta">
-                Last updated {{ \App\Support\DisplayTime::format($settings->updated_at) }}
-                @if($settings->updatedBy) by {{ $settings->updatedBy->name }}@endif
-            </p>
-        @endif
-
-        <form method="POST" action="{{ route('admin.settings.update') }}" data-busy-label="Saving…">
+    <section class="card narrow" aria-labelledby="business-settings-title">
+        <h2 id="business-settings-title">Business settings</h2>
+        <form method="POST" action="{{ route('admin.settings.update') }}" class="settings-form" data-busy-label="Saving…">
             @csrf
             @method('PATCH')
 
-            <x-ui.input
-                name="whatsapp_waba_ids"
-                label="WhatsApp Business Account (WABA) IDs"
-                :value="implode(', ', $settings->whatsapp_waba_ids ?? [])"
-                help="Comma-separated WABA IDs or JSON array."
-            />
-
-            <h2 style="margin-block: var(--s4) var(--s3);">Template name mapping</h2>
-            @foreach($logicalTemplates as $logicalName)
-                @php($mapped = ($settings->template_map ?? [])[$logicalName] ?? [])
+            <fieldset class="settings-fields">
+                <legend>Referral rewards</legend>
+                <p class="muted">Rewards go to the person who made the referral. Use the amounts approved by the dealership.</p>
                 <div class="form-grid">
-                    <x-ui.input
-                        :name="'templates['.$logicalName.'][name]'"
-                        :label="$logicalName.' (Meta template name)'"
-                        :value="$mapped['name'] ?? ''"
-                        maxlength="120"
-                    />
-                    <x-ui.input
-                        :name="'templates['.$logicalName.'][language]'"
-                        :label="$logicalName.' language'"
-                        :value="$mapped['language'] ?? 'en'"
-                        maxlength="16"
-                    />
+                    <x-ui.input name="bonus_test_drive_amount" label="Test drive attended (₹)" :value="$settings->bonus_test_drive_amount"
+                        type="number" min="0" max="9999999999.99" step="0.01" />
+                    <x-ui.input name="bonus_purchase_amount" label="Vehicle purchase verified (₹)" :value="$settings->bonus_purchase_amount"
+                        type="number" min="0" max="9999999999.99" step="0.01" />
                 </div>
-            @endforeach
+            </fieldset>
 
-            @foreach(\App\Support\UdoLanguage::NAMES as $code => $label)
-                @continue($code === "en")
-                <details>
-                    <summary>{{ $label }} WhatsApp templates</summary>
-                    <p>Enter the Meta template name for each approved {{ $code }} translation. Leave unavailable translations blank.</p>
-                    @foreach($logicalTemplates as $logicalName)
-                        @php($key = $logicalName.":".$code)
-                        <input type="hidden" name="templates[{{ $key }}][language]" value="{{ $code }}">
-                        <x-ui.input :name="'templates['.$key.'][name]'" :label="$logicalName" :value="$settings->template_map[$key]['name'] ?? ''" maxlength="120" />
-                    @endforeach
-                </details>
-            @endforeach
+            <fieldset class="settings-fields">
+                <legend>Lead records</legend>
+                <x-ui.input name="retention_days" label="Review inactive leads after (days)" :value="$settings->retention_days"
+                    type="number" min="1" max="36500" step="1" help="Use the approved retention period. An admin reviews eligible records before anonymization." />
+                <x-ui.input
+                    name="vehicle_brands"
+                    label="Current vehicle brand options"
+                    :value="implode(', ', $settings->vehicle_brands ?? [])"
+                    help="Enter brand names separated by commas. Drivers and salespeople can also enter an unlisted brand."
+                />
+            </fieldset>
 
-            <h2>Referral bonus amounts</h2>
-            <div class="form-grid">
-                <x-ui.input name="bonus_test_drive_amount" label="Attendance bonus (INR)" :value="$settings->bonus_test_drive_amount"
-                    type="number" min="0" step="0.01" help="Leave blank until the client confirms the amount." />
-                <x-ui.input name="bonus_purchase_amount" label="Purchase bonus (INR)" :value="$settings->bonus_purchase_amount"
-                    type="number" min="0" step="0.01" />
-            </div>
-            <x-ui.input name="retention_days" label="Inactive lead retention (days)" :value="$settings->retention_days"
-                type="number" min="1" max="36500" help="Enter the approved period. Records are reviewed before a retention run." />
-            <x-ui.input
-                name="vehicle_brands"
-                label="Existing vehicle brands (dropdown options)"
-                :value="implode(', ', $settings->vehicle_brands ?? [])"
-                help="Comma-separated list of existing three-wheeler brands. Leave blank to use free-text input; unlisted values remain supported."
-            />
+            <fieldset class="settings-fields">
+                <legend>WhatsApp closing message</legend>
+                <p class="muted">Sent once after the last automated message of a QR enquiry. English: "Thank you for contacting Mahindra. Please type Hi in the text box."</p>
+                <x-ui.input name="closing_message_ta" label="Approved Tamil message" :value="$settings->closing_message_ta" maxlength="1000"
+                    help="Leave blank to send the same closing message as English, or enter approved Tamil wording to override it." />
+            </fieldset>
+
             <div class="actions">
-                <button class="btn" type="submit">Save settings</button>
+                <button class="btn" type="submit">Save business settings</button>
             </div>
         </form>
     </section>
+
+    <section class="card narrow module-section" aria-labelledby="targets-link-title">
+        <h2 id="targets-link-title">Targets &amp; rules</h2>
+        <p class="muted">Allocation limits, sales and visit targets, counting rules, distances and travel claims.</p>
+        <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.targets.show') }}">Open Targets &amp; rules</a></div>
+    </section>
+
+    <p class="module-section"><a href="{{ route('admin.settings.message-templates') }}">Message template mapping</a></p>
 @endsection

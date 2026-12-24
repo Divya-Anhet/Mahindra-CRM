@@ -81,6 +81,7 @@ class AppSettingsRequest extends FormRequest
             'retention_days' => ['nullable', 'integer', 'between:1,36500'],
             'vehicle_brands' => ['nullable', 'array'],
             'vehicle_brands.*' => ['required', 'string', 'max:100'],
+            'closing_message_ta' => ['nullable', 'string', 'max:1000'],
         ];
     }
 

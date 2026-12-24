@@ -78,10 +78,14 @@ class FollowUpTask extends Model
         return $this->belongsTo(WhatsAppFollowUpTask::class);
     }
 
-    public function scopeFromTaskDate(Builder $query, ?CarbonImmutable $from): Builder
+    public function scopeWithinTaskDates(Builder $query, ?CarbonImmutable $from, ?CarbonImmutable $until): Builder
     {
-        return $query->when($from, fn (Builder $dated) => $dated->where(fn (Builder $dates) => $dates
-            ->where('due_at', '>=', $from)
-            ->orWhere(fn (Builder $unscheduled) => $unscheduled->whereNull('due_at')->where('created_at', '>=', $from))));
+        return $query->when($from || $until, fn (Builder $dated) => $dated->where(fn (Builder $dates) => $dates
+            ->where(fn (Builder $scheduled) => $scheduled->whereNotNull('due_at')
+                ->when($from, fn (Builder $bound) => $bound->where('due_at', '>=', $from))
+                ->when($until, fn (Builder $bound) => $bound->where('due_at', '<', $until)))
+            ->orWhere(fn (Builder $unscheduled) => $unscheduled->whereNull('due_at')
+                ->when($from, fn (Builder $bound) => $bound->where('created_at', '>=', $from))
+                ->when($until, fn (Builder $bound) => $bound->where('created_at', '<', $until)))));
     }
 }

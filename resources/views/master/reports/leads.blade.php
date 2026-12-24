@@ -12,19 +12,27 @@
     </div>
     @include('master.reports.filters')
     @if($canQueueWhatsApp)
-        <form id="lead-whatsapp" class="card filter-grid" method="POST" enctype="multipart/form-data" action="{{ route('admin.leads.whatsapp') }}" style="margin-block-end: var(--s4);">
+        <form id="lead-whatsapp" class="card lead-message" method="POST" enctype="multipart/form-data"
+            action="{{ route('admin.leads.whatsapp') }}" aria-labelledby="lead-message-title" data-busy-label="Queueing…">
             @csrf
             <input type="hidden" name="submission_key" value="{{ old('submission_key', (string) \Illuminate\Support\Str::uuid()) }}">
-            <x-ui.select name="mode" label="WhatsApp message type">
-                <option value="session" @selected(old('mode') === 'session')>Custom message in an open WhatsApp conversation</option>
-                <option value="template" @selected(old('mode') === 'template')>Approved bulk template</option>
-            </x-ui.select>
-            <x-ui.input name="message" label="Custom message" type="textarea" maxlength="850" />
-            @if(config('udo.whatsapp_bulk.attachment_types') && config('udo.whatsapp_bulk.attachment_max_kb'))
-                <x-ui.input name="attachment" label="Attachment" type="file" help="For custom messages only." />
-            @endif
-            <p>Select recipients below.</p>
-            <div class="actions"><button class="btn" type="submit">Queue WhatsApp messages</button></div>
+            <h2 id="lead-message-title">WhatsApp message</h2>
+            <div class="lead-message__layout">
+                <x-ui.select name="mode" label="Message type" help="Custom messages require an open WhatsApp conversation.">
+                    <option value="session" @selected(old('mode', 'session') === 'session')>Custom message</option>
+                    <option value="template" @selected(old('mode') === 'template')>Approved template</option>
+                </x-ui.select>
+                <fieldset class="lead-message__fields" data-custom-message-fields>
+                    <x-ui.input name="message" label="Message" type="textarea" maxlength="850" rows="4" />
+                    @if(config('udo.whatsapp_bulk.attachment_types') && config('udo.whatsapp_bulk.attachment_max_kb'))
+                        <x-ui.input name="attachment" label="Attachment (optional)" type="file" help="You can send an attachment on its own." />
+                    @endif
+                </fieldset>
+            </div>
+            <div class="lead-message__footer">
+                <p id="lead-message-recipients" role="status">Select recipients in the leads table.</p>
+                <button class="btn" type="submit" aria-describedby="lead-message-recipients">Queue WhatsApp messages</button>
+            </div>
         </form>
     @endif
     <section class="card table-responsive">
@@ -36,7 +44,7 @@
                         <td data-label="Driver">
                             @if($canQueueWhatsApp)
                                 <label class="checkbox-row">
-                                    <input type="checkbox" form="lead-whatsapp" name="lead_ids[]" value="{{ $lead->id }}" @checked(in_array((string) $lead->id, old('lead_ids', [])))>
+                                    <input type="checkbox" form="lead-whatsapp" name="lead_ids[]" value="{{ $lead->id }}" @checked(in_array((string) $lead->id, (array) old('lead_ids', [])))>
                                     Select {{ $lead->name }}
                                 </label>
                             @endif

@@ -10,45 +10,43 @@
         </div>
     </div>
 
-    @php
-        $pendingCount = $tasks->getCollection()->where('status', 'pending')->count();
-        $delayedCount = $tasks->getCollection()->where('status', 'delayed')->count();
-        $completedCount = $tasks->getCollection()->where('status', 'completed')->count();
-        $escalatedCount = $tasks->getCollection()->whereNotNull('escalated_at')->count();
-    @endphp
-
     <div class="kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-block-end: var(--s4);" aria-label="Task summary">
         <div class="kpi-card kpi-card--amber">
             <span class="kpi-icon"><x-ui.icon name="tune" /></span>
             <div class="kpi-body">
                 <span class="kpi-label">Pending</span>
-                <span class="kpi-value">{{ $pendingCount }}</span>
+                <span class="kpi-value">{{ $taskSummary['pending'] }}</span>
             </div>
         </div>
         <div class="kpi-card kpi-card--rose">
             <span class="kpi-icon"><x-ui.icon name="stand" /></span>
             <div class="kpi-body">
                 <span class="kpi-label">Delayed</span>
-                <span class="kpi-value">{{ $delayedCount }}</span>
+                <span class="kpi-value">{{ $taskSummary['delayed'] }}</span>
             </div>
         </div>
         <div class="kpi-card kpi-card--purple">
             <span class="kpi-icon"><x-ui.icon name="users" /></span>
             <div class="kpi-body">
                 <span class="kpi-label">Escalated</span>
-                <span class="kpi-value">{{ $escalatedCount }}</span>
+                <span class="kpi-value">{{ $taskSummary['escalated'] }}</span>
             </div>
         </div>
         <div class="kpi-card kpi-card--green">
             <span class="kpi-icon"><x-ui.icon name="check" /></span>
             <div class="kpi-body">
                 <span class="kpi-label">Completed</span>
-                <span class="kpi-value">{{ $completedCount }}</span>
+                <span class="kpi-value">{{ $taskSummary['completed'] }}</span>
             </div>
         </div>
     </div>
 
     <form method="GET" action="{{ route('admin.tasks.index') }}" class="card filter-grid filter-grid--3" style="margin-block-end: var(--s4);">
+        @foreach($leadAndDateFilters as $field => $value)
+            @if($value !== null)
+                <input type="hidden" name="{{ $field }}" value="{{ $value }}">
+            @endif
+        @endforeach
         <x-ui.select name="status" label="Task status">
             <option value="">All tasks</option>
             @foreach(['today' => 'Due today', 'open' => 'Open', 'pending' => 'Pending', 'delayed' => 'Delayed', 'completed' => 'Completed', 'overdue' => 'Overdue', 'd1' => 'D+1 reminded', 'd2' => 'D+2 escalated', 'escalated' => 'All escalations'] as $value => $label)
@@ -61,7 +59,12 @@
                 <option value="{{ $person->id }}" @selected((string) $person->id === request('salesperson_id'))>{{ $person->name }}</option>
             @endforeach
         </x-ui.select>
-        <div class="actions"><button class="btn" type="submit">Apply filters</button></div>
+        <div class="actions">
+            <button class="btn" type="submit">Apply filters</button>
+            @if($leadAndDateFilters)
+                <a class="btn btn-outline" href="{{ route('admin.tasks.index') }}">Clear filters</a>
+            @endif
+        </div>
     </form>
 
     <section class="card table-responsive" aria-label="Follow-up tasks list">
@@ -137,9 +140,9 @@
                                         type="textarea" rows="3" maxlength="2000" help="Required for pending, delayed, and escalated tasks." />
                                     <x-ui.input name="due_at" label="Due date and time (IST)" :id="'due-'.$task->id"
                                         :value="$task->due_at?->copy()->timezone('Asia/Kolkata')->format('Y-m-d\TH:i')" type="datetime-local" />
-                                    @if($task->manager && ! $task->escalated_at && $task->status !== 'completed')
+                                    @if(isset($escalationRecipients[$task->id]) && $task->status !== 'completed')
                                         <label class="checkbox-row" style="margin-bottom: var(--s3);">
-                                            <input type="checkbox" name="escalate" value="1"> Escalate to {{ $task->manager->name }}
+                                            <input type="checkbox" name="escalate" value="1"> Escalate to {{ $escalationRecipients[$task->id]->name }}
                                         </label>
                                     @endif
                                     <div class="actions" style="justify-content: flex-end;">
@@ -161,7 +164,7 @@
         </table>
     </section>
 
-    {{ $tasks->links() }}
+    {{ $tasks->links(data: ['label' => 'Follow-up tasks pagination']) }}
 
     <section class="card table-responsive" style="margin-block-start: var(--s5);" aria-labelledby="whatsapp-followups-heading">
         <h2 id="whatsapp-followups-heading">WhatsApp journey follow-ups</h2>
@@ -213,5 +216,5 @@
         </table>
     </section>
 
-    {{ $whatsappTasks->links() }}
+    {{ $whatsappTasks->links(data: ['label' => 'WhatsApp tasks pagination']) }}
 @endsection

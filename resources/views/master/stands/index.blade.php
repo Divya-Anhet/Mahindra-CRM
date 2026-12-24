@@ -25,7 +25,7 @@
         </form>
         <div class="table-responsive">
             <table class="resource-table" role="table" aria-label="Auto stands">
-                <thead role="rowgroup"><tr role="row"><th scope="col">Name</th><th scope="col">Locality</th><th scope="col">Auto count</th><th scope="col">Classification</th><th scope="col">Last visit (IST)</th><th scope="col">Leads</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+                <thead role="rowgroup"><tr role="row"><th scope="col">Name</th><th scope="col">Locality</th><th scope="col">Auto count</th><th scope="col">Customers</th><th scope="col">Classification</th><th scope="col">Last visit (IST)</th><th scope="col">Leads</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
                 <tbody role="rowgroup">
                     @forelse($stands as $stand)
                         @php($classification = $stand->category($thresholds))
@@ -37,6 +37,7 @@
                                 @endif
                             </td>
                             <td data-label="Auto count">{{ $stand->auto_count }}</td>
+                            <td data-label="Customers"><a href="{{ route('admin.customers.index', ['stand_id' => $stand->id]) }}">{{ $stand->customers_count }}</a></td>
                             <td data-label="Classification"><x-ui.badge :tone="$classification ?? 'neutral'">{{ ucfirst($classification ?? 'unclassified') }}</x-ui.badge></td>
                             <td data-label="Last visit (IST)">{{ \App\Support\DisplayTime::format($stand->last_visit_at) ?? '—' }}</td>
                             <td data-label="Leads"><a href="{{ route('admin.leads.index', ['stand_id' => $stand->id]) }}">{{ $stand->leads_count }}</a></td>
@@ -44,7 +45,7 @@
                             <td data-label="Action"><a href="{{ route('admin.stands.edit', $stand) }}" aria-label="Edit {{ $stand->name }}">Edit <x-ui.icon name="right" /></a></td>
                         </tr>
                     @empty
-                        <tr role="row"><td colspan="8" class="empty-cell"><x-ui.empty-state>{{ $search || $category ? 'No auto stands match these filters.' : 'No auto stands found.' }}</x-ui.empty-state></td></tr>
+                        <tr role="row"><td colspan="9" class="empty-cell"><x-ui.empty-state>{{ $search || $category ? 'No auto stands match these filters.' : 'No auto stands found.' }}</x-ui.empty-state></td></tr>
                     @endforelse
                 </tbody>
             </table>

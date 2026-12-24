@@ -32,6 +32,10 @@ class TemplateRegistry
 
     public const TEST_DRIVE_FEEDBACK = 'test_drive_feedback';
 
+    public const TEST_DRIVE_FEEDBACK_INVITATION = 'test_drive_feedback_invitation';
+
+    public const TEST_DRIVE_FEEDBACK_THANKS = 'test_drive_feedback_thanks';
+
     public const PURCHASE_UPDATE = 'purchase_update';
 
     public const TEST_DRIVE_SLOT_CHOICE = 'test_drive_slot_choice';
@@ -201,6 +205,7 @@ class TemplateRegistry
             self::PURCHASE_INTEREST,
             self::FINANCE_ASSISTANCE,
             self::TEST_DRIVE_FEEDBACK,
+            self::TEST_DRIVE_FEEDBACK_INVITATION,
             self::PURCHASE_UPDATE,
             self::TEST_DRIVE_CONFIRMATION,
             self::DECLINE_THANKS,
@@ -227,6 +232,11 @@ class TemplateRegistry
      */
     public static function orderedBody(string $logicalName, array $placeholders): array
     {
+        // General QR permits no stand, but the approved welcome requires a second text value.
+        if ($logicalName === self::FIRST_CONTACT && blank($placeholders['stand_name'] ?? null)) {
+            $placeholders['stand_name'] = 'CAI Mahindra';
+        }
+
         // MySQL JSON objects may return keys in a different order than they were stored.
         $order = match ($logicalName) {
             self::FIRST_CONTACT => ['driver_name', 'stand_name'],

@@ -7,6 +7,7 @@ use App\Support\MobileNumber;
 use App\Support\UdoLanguage;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class PublicQrLeadRequest extends FormRequest
 {
@@ -19,7 +20,7 @@ class PublicQrLeadRequest extends FormRequest
     {
         return [
             ...LeadIntakeFields::rules(),
-            'language' => ['sometimes', 'required', 'string', 'in:en,ta,kn,hi'],
+            'language' => ['sometimes', 'required', 'string', Rule::in(array_keys(UdoLanguage::SELECTABLE))],
             'name' => ['required', 'string', 'max:150'],
             'stand_id' => ['nullable', 'integer', 'min:1'],
             'wa_number' => [
@@ -55,6 +56,7 @@ class PublicQrLeadRequest extends FormRequest
             'min' => 'Enter a number of at least :min.',
             'max' => 'Enter no more than :max characters.',
             'in' => 'Select one of the available options.',
+            'driver_vehicle_details.driver_age_range.prohibits' => 'Select one of the available options.',
             'regex' => 'Enter the registration number using only letters, numbers, spaces or hyphens.',
             'numeric' => 'Enter a number.',
             'required_with' => 'Capture your location again or enter a location description.',

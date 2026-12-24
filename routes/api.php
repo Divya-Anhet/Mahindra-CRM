@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\FieldWorkController;
 use App\Http\Controllers\Api\GeneralQrController;
 use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\SalespersonDashboardController;
 use App\Http\Controllers\Api\StaffTokenController;
+use App\Http\Controllers\Api\TravelClaimController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
 use App\Http\Controllers\Api\WhatsAppFollowUpTaskController;
@@ -14,6 +17,7 @@ use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\FieldCoverageController;
 use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
@@ -21,6 +25,7 @@ use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\Master\TargetRuleController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\StaffNotificationController;
@@ -55,6 +60,15 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->whereNumber('task')->name('whatsapp-follow-ups.complete');
             Route::get('dashboard', SalespersonDashboardController::class)->name('dashboard');
             Route::post('stands/{stand}/visits', [VisitController::class, 'store'])->name('stands.visits.store');
+            Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
+            Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
+            Route::post('customers/{customer}/visits', [CustomerController::class, 'storeVisit'])->whereNumber('customer')->name('customers.visits.store');
+            Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');
+            Route::get('field-setup', [FieldWorkController::class, 'setup'])->name('field-setup');
+            Route::post('attendance', [FieldWorkController::class, 'markAttendance'])->name('attendance.store');
+            Route::get('work-activities', [FieldWorkController::class, 'index'])->name('work-activities.index');
+            Route::post('work-activities', [FieldWorkController::class, 'store'])->name('work-activities.store');
+            Route::post('work-activities/{activity}/claim', [TravelClaimController::class, 'store'])->whereNumber('activity')->name('work-activities.claim');
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');
             Route::get('visits/{visit}', [VisitController::class, 'show'])->name('visits.show');
             Route::patch('visits/{visit}', [VisitController::class, 'update'])->name('visits.update');
@@ -79,12 +93,18 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
             Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
             Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
+            Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
             Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
             Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
             Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
             Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
             Route::delete('assets/{asset}', [CatalogAssetController::class, 'destroy'])->name('assets.destroy');
         });
+
+        Route::get('admin/field-coverage', FieldCoverageController::class)
+            ->middleware('staff.access:view-team-leads-reports')->name('admin.field-coverage');
+        Route::get('admin/settings/targets', [TargetRuleController::class, 'show'])
+            ->middleware('staff.access:view-team-leads-reports')->name('admin.settings.targets.show');
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
             Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');

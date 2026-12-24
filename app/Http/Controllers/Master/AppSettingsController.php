@@ -8,6 +8,8 @@ use App\Http\Resources\AppSettingResource;
 use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Services\TemplateRegistry;
+use App\Support\UdoLanguage;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -19,10 +21,16 @@ class AppSettingsController extends Controller
 
         return $request->routeIs('api.*')
             ? new AppSettingResource($settings)
-            : view('master.settings.show', [
-                'settings' => $settings,
-                'logicalTemplates' => TemplateRegistry::logicalNames(),
-            ]);
+            : view('master.settings.show', ['settings' => $settings]);
+    }
+
+    public function showMessageTemplates(): View
+    {
+        return view('master.settings.message-templates', [
+            'templateMap' => AppSetting::singleton()->template_map ?? [],
+            'logicalTemplates' => TemplateRegistry::logicalNames(),
+            'languages' => UdoLanguage::SELECTABLE,
+        ]);
     }
 
     public function update(AppSettingsRequest $request)
@@ -31,9 +39,18 @@ class AppSettingsController extends Controller
 
         $settings = DB::transaction(function () use ($request, $validated): AppSetting {
             $settings = AppSetting::lockForUpdate()->firstOrCreate(['id' => AppSetting::ID]);
-            $fields = ['whatsapp_waba_ids', 'template_map', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands'];
+            $fields = ['whatsapp_waba_ids', 'template_map', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands', 'closing_message_ta'];
             $before = $settings->only($fields);
-            $settings->fill($validated)->fill(['updated_by' => $request->user()->id])->save();
+            $updates = $validated;
+            if ($request->has('templates') && array_key_exists('template_map', $updates)) {
+                $legacy = array_filter($settings->template_map ?? [], function (string $key): bool {
+                    $locale = explode(':', $key, 2)[1] ?? null;
+
+                    return $locale !== null && ! isset(UdoLanguage::SELECTABLE[$locale]);
+                }, ARRAY_FILTER_USE_KEY);
+                $updates['template_map'] = ($updates['template_map'] ?? []) + $legacy;
+            }
+            $settings->fill($updates)->fill(['updated_by' => $request->user()->id])->save();
 
             AuditLog::record(
                 actor: $request->user(),

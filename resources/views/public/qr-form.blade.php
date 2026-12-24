@@ -48,11 +48,12 @@
             <h2>Driver and existing vehicle</h2>
             @php($configuredBrands = \App\Support\LeadIntakeFields::configuredBrands())
             @foreach(\App\Support\LeadIntakeFields::LABELS as $field => $label)
+                @continue($field === 'driver_age')
                 @php($name = 'driver_vehicle_details['.$field.']')
                 @php($errorName = 'driver_vehicle_details.'.$field)
                 @if(isset(\App\Support\LeadIntakeFields::OPTIONS[$field]))
                     <x-ui.select :name="$name" :label="$label">
-                        <option value="">Select an option</option>
+                        <option value="">{{ $field === 'driver_age_range' ? 'Select an age range (optional)' : 'Select an option' }}</option>
                         @foreach(\App\Support\LeadIntakeFields::OPTIONS[$field] as $value => $option)
                             <option value="{{ $value }}" @selected(old($errorName) === $value)>{{ $option }}</option>
                         @endforeach
@@ -76,7 +77,7 @@
                     </div>
                 @else
                     <x-ui.input :name="$name" :label="$label" :value="old($errorName)"
-                        :type="in_array($field, ['driver_age', 'vehicle_age']) ? 'number' : 'text'" />
+                        :type="$field === 'vehicle_age' ? 'number' : 'text'" />
                 @endif
                 <x-ui.field-error :name="$errorName" />
                 @if($field === 'registration_number')

@@ -116,6 +116,7 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
                         for (final (category, label) in [
                           (null, context.tr('All')),
                           ('hot', context.tr('Hot')),
+                          ('warm', context.tr('Warm')),
                           ('weak', context.tr('Weak')),
                         ])
                           ChoiceChip(

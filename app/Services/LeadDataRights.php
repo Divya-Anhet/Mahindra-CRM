@@ -33,6 +33,8 @@ class LeadDataRights
                 'showroom' => $drive->showroom?->name,
             ]),
             'follow_up_tasks' => $lead->followUpTasks->map->only(['subject', 'status', 'remarks', 'due_at', 'completed_at']),
+            'customer' => $lead->customer?->only(['name', 'mobile', 'address', 'lat', 'lng', 'created_at']),
+            'customer_visits' => $lead->customer?->visits()->orderBy('id')->get()->map->only(['visited_at', 'lat', 'lng', 'notes']) ?? [],
             'purchase' => $lead->purchase?->only(['verified_at']),
             'message_history' => $lead->messageLogs->map->only(['direction', 'message_type', 'template_name', 'status', 'sent_at']),
         ];
@@ -84,6 +86,7 @@ class LeadDataRights
             ]);
             $locked->followUpTasks()->update(['remarks' => null, 'subject' => 'Anonymized follow-up']);
             $locked->purchase()->update(['notes' => null]);
+            app(CustomerRecords::class)->anonymize($locked);
 
             AuditLog::record($actor, $locked, null, ['anonymized_at' => $locked->anonymized_at->toIso8601String()], action: 'lead.anonymized');
         }, 3);

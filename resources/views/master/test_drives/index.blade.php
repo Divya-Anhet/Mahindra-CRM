@@ -8,6 +8,9 @@
             <h1>Test drives</h1>
             <p>Assign showrooms and slots, record explicit attendance or no-show, and manage reschedules.</p>
         </div>
+        @can('manage-master-data')
+            <a class="btn btn-outline" href="{{ route('admin.test-drive-slots.index') }}">Available slots</a>
+        @endcan
     </div>
 
     @include('master.test_drives.filters')
@@ -80,7 +83,9 @@
                             <td data-label="Actions">
                                 <div>
                                     @if($drive->attendance === null || $drive->attendance === 'no_show')
-                                        <form method="POST" action="{{ route('admin.test-drives.update', $drive) }}" style="margin-bottom: var(--s2);" data-busy-label="Saving…">
+                                        <form method="POST" action="{{ route('admin.test-drives.update', $drive) }}"
+                                            data-drive-slots="{{ route('admin.test-drives.available-slots', $drive) }}"
+                                            style="margin-bottom: var(--s2);" data-busy-label="Saving…">
                                             @csrf
                                             @method('PATCH')
                                             <div class="test-drive-slot-form">
@@ -91,7 +96,18 @@
                                                     @endforeach
                                                 </select>
                                                 <input name="date" type="date" aria-label="Test drive date" value="{{ $drive->date?->format('Y-m-d') }}" required>
-                                                <input name="time_slot" type="text" aria-label="Time slot" placeholder="10:00 AM - 11:00 AM" value="{{ $drive->time_slot }}" required>
+                                                <select name="slot_choice" aria-label="Available time slots (IST)"
+                                                    aria-describedby="drive-slot-status-{{ $drive->id }}"
+                                                    data-current-showroom="{{ $drive->showroom_id }}"
+                                                    data-current-date="{{ $drive->date?->toDateString() }}"
+                                                    data-current-time="{{ $drive->attendance === null ? $drive->time_slot : '' }}" required>
+                                                    <option value="">Select an available time</option>
+                                                    @if($drive->attendance === null && $drive->showroom_id && $drive->date && $drive->time_slot)
+                                                        <option value="current" selected>Keep {{ $drive->time_slot }} (current)</option>
+                                                    @endif
+                                                </select>
+                                                <small id="drive-slot-status-{{ $drive->id }}" data-slot-status role="status"></small>
+                                                <button class="btn btn-outline" type="button" data-slot-retry hidden>Retry loading slots</button>
                                                 @can('manage-master-data')
                                                     <select name="assigned_staff_id" aria-label="Assigned staff">
                                                         <option value="">Unassigned staff</option>

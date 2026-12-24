@@ -147,6 +147,12 @@ class InboundMessageHandler
                         return $feedback;
                     }
                 }
+                if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
+                    $feedback = $journey->feedbackSelection($lockedLead, $type, $payload, $messageAt, $replyTo, $providerMessageId);
+                    if ($feedback !== null) {
+                        return $feedback;
+                    }
+                }
                 if ($lockedLead->status !== LeadStatus::Purchased) {
                     $journey?->retryOutstandingOffers($lockedLead);
                     if ($journey !== null && in_array($type, ['interactive', 'button'], true)) {
@@ -361,6 +367,10 @@ class InboundMessageHandler
             }
 
             throw $exception;
+        }
+
+        if (in_array($outcome, ['purchase_interest_recorded', 'finance_assistance_recorded', 'test_drive_declined'], true)) {
+            app(WhatsAppJourney::class)->sendClosingMessage($lead);
         }
 
         return $outcome;

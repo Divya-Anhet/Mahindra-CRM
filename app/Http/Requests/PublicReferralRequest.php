@@ -4,13 +4,14 @@ namespace App\Http\Requests;
 
 use App\Support\UdoLanguage;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class PublicReferralRequest extends FormRequest
 {
     public function rules(): array
     {
         return [
-            'language' => ['sometimes', 'required', 'string', 'in:en,ta,kn,hi'],
+            'language' => ['sometimes', 'required', 'string', Rule::in(array_keys(UdoLanguage::SELECTABLE))],
             'name' => ['required', 'string', 'max:150'],
             'wa_number' => ['required', 'string', 'max:32'],
             'consent' => ['required', 'accepted'],

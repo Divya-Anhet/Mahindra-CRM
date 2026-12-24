@@ -47,6 +47,7 @@ class PublicQrLeadCaptureTest extends TestCase
             $errors = $this->postJson($url, $payload + ['language' => $language])->assertUnprocessable()->json('errors');
             $this->assertSame([$ageError], $errors['driver_vehicle_details.driver_age']);
             $this->assertSame([$phoneError], $errors['wa_number']);
+            $this->assertSame($language !== 'ta', isset($errors['language']));
         }
         $this->postJson($url, $payload + ['language' => ['ta']])->assertUnprocessable()
             ->assertJsonValidationErrors(['language', 'driver_vehicle_details.driver_age'])
@@ -63,6 +64,10 @@ class PublicQrLeadCaptureTest extends TestCase
                 'version' => "demo-{$locale}-1", '--language' => $locale, '--body' => "Synthetic {$locale} consent notice",
             ])->assertSuccessful();
         }
+        $this->artisan('udo:consent-text:create', $command + [
+            'version' => 'demo-hi-1', '--language' => 'hi', '--body' => 'Synthetic hi consent notice',
+        ])->assertFailed();
+        $this->assertDatabaseMissing('consent_texts', ['version' => 'demo-hi-1']);
         $english = ConsentText::where('version', 'demo-en-1')->sole();
         $tamil = ConsentText::where('version', 'demo-ta-1')->sole();
         $this->assertTrue($english->active);
@@ -108,6 +113,12 @@ class PublicQrLeadCaptureTest extends TestCase
             ->assertOk()
             ->assertSee('CAI Mahindra')
             ->assertSee('Ukkadam Stand')
+            ->assertSee('name="driver_vehicle_details[driver_age_range]"', false)
+            ->assertSee('Select an age range (optional)')
+            ->assertSee('25–34')
+            ->assertDontSee('<option lang="kn"', false)
+            ->assertDontSee('<option lang="hi"', false)
+            ->assertDontSee('name="driver_vehicle_details[driver_age]"', false)
             ->assertSee('I consent to CAI Mahindra contacting me on WhatsApp regarding Mahindra UDO.')
             ->assertDontSee('Aadhaar')
             ->assertDontSee('government');
@@ -134,18 +145,33 @@ class PublicQrLeadCaptureTest extends TestCase
         }
         Event::assertNotDispatched(LeadCaptured::class);
 
+        $agePayload = [
+            'name' => 'Ramesh Kumar',
+            'wa_number' => '9876543210',
+            'consent' => '1',
+            'submission_key' => $submissionKey,
+        ];
+        $this->postJson("/p/q/{$token}/leads", $agePayload + [
+            'driver_vehicle_details' => ['driver_age_range' => '20_50'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('driver_vehicle_details.driver_age_range');
+        $this->postJson("/p/q/{$token}/leads", $agePayload + [
+            'driver_vehicle_details' => ['driver_age_range' => '25_34', 'driver_age' => 28],
+        ])->assertUnprocessable()->assertJsonValidationErrors('driver_vehicle_details.driver_age_range');
+
         // Valid 10-digit Indian number normalized and accepted.
         $this->post("/p/q/{$token}/leads", [
             'name' => 'Ramesh Kumar',
             'wa_number' => '098765 43210',
             'consent' => '1',
             'submission_key' => $submissionKey,
+            'driver_vehicle_details' => ['driver_age_range' => '25_34'],
         ])->assertCreated()
             ->assertSee('Thank you for your interest in Mahindra UDO')
             ->assertSee('A WhatsApp message will arrive shortly.');
 
         $lead = Lead::where('wa_number', '+919876543210')->firstOrFail();
         $this->assertSame('qr', $lead->source);
+        $this->assertSame(['driver_age_range' => '25_34'], $lead->driver_vehicle_details);
         $this->assertSame(LeadStatus::New, $lead->status);
         $this->assertSame($salesperson->id, $lead->salesperson_id);
         $this->assertSame($stand->id, $lead->stand_id);

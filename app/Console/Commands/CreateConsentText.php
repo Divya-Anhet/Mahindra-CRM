@@ -4,9 +4,11 @@ namespace App\Console\Commands;
 
 use App\Models\AuditLog;
 use App\Models\ConsentText;
+use App\Support\UdoLanguage;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class CreateConsentText extends Command
 {
@@ -15,7 +17,7 @@ class CreateConsentText extends Command
         {--purpose= : Short purpose summary}
         {--controller= : Responsible data controller name}
         {--body= : Full approved consent wording}
-        {--language= : Language code (en, ta, kn, hi). New versions default to en}
+        {--language= : Language code (en, ta). New versions default to en}
         {--activate : Activate this version and deactivate earlier versions in its language}';
 
     protected $description = 'Create (and optionally activate) an immutable consent text version';
@@ -68,7 +70,7 @@ class CreateConsentText extends Command
         ];
 
         $validator = Validator::make($data, [
-            'language' => ['required', 'in:en,ta,kn,hi'],
+            'language' => ['required', Rule::in(array_keys(UdoLanguage::SELECTABLE))],
             'version' => ['required', 'string', 'max:64', 'unique:consent_texts,version'],
             'purpose' => ['required', 'string', 'max:500'],
             'controller_name' => ['required', 'string', 'max:150'],

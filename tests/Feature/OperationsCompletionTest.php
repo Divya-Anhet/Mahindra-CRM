@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Enums\TargetRuleGroup;
 use App\Models\AppSetting;
 use App\Models\AutoStand;
 use App\Models\Consent;
@@ -17,9 +18,11 @@ use App\Models\TestDriveSlot;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
 use App\Services\StaffAuthentication;
+use App\Services\TargetRules;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsAppReferralService;
 use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -79,15 +82,19 @@ class OperationsCompletionTest extends TestCase
         $this->get($firstLink.'0')->assertGone();
 
         $localized = ConsentText::create([
-            'version' => 'demo-kn-1', 'language' => 'kn', 'active' => true,
-            'purpose' => 'Demo only', 'controller_name' => 'Demo', 'body' => 'Synthetic Kannada consent notice',
+            'version' => 'demo-ta-1', 'language' => 'ta', 'active' => true,
+            'purpose' => 'Demo only', 'controller_name' => 'Demo', 'body' => 'Synthetic Tamil consent notice',
         ]);
-        $this->get($firstLink)->assertOk()->assertSee('Synthetic Kannada consent notice');
+        $this->get($firstLink)->assertOk()->assertSee('Synthetic Tamil consent notice');
         $payload = [
-            'name' => 'Referred Driver', 'language' => 'kn', 'wa_number' => '9333435004', 'consent' => 1,
+            'name' => 'Referred Driver', 'language' => 'ta', 'wa_number' => '9333435004', 'consent' => 1,
             'consent_text_id' => $localized->id, 'submission_key' => Str::uuid()->toString(),
         ];
         $this->post($firstLink, [...$payload, 'language' => 'xx'])->assertSessionHasErrors('language');
+        foreach (['hi', 'kn'] as $retiredLanguage) {
+            $this->postJson($firstLink, [...$payload, 'language' => $retiredLanguage])
+                ->assertUnprocessable()->assertJsonValidationErrors('language');
+        }
         $this->post($firstLink, [...$payload, 'consent' => 0])->assertSessionHasErrors('consent');
         $this->post($firstLink, [...$payload, 'wa_number' => '9333435002'])->assertConflict();
         $checkHeaders = ['X-UDO-Referral-Check' => '1'];
@@ -105,7 +112,7 @@ class OperationsCompletionTest extends TestCase
 
         $lead = Lead::where('wa_number', '+919333435004')->sole();
         $this->assertSame($first->id, $lead->referrer_lead_id);
-        $this->assertSame('kn', $lead->language);
+        $this->assertSame('ta', $lead->language);
         $this->assertSame($localized->id, $lead->latestConsent->consent_text_id);
         $this->assertSame('referral_form', $lead->latestConsent->channel);
         $this->assertSame($first->id, $lead->receivedReferral->referrer_lead_id);
@@ -252,7 +259,9 @@ class OperationsCompletionTest extends TestCase
 
     public function test_enabled_visit_observations_are_validated_and_retained(): void
     {
-        config(['udo.visit_observed_count_enabled' => true, 'udo.visit_gps_enabled' => true]);
+        config(['udo.visit_observed_count_enabled' => true]);
+        $admin = $this->staff(StaffRole::Admin, '+919333435039');
+        app(TargetRules::class)->save(TargetRuleGroup::Distances, ['visit_gps_enabled' => true], CarbonImmutable::today('Asia/Kolkata'), null, $admin);
         $seller = $this->staff(StaffRole::Salesperson, '+919333435040');
         $stand = AutoStand::create(['name' => 'Test stand', 'locality' => 'Central', 'auto_count' => 12, 'active' => true]);
         $url = '/api/v1/stands/'.$stand->id.'/visits';

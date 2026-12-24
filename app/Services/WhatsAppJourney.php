@@ -3,12 +3,15 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Lead;
 use App\Models\MessageLog;
+use App\Models\TestDrive;
 use App\Models\WhatsAppFollowUpTask;
 use App\Services\WhatsApp\PromptStillSending;
+use App\Support\UdoLanguage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
@@ -17,6 +20,8 @@ use Illuminate\Support\Facades\Schema;
 class WhatsAppJourney
 {
     private const RETRYABLE_FEEDBACK_ERRORS = ['130429', '131000', '131016', '131047', 'provider_failed'];
+
+    private const DEFAULT_CLOSING_TEXT = 'Thank you for contacting Mahindra. Please type Hi in the text box.';
 
     public function __construct(
         private readonly OutboundMessageService $outbound,
@@ -34,6 +39,54 @@ class WhatsAppJourney
         } else {
             $this->offerReferral($lead);
         }
+    }
+
+    /** Sent once, after the last automated message of a QR enquiry. */
+    public function sendClosingMessage(Lead $lead): void
+    {
+        DB::transaction(function () use ($lead): void {
+            $locked = Lead::lockForUpdate()->find($lead->id);
+            if ($locked === null || ! in_array($locked->source, ['qr', 'general_qr'], true)
+                || ! app(ChatbotFlowService::class)->whatsappEnabled()
+                || ! $this->isFinished($locked) || self::closingText($locked->language) === null
+                || $locked->messageLogs()->where('direction', 'out')->where('status', 'queued')
+                    ->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)->exists()) {
+                return;
+            }
+            $this->outbound->queueCustomerSession($locked, 'journey_closing', 'journey_closing:'.($this->activeRenewal($locked)?->id ?? 0));
+        }, 3);
+    }
+
+    /** Tamil uses the same closing message as English unless an admin saves custom wording in settings. */
+    public static function closingText(?string $language): ?string
+    {
+        return match (UdoLanguage::base($language)) {
+            'en' => self::DEFAULT_CLOSING_TEXT,
+            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : self::DEFAULT_CLOSING_TEXT,
+            default => null,
+        };
+    }
+
+    public function closingMessageSent(Lead $lead): bool
+    {
+        $key = 'journey_closing:'.($this->activeRenewal($lead)?->id ?? 0);
+
+        return $lead->messageLogs()->where('direction', 'out')->where('transition_key', $key)
+            ->whereIn('status', ['sent', 'delivered', 'read'])->exists();
+    }
+
+    private function isFinished(Lead $lead): bool
+    {
+        if ($this->decision($lead, 'finance_assistance') !== null
+            || $this->decision($lead, 'purchase_interest') === false
+            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false)) {
+            return true;
+        }
+
+        $financePrompt = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question');
+
+        return $financePrompt !== null
+            && in_array($financePrompt->status, ['sent', 'delivered', 'read'], true);
     }
 
     public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask
@@ -195,11 +248,17 @@ class WhatsAppJourney
             return false;
         }
 
+        $documentedJourney = config('udo.whatsapp_documented_journey');
+        $purchaseInterest = $documentedJourney ? $this->decision($lead, TemplateRegistry::PURCHASE_INTEREST) : null;
+        if ($purchaseInterest === false) {
+            return false;
+        }
+
         $purchase = $this->latestAttempt($lead, TemplateRegistry::PURCHASE_INTEREST);
         $testDrive = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_QUESTION);
         $purchaseIsNewer = $purchase !== null && ($testDrive === null || $purchase->id > $testDrive->id);
         // Preserve an active legacy question when the additional journey steps are enabled.
-        if (config('udo.whatsapp_documented_journey') && $this->decision($lead, 'purchase_interest') === null && ($purchaseIsNewer || $testDrive === null)) {
+        if ($documentedJourney && $purchaseInterest === null && ($purchaseIsNewer || $testDrive === null)) {
             if ($this->needsRetry($purchase)) {
                 $this->outbound->queueJourneyMessage($lead, TemplateRegistry::PURCHASE_INTEREST, retryAfter: $purchase);
             }
@@ -358,11 +417,10 @@ class WhatsAppJourney
             return 'ignored';
         }
 
-        $this->recordDecision($lead, $purpose, $reply[2] === 'yes');
-        if ($purpose === TemplateRegistry::PURCHASE_INTEREST) {
-            if ($reply[2] === 'yes') {
-                $this->outbound->queuePurchaseInterestAcknowledgement($lead);
-            }
+        $answer = $reply[2] === 'yes';
+        $this->recordDecision($lead, $purpose, $answer);
+        if ($purpose === TemplateRegistry::PURCHASE_INTEREST && $answer) {
+            $this->outbound->queuePurchaseInterestAcknowledgement($lead);
             $this->outbound->queueTestDriveQuestion($lead, "catalog_sent:{$lead->id}");
         }
 
@@ -372,25 +430,89 @@ class WhatsAppJourney
     public function feedback(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo, ?string $providerMessageId = null): ?string
     {
         if (! preg_match('/\Afeedback\s+([1-5])(?:\s+(.{1,1000}))?\z/isu', trim($message), $reply)) {
-            return null;
+            return $this->feedbackComment($lead, $message, $receivedAt, $replyTo);
         }
 
-        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
-        $request = $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK);
-        if ($consent === null || $request === null
-            || ! $this->belongsToActiveBookingConsent($lead, $request)
-            || ! $this->canAnswer($request, $receivedAt, $replyTo)
-            || $receivedAt->lt($consent->granted_at)) {
-            return 'ignored';
-        }
-        $drive = $lead->testDrives()->whereKey(data_get($request->payload_redacted, 'feedback_drive_id'))
-            ->where('attendance', 'attended')->lockForUpdate()->first();
+        $request = $replyTo === null ? $this->latestAttempt($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)
+            : $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)->where('provider_id', $replyTo)->first();
+        $drive = $this->feedbackDrive($lead, $request, $receivedAt, $replyTo);
         if ($drive === null || $drive->hasRecordedFeedback()) {
             return 'ignored';
         }
 
-        $rating = (int) $reply[1];
-        $text = isset($reply[2]) ? trim($reply[2]) : null;
+        return $this->recordFeedback($lead, $drive, (int) $reply[1], isset($reply[2]) ? trim($reply[2]) : null, $receivedAt, $providerMessageId);
+    }
+
+    public function feedbackSelection(Lead $lead, string $type, array $payload, ?CarbonImmutable $receivedAt, ?string $replyTo, string $providerMessageId): ?string
+    {
+        $opening = in_array($type, ['button', 'interactive'], true)
+            && preg_match('/\Afeedback_open:([1-9][0-9]{0,17})\z/', (string) ($payload['button_id'] ?? ''), $selection);
+        if (! $opening && ($type !== 'interactive'
+            || ! preg_match('/\Afeedback_rate:([1-9][0-9]{0,17}):([1-5])\z/', (string) ($payload['list_reply_id'] ?? ''), $selection))) {
+            return null;
+        }
+
+        $request = $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK)->whereKey($selection[1])->first();
+        $drive = $this->feedbackDrive($lead, $request, $receivedAt, $replyTo);
+        if ($request === null || $drive === null || $drive->hasRecordedFeedback()
+            || $request->message_type !== ($opening ? 'feedback_invitation' : 'session_list')) {
+            return 'ignored';
+        }
+
+        if ($opening) {
+            $menu = $this->outbound->queueFeedbackSession($lead, $drive, TemplateRegistry::TEST_DRIVE_FEEDBACK);
+
+            return $menu !== null ? 'test_drive_feedback_menu' : 'ignored';
+        }
+
+        $result = $this->recordFeedback($lead, $drive, (int) $selection[2], null, $receivedAt, $providerMessageId);
+        $this->outbound->queueFeedbackSession($lead, $drive, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS);
+
+        return $result;
+    }
+
+    private function feedbackDrive(Lead $lead, ?MessageLog $request, ?CarbonImmutable $receivedAt, ?string $replyTo): ?TestDrive
+    {
+        $consent = $lead->consents()->whereNull('withdrawn_at')->latest('id')->first();
+        if ($consent === null || $request === null
+            || ! $this->belongsToActiveBookingConsent($lead, $request)
+            || ! $this->canAnswer($request, $receivedAt, $replyTo)
+            || $receivedAt->lt($consent->granted_at)) {
+            return null;
+        }
+
+        return $lead->testDrives()->whereKey(data_get($request->payload_redacted, 'feedback_drive_id'))
+            ->where('attendance', 'attended')->lockForUpdate()->first();
+    }
+
+    private function feedbackComment(Lead $lead, string $message, ?CarbonImmutable $receivedAt, ?string $replyTo): ?string
+    {
+        if ($replyTo === null) {
+            return null;
+        }
+        $prompt = $this->attempts($lead, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS)->where('provider_id', $replyTo)->first();
+        if ($prompt === null) {
+            return null;
+        }
+
+        $drive = $this->feedbackDrive($lead, $prompt, $receivedAt, $replyTo);
+        $comment = trim($message);
+        if ($drive === null || $drive->feedback_rating === null || $drive->feedback_text !== null
+            || $comment === '' || mb_strlen($comment) > 1000) {
+            return 'ignored';
+        }
+
+        $drive->forceFill(['feedback_text' => $comment])->save();
+        AuditLog::record(null, $drive, ['has_feedback' => false], ['has_feedback' => true], action: 'test_drive.feedback_comment');
+        if (app(TestDriveFeedback::class)->isNegative($comment)) {
+            $this->notifications->lowTestDriveRating($lead, $drive, false);
+        }
+
+        return 'test_drive_feedback_comment_recorded';
+    }
+
+    private function recordFeedback(Lead $lead, TestDrive $drive, int $rating, ?string $text, CarbonImmutable $receivedAt, ?string $providerMessageId): string
+    {
         $text = $text === '' ? null : $text;
         $submittedAt = $receivedAt->utc();
         $before = $drive->only(['feedback_rating']);

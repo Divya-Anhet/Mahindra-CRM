@@ -12,7 +12,9 @@ use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\WhatsAppFollowUpTask;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class FollowUpTasks
@@ -92,6 +94,53 @@ class FollowUpTasks
                 $this->notifications->followUp($task, $task->salesperson_id, 'task_assigned', 'New follow-up task assigned');
             }
         }, 3);
+    }
+
+    /** A customer who asks again while a request is open keeps the same task. */
+    public function requestFromCustomer(Lead $lead, ?User $fallbackAssignee = null): ?FollowUpTask
+    {
+        return DB::transaction(function () use ($lead, $fallbackAssignee): ?FollowUpTask {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            if ($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost) {
+                return null;
+            }
+
+            $assignee = $this->resolveCustomerRequestAssignee($locked, $fallbackAssignee);
+            if ($assignee === null) {
+                return null;
+            }
+            $open = $locked->followUpTasks()->open()->where('automation_key', 'like', 'customer_request:%')->first();
+            if ($open !== null) {
+                return $open;
+            }
+
+            $minutes = app(TargetRules::class)->value('follow_up_due_minutes');
+            $task = $locked->followUpTasks()->create([
+                'automation_key' => 'customer_request:'.Str::ulid(),
+                'salesperson_id' => $assignee->id,
+                'manager_id' => $this->resolveManagerId($assignee),
+                'subject' => 'Customer asked for a follow-up',
+                'status' => 'pending',
+                'due_at' => $minutes === null
+                    ? CarbonImmutable::now((string) config('udo.display_timezone', 'Asia/Kolkata'))->endOfDay()->utc()
+                    : now('UTC')->addMinutes((int) $minutes),
+            ]);
+            AuditLog::record(null, $task, null, $this->state($task), action: 'follow_up.customer_requested');
+
+            return $task;
+        }, 3);
+    }
+
+    private function resolveCustomerRequestAssignee(Lead $lead, ?User $fallbackAssignee): ?User
+    {
+        $activeSalesperson = fn (?int $id): ?User => $id === null
+            ? null
+            : User::where('active', true)->where('role', StaffRole::Salesperson)->find($id);
+
+        return $activeSalesperson($lead->customer()->whereNull('anonymized_at')->value('salesperson_id'))
+            ?? $activeSalesperson($lead->salesperson_id)
+            ?? ($fallbackAssignee !== null ? $activeSalesperson($fallbackAssignee->id) : null)
+            ?? app(ChatbotFlowService::class)->salesAssignee();
     }
 
     public function linkWhatsAppTask(WhatsAppFollowUpTask $entry, Lead $lead, ?TestDrive $drive = null): ?FollowUpTask
@@ -217,12 +266,7 @@ class FollowUpTasks
         if ($task->escalated_at !== null) {
             return true;
         }
-        $managerId = $task->whatsapp_follow_up_task_id !== null
-            ? $this->resolveManagerId($task->lead->salesperson)
-            : ($task->manager_id ?? $this->resolveManagerId($task->salesperson));
-        $manager = $managerId === null ? null : User::where('active', true)
-            ->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
-            ->find($managerId);
+        $manager = $this->escalationRecipients(new Collection([$task]))[$task->id] ?? null;
         if ($manager === null) {
             return false;
         }
@@ -236,6 +280,38 @@ class FollowUpTasks
         AuditLog::record($actor, $task, null, $this->state($task), action: 'follow_up.escalated');
 
         return true;
+    }
+
+    /**
+     * @param  Collection<int, FollowUpTask>  $tasks
+     * @return array<int, User|null>
+     */
+    public function escalationRecipients(Collection $tasks): array
+    {
+        $eligibleTasks = $tasks->whereNull('escalated_at');
+        if ($eligibleTasks->isEmpty()) {
+            return [];
+        }
+
+        $eligibleTasks->loadMissing(['salesperson', 'lead.salesperson']);
+        $fallbackId = (int) config('udo.follow_up_automation.manager_id');
+        $explicitIds = $eligibleTasks->mapWithKeys(fn (FollowUpTask $task) => [
+            $task->id => $task->whatsapp_follow_up_task_id === null ? $task->manager_id : null,
+        ]);
+        $assignedIds = $eligibleTasks->mapWithKeys(fn (FollowUpTask $task) => [
+            $task->id => ($task->whatsapp_follow_up_task_id === null ? $task->salesperson : $task->lead->salesperson)?->manager_id,
+        ]);
+        $ids = collect([$fallbackId])->merge($explicitIds->values())->merge($assignedIds->values())->filter()->unique();
+        $managers = User::where('active', true)->whereIn('role', [StaffRole::Manager, StaffRole::Admin])
+            ->whereKey($ids->all())->get(['id', 'name'])->keyBy('id');
+
+        return $eligibleTasks->mapWithKeys(function (FollowUpTask $task) use ($explicitIds, $assignedIds, $managers, $fallbackId): array {
+            $manager = $managers->get($explicitIds[$task->id])
+                ?? $managers->get($assignedIds[$task->id])
+                ?? $managers->get($fallbackId);
+
+            return [$task->id => $manager];
+        })->all();
     }
 
     private function resolveManagerId(?User $salesperson): ?int

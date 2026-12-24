@@ -4,11 +4,13 @@ namespace App\Services;
 
 use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Models\AuditLog;
 use App\Models\AutoStand;
 use App\Models\Consent;
 use App\Models\ConsentText;
+use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\QrCode;
 use App\Models\Suppression;
@@ -37,7 +39,7 @@ class LeadCaptureService
     {
         $active = ConsentText::where('active', true)->latest('id')->get()->toBase()->unique('language')->keyBy('language');
 
-        return $active->only(array_keys(UdoLanguage::NAMES))
+        return $active->only(array_keys(UdoLanguage::SELECTABLE))
             ->map(fn (ConsentText $notice) => $notice->only(['id', 'version', 'language', 'controller_name', 'purpose', 'body']))
             ->all();
     }
@@ -193,12 +195,31 @@ class LeadCaptureService
 
     public function captureWebsiteEnquiry(User $assignee, array $input): Lead
     {
-        return $this->capturePhoneEnquiry($assignee, $input, 'website');
+        $resolved = $this->customerSalespersonForNumber($input['wa_number'] ?? null) ?? $assignee;
+
+        return $this->capturePhoneEnquiry($resolved, $input, 'website');
+    }
+
+    private function customerSalespersonForNumber(?string $rawNumber): ?User
+    {
+        $number = MobileNumber::normalizeDriver($rawNumber);
+        if ($number === null) {
+            return null;
+        }
+
+        $customer = Customer::where('mobile', $number)->whereNull('anonymized_at')->first();
+        if ($customer?->salesperson_id === null) {
+            return null;
+        }
+
+        return User::where('active', true)->where('role', StaffRole::Salesperson)->find($customer->salesperson_id);
     }
 
     public function captureChatSalesEnquiry(User $assignee, array $input): Lead
     {
-        return $this->capturePhoneEnquiry($assignee, $input, 'whatsapp');
+        $resolved = $this->customerSalespersonForNumber($input['wa_number'] ?? null) ?? $assignee;
+
+        return $this->capturePhoneEnquiry($resolved, $input, 'whatsapp');
     }
 
     private function capturePhoneEnquiry(User $assignee, array $input, string $source, ?User $actor = null): Lead
@@ -236,6 +257,9 @@ class LeadCaptureService
             ], action: 'lead.captured');
             app(OperationsNotifications::class)->leadCaptured($lead);
             app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
+            if (in_array($source, ['website', 'whatsapp'], true) && ! $lead->followUpTasks()->exists()) {
+                app(FollowUpTasks::class)->requestFromCustomer($lead);
+            }
             if ($lead->exchange_follow_up) {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Exchange);
             }
@@ -259,6 +283,11 @@ class LeadCaptureService
             abort_unless(in_array($locked->source, ['manual', 'website'], true)
                 && ($locked->salesperson_id === $actor->id || $actor->can('view-all-leads-reports')), 404);
             abort_if($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost, 409);
+            $language = $input['language'] ?? $locked->language;
+            // Installed app versions resend the saved language on every edit.
+            if ($language !== $locked->language && ! isset(UdoLanguage::SELECTABLE[$language])) {
+                throw ValidationException::withMessages(['language' => 'Select English or Tamil.']);
+            }
             $audit = ['language', 'stand_id', 'phone_follow_up_status', 'exchange_follow_up'];
             $before = $locked->only($audit);
             if (is_array($input['driver_vehicle_details'] ?? null)) {

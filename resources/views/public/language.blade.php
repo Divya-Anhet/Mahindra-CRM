@@ -4,7 +4,7 @@
 <div class="field">
     <label for="driver-language">Language</label>
     <select name="language" id="driver-language" aria-describedby="language-note">
-        @foreach(\App\Support\UdoLanguage::NAMES as $code => $nativeName)
+        @foreach(\App\Support\UdoLanguage::SELECTABLE as $code => $nativeName)
             <option lang="{{ $code }}" value="{{ $code }}" @selected($code !== 'en' && $selectedLanguage === $code)>{{ $nativeName }}</option>
         @endforeach
     </select>

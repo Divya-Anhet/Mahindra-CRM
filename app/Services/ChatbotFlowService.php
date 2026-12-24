@@ -6,6 +6,7 @@ use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\ChatbotDelivery;
+use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\StaffNotification;
 use App\Models\Suppression;
@@ -102,6 +103,16 @@ class ChatbotFlowService
 
     public function salesRecipient(Lead $lead): ?User
     {
+        $customerOwnerId = Customer::where('lead_id', $lead->id)
+            ->whereNull('anonymized_at')
+            ->value('salesperson_id');
+        if ($customerOwnerId !== null) {
+            $owner = User::where('active', true)->where('role', StaffRole::Salesperson)->find($customerOwnerId);
+            if ($owner !== null) {
+                return $owner;
+            }
+        }
+
         return $lead->salesperson()->where('active', true)->where('role', StaffRole::Salesperson)->first()
             ?? $this->salesAssignee();
     }
@@ -178,8 +189,34 @@ class ChatbotFlowService
      */
     public function captureWebsiteSalesEnquiry(array $input): array
     {
-        $assignee = $this->salesAssignee();
-        abort_if($assignee === null, 503, 'Sales enquiries are temporarily unavailable.');
+        $fallbackAssignee = $this->salesAssignee();
+        abort_if($fallbackAssignee === null, 503, 'Sales enquiries are temporarily unavailable.');
+
+        $number = MobileNumber::normalizeDriver($input['wa_number'] ?? null);
+        if ($number !== null) {
+            if (Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()) {
+                return ['outcome' => 'acknowledged', 'lead_id' => null];
+            }
+
+            $existingLead = Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
+            if ($existingLead !== null) {
+                $recipient = $this->salesRecipient($existingLead);
+                app(FollowUpTasks::class)->requestFromCustomer($existingLead, $recipient);
+
+                return ['outcome' => 'acknowledged', 'lead_id' => null];
+            }
+        }
+
+        $assignee = $fallbackAssignee;
+        if ($number !== null) {
+            $customerOwnerId = Customer::where('mobile', $number)->whereNull('anonymized_at')->value('salesperson_id');
+            if ($customerOwnerId !== null) {
+                $customerOwner = User::where('active', true)->where('role', StaffRole::Salesperson)->find($customerOwnerId);
+                if ($customerOwner !== null) {
+                    $assignee = $customerOwner;
+                }
+            }
+        }
 
         try {
             $lead = $this->capture->captureWebsiteEnquiry($assignee, $input);

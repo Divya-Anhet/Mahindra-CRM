@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
@@ -316,6 +317,37 @@ class ManagerRoleTest extends TestCase
         $this->assertSame('completed', $entry->fresh()->status);
     }
 
+    public function test_follow_up_escalation_uses_the_active_manager_after_the_assigned_manager_is_deactivated(): void
+    {
+        $this->freezeTime();
+        $formerManager = $this->staff(StaffRole::Manager, '9876570219', 'Former escalation manager');
+        $manager = $this->staff(StaffRole::Manager, '9876570220', 'Active team manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570221', 'Escalation Sales', $manager->id);
+        $lead = $this->lead($seller, '9876570222', 'Escalation customer');
+        $task = $lead->followUpTasks()->create([
+            'salesperson_id' => $seller->id,
+            'manager_id' => $formerManager->id,
+            'subject' => 'Pending test-drive follow-up',
+            'status' => 'pending',
+            'due_at' => now('UTC')->subDays(3),
+        ]);
+        $formerManager->update(['active' => false]);
+
+        $this->actingAs($seller, 'sanctum')->getJson('/api/v1/tasks?status=open')
+            ->assertOk()->assertJsonPath('data.0.can_escalate', true);
+
+        $followUps = app(FollowUpTasks::class);
+        $followUps->sendDueAlerts(1440, 2880);
+        $followUps->sendDueAlerts(1440, 2880);
+        $task->refresh();
+
+        $this->assertSame($manager->id, $task->manager_id);
+        $this->assertSame('d2', $task->escalation_trigger);
+        $this->assertSame([$manager->id], StaffNotification::where('type', 'task_escalated')->pluck('user_id')->all());
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'd2']))
+            ->assertOk()->assertSee('Pending test-drive follow-up');
+    }
+
     public function test_test_drive_drilldown_filters_event_date_and_preserves_manager_scope(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-17 12:00', 'Asia/Kolkata'));
@@ -398,6 +430,66 @@ class ManagerRoleTest extends TestCase
             ->assertOk()->assertViewHas('drives', fn ($results) => $results->pluck('id')->all() === [$matching->id]);
         $this->get(route('admin.test-drives.index', $scope + ['filter' => 'scheduled', 'booked_date' => '2026-12-12']))
             ->assertOk()->assertViewHas('drives', fn ($results) => $results->total() === 0);
+    }
+
+    public function test_task_summary_counts_every_matching_page_and_respects_the_manager_team(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '9876570021', 'Summary manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570022', 'Summary seller', $manager->id);
+        $other = $this->staff(StaffRole::Salesperson, '9876570023', 'Other seller');
+        $lead = $this->lead($seller, '9876570024', 'Summary lead');
+        $otherLead = $this->lead($other, '9876570025', 'Other lead');
+        $due = now('UTC')->subDay();
+        foreach (range(1, 21) as $number) {
+            FollowUpTask::create(['lead_id' => $lead->id, 'salesperson_id' => $seller->id, 'subject' => "Pending $number", 'due_at' => $due, 'status' => 'pending']);
+        }
+        FollowUpTask::create(['lead_id' => $lead->id, 'salesperson_id' => $seller->id, 'subject' => 'Completed', 'due_at' => $due, 'status' => 'completed']);
+        FollowUpTask::create(['lead_id' => $otherLead->id, 'salesperson_id' => $other->id, 'subject' => 'Out of scope', 'due_at' => $due, 'status' => 'pending']);
+
+        $this->actingAs($manager, 'web');
+        foreach ([1, 2] as $page) {
+            $this->get(route('admin.tasks.index', ['page' => $page]))->assertOk()
+                ->assertViewHas('taskSummary', ['pending' => 21, 'delayed' => 0, 'completed' => 1, 'escalated' => 0]);
+        }
+        $this->get(route('admin.tasks.index', ['status' => 'overdue']))->assertOk()
+            ->assertViewHas('taskSummary', ['pending' => 21, 'delayed' => 0, 'completed' => 0, 'escalated' => 0]);
+    }
+
+    public function test_web_assigned_task_exposes_its_resolved_manager_and_can_be_completed_from_the_api(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876570021', 'Task admin');
+        $manager = $this->staff(StaffRole::Manager, '9876570022', 'Task manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570023', 'Task seller', $manager->id);
+        $lead = $this->lead($seller, '9876570024', 'Task lead');
+
+        $this->actingAs($admin, 'web')->post(route('admin.leads.tasks.store', $lead), [
+            'subject' => 'Call driver', 'due_at' => now('Asia/Kolkata')->format('Y-m-d\TH:i'),
+        ])->assertRedirect(route('admin.tasks.index'));
+        $task = FollowUpTask::where('lead_id', $lead->id)->sole();
+        $this->assertNull($task->manager_id);
+        $this->get(route('admin.tasks.index'))->assertOk()->assertSeeText('Escalate to Task manager');
+
+        Sanctum::actingAs($seller);
+        $this->getJson('/api/v1/tasks?status=today')->assertOk()
+            ->assertJsonPath('data.0.can_escalate', true)->assertJsonPath('data.0.manager_id', null);
+        $this->patchJson("/api/v1/tasks/{$task->id}", [
+            'status' => 'delayed', 'remarks' => 'Waiting for driver.', 'escalate' => true,
+        ])->assertOk()->assertJsonPath('data.manager_id', $manager->id);
+        $this->assertDatabaseHas('staff_notifications', ['user_id' => $manager->id, 'type' => 'task_escalated', 'lead_id' => $lead->id]);
+        $this->getJson('/api/v1/tasks?status=escalated')->assertOk()->assertJsonPath('data.0.can_escalate', false);
+        $this->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed', 'remarks' => 'Driver reached.'])
+            ->assertOk()->assertJsonPath('data.status', 'completed');
+
+        $this->getJson('/api/v1/tasks?status=escalated')->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $task->id)
+            ->assertJsonPath('data.0.status', 'completed')
+            ->assertJsonPath('data.0.can_escalate', false);
+        $this->getJson('/api/v1/tasks?status=open')->assertOk()->assertJsonPath('meta.total', 0);
+
+        $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'escalated']))
+            ->assertOk()->assertSeeText('Driver reached.')
+            ->assertViewHas('taskSummary', ['pending' => 0, 'delayed' => 0, 'completed' => 1, 'escalated' => 1]);
     }
 
     public function test_d1_notifies_salesperson_and_d2_escalates_to_assigned_manager_with_audit_history(): void
@@ -542,7 +634,8 @@ class ManagerRoleTest extends TestCase
             $dashboard = $this->actingAs($viewer, 'web')->get(route('dashboard', $scope + ['range' => 'today']))->assertOk();
             $drilldown = $dashboard->viewData('leadDrilldownFilters');
             $this->assertSame(now('Asia/Kolkata')->toDateString(), $drilldown['from']);
-            $this->assertEquals($scope, array_diff_key($drilldown, ['from' => null]));
+            $this->assertSame($drilldown['from'], $drilldown['to']);
+            $this->assertEquals($scope, array_diff_key($drilldown, ['from' => null, 'to' => null]));
             foreach ([
                 'vehicle_bookings' => 'vehicle_bookings', 'retail_conversions' => 'purchased_count',
                 'referral_leads' => 'total_referrals', 'referral_conversions' => 'referral_conversions',
@@ -554,6 +647,199 @@ class ManagerRoleTest extends TestCase
                 $this->assertSame([$retail->id], $rows->pluck('id')->all());
             }
         }
+    }
+
+    public function test_dashboard_counts_a_vehicle_booking_on_its_recorded_transition_date(): void
+    {
+        $enquiryDay = CarbonImmutable::parse('2026-12-01 12:00', 'Asia/Kolkata')->utc();
+        $bookingDay = CarbonImmutable::parse('2026-12-05 00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($enquiryDay);
+        $admin = $this->staff(StaffRole::Admin, '9876570200', 'Bookings Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570201', 'Bookings Sales');
+        $lead = $this->lead($seller, '9876570202', 'Booked after enquiry');
+        $legacy = $this->lead($seller, '9876570203', 'Booking without dated history');
+        $legacy->update(['classification' => LeadClassification::Booked]);
+
+        $this->travelTo($bookingDay);
+        $lead->update(['classification' => LeadClassification::Booked]);
+        AuditLog::record($admin, $lead, ['classification' => 'E'], ['classification' => 'B'], action: 'lead.classification');
+
+        $this->actingAs($admin, 'web');
+        foreach (['2026-12-01' => [], '2026-12-05' => [$lead->id]] as $date => $ids) {
+            $this->get(route('admin.leads.index', [
+                'dashboard_metric' => 'vehicle_bookings', 'from' => $date, 'to' => $date,
+            ]))->assertOk()->assertViewHas('leads', fn ($rows) => $rows->pluck('id')->all() === $ids);
+        }
+
+        $today = $this->get(route('dashboard', ['range' => 'today']))->assertOk();
+        $this->assertSame(1, $today->viewData('stats')['vehicle_bookings']);
+        $all = $this->get(route('dashboard', ['range' => 'all']))->assertOk();
+        $this->assertSame(2, $all->viewData('stats')['vehicle_bookings']);
+    }
+
+    public function test_dashboard_trend_follows_the_selected_india_date_range(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 00:01', 'Asia/Kolkata')->utc());
+        $admin = $this->staff(StaffRole::Admin, '9876570204', 'Trend Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570205', 'Trend Sales');
+        $this->lead($seller, '9876570206', 'Older enquiry')->forceFill([
+            'created_at' => CarbonImmutable::parse('2026-10-01 00:00', 'Asia/Kolkata')->utc(),
+        ])->save();
+        $this->lead($seller, '9876570207', 'Previous India day')->forceFill([
+            'created_at' => now('UTC')->subMinutes(2),
+        ])->save();
+        $lead = $this->lead($seller, '9876570208', 'Current India day');
+        $lead->testDrives()->create(['booked_at' => now('UTC')]);
+
+        $this->actingAs($admin, 'web');
+        foreach ([
+            'today' => ['20 Dec', 1, 1],
+            '7d' => ['14 Dec', 7, 2],
+            '30d' => ['21 Nov', 30, 2],
+            'all' => ['Oct 2026', 3, 3],
+        ] as $range => [$firstLabel, $points, $enquiries]) {
+            $response = $this->get(route('dashboard', ['range' => $range, 'salesperson_id' => $seller->id]))->assertOk();
+            $series = collect($response->viewData('trendSeries'));
+            $this->assertCount($points, $series);
+            $this->assertSame($firstLabel, $series->first()['label']);
+            $this->assertSame($enquiries, $series->sum('leads'));
+            $this->assertSame($response->viewData('stats')['total_leads'], $series->sum('leads'));
+            $this->assertSame(1, $series->sum('drives'));
+            $this->assertSame($response->viewData('stats')['test_drives_booked'], $series->sum('drives'));
+        }
+    }
+
+    public function test_dashboard_salesperson_counts_actual_test_drive_bookings_and_separates_requests(): void
+    {
+        $now = CarbonImmutable::parse('2026-12-20 00:01', 'Asia/Kolkata')->utc();
+        $this->travelTo($now);
+        $manager = $this->staff(StaffRole::Manager, '9876570209', 'Performance Manager');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570210', 'Team Performance Sales', $manager->id);
+        $outside = $this->staff(StaffRole::Salesperson, '9876570211', 'Outside Performance Sales');
+        $older = $this->lead($seller, '9876570212', 'Older enquiry booked today');
+        $older->forceFill(['status' => LeadStatus::TestDriveScheduled, 'created_at' => $now->subWeek()])->save();
+        $showroom = Showroom::create(['name' => 'Performance Showroom', 'address' => 'Test address', 'active' => true]);
+        $slot = ['showroom_id' => $showroom->id, 'date' => '2026-12-22', 'time_slot' => '11:00'];
+        $older->testDrives()->create($slot + ['booked_at' => $now->subMinutes(2), 'attendance' => 'no_show']);
+        $older->testDrives()->create($slot + ['booked_at' => $now]);
+        $request = $this->lead($seller, '9876570213', 'Unscheduled request');
+        $request->update(['status' => LeadStatus::TestDriveRequested]);
+        $request->testDrives()->create(['booked_at' => $now]);
+        $purchased = $this->lead($seller, '9876570214', 'Purchased without a drive');
+        $purchased->update(['status' => LeadStatus::Purchased]);
+        $outsideLead = $this->lead($outside, '9876570215', 'Outside team appointment');
+        $outsideLead->testDrives()->create($slot + ['booked_at' => $now]);
+
+        $this->actingAs($manager, 'web');
+        $today = $this->get(route('dashboard', [
+            'range' => 'today', 'stand_id' => $older->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'E',
+        ]))->assertOk();
+        $this->assertSame([$seller->id => 1], $today->viewData('topSalespeople')->pluck('booked_count', 'id')->all());
+        $this->assertSame(2, $today->viewData('stats')['total_leads']);
+        $todaySlices = collect($today->viewData('statusSlices'))->pluck('count', 'label');
+        $this->assertSame(1, $todaySlices['Test Drive Requested']);
+        $this->assertSame(0, $todaySlices['Test Drive Booked']);
+        $analyticsUrl = route('admin.analytics', [
+            'from' => '2026-12-20', 'to' => '2026-12-20', 'stand_id' => $older->stand_id,
+            'salesperson_id' => $seller->id, 'classification' => 'E',
+        ]);
+        $today->assertSee($analyticsUrl.'#salesperson-performance');
+        $analytics = $this->get($analyticsUrl)->assertOk();
+        $this->assertSame([$seller->id => 1], $analytics->viewData('people')->pluck('booked_count', 'id')->all());
+        $this->assertSame(1, $analytics->viewData('standPerformance')->first()->booked_count);
+
+        $all = $this->get(route('dashboard', ['range' => 'all']))->assertOk();
+        $this->assertSame(2, $all->viewData('topSalespeople')->first()->booked_count);
+        $analytics = $this->get(route('admin.analytics'))->assertOk();
+        $this->assertSame(2, $analytics->viewData('people')->first()->booked_count);
+        $this->assertSame(2, $analytics->viewData('standPerformance')->first()->booked_count);
+        $allSlices = collect($all->viewData('statusSlices'))->pluck('count', 'label');
+        $this->assertSame(1, $allSlices['Test Drive Booked']);
+        $this->assertSame($all->viewData('stats')['total_leads'], $allSlices->sum());
+    }
+
+    public function test_today_pending_tasks_and_escalation_drilldowns_share_the_ist_date_range(): void
+    {
+        $start = CarbonImmutable::parse('2026-12-20 00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($start->addHour());
+        $admin = $this->staff(StaffRole::Admin, '9876570216', 'Task Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570217', 'Task Sales');
+        $lead = $this->lead($seller, '9876570218', 'Tasks in the date range');
+
+        foreach ([
+            'Before today' => $start->subSecond(),
+            'First second today' => $start,
+            'Last second today' => $start->addDay()->subSecond(),
+            'First second tomorrow' => $start->addDay(),
+        ] as $subject => $dueAt) {
+            FollowUpTask::create([
+                'lead_id' => $lead->id, 'salesperson_id' => $seller->id,
+                'subject' => $subject, 'status' => 'pending', 'due_at' => $dueAt,
+                'reminded_at' => $start, 'escalated_at' => $start, 'escalation_trigger' => 'd2',
+            ]);
+        }
+        FollowUpTask::create([
+            'lead_id' => $lead->id, 'salesperson_id' => $seller->id,
+            'subject' => 'Unscheduled today', 'status' => 'delayed',
+        ]);
+        $lead->whatsappFollowUpTasks()->create(['assigned_staff_id' => $seller->id, 'purpose' => 'purchase_interest']);
+        $lead->whatsappFollowUpTasks()->create(['assigned_staff_id' => $seller->id, 'purpose' => 'finance_assistance'])
+            ->forceFill(['created_at' => $start->addDay()])->save();
+
+        $filters = ['salesperson_id' => $seller->id, 'stand_id' => $lead->stand_id];
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', ['range' => 'today', ...$filters]))->assertOk();
+        foreach (['open' => ['pending_tasks', 4], 'd1' => ['d1_tasks', 2], 'd2' => ['d2_tasks', 2]] as $status => [$metric, $expected]) {
+            $this->assertSame($expected, $dashboard->viewData('stats')[$metric]);
+            $url = route('admin.tasks.index', ['status' => $status, ...$dashboard->viewData('leadDrilldownFilters')]);
+            $dashboard->assertSee($url);
+            $page = $this->get($url)->assertOk()
+                ->assertSee('First second today')->assertSee('Last second today')
+                ->assertDontSee('Before today')->assertDontSee('First second tomorrow');
+            $this->assertSame($expected, $page->viewData('tasks')->total() + $page->viewData('whatsappTasks')->total());
+        }
+        $this->get(route('admin.tasks.index', ['status' => 'open', 'from' => '2026-12-20', 'to' => '2026-12-20', ...$filters]))
+            ->assertOk()->assertSee('Unscheduled today');
+        $this->get(route('admin.tasks.index', ['status' => 'open', 'from' => '2026-12-21', ...$filters]))
+            ->assertOk()->assertSee('First second tomorrow');
+        foreach (['7d' => 5, '30d' => 5, 'all' => 7] as $range => $expected) {
+            $this->get(route('dashboard', ['range' => $range, ...$filters]))->assertOk()
+                ->assertViewHas('stats', fn (array $stats) => $stats['pending_tasks'] === $expected);
+        }
+    }
+
+    public function test_retail_conversion_reports_use_purchase_verification_date_in_india_time(): void
+    {
+        $startOfDay = CarbonImmutable::parse('2026-12-20 00:00:00', 'Asia/Kolkata')->utc();
+        $this->travelTo($startOfDay->addHour());
+        $admin = $this->staff(StaffRole::Admin, '9876570180', 'Retail Admin');
+        $seller = $this->staff(StaffRole::Salesperson, '9876570181', 'Retail Sales');
+        $convertedToday = $this->lead($seller, '9876570182', 'Converted today');
+        $convertedYesterday = $this->lead($seller, '9876570183', 'Converted yesterday');
+        $classificationOnly = $this->lead($seller, '9876570184', 'Retail classification only');
+        $classificationOnly->update(['classification' => LeadClassification::Retail]);
+
+        foreach ([[$convertedToday, $startOfDay], [$convertedYesterday, $startOfDay->subSecond()]] as [$lead, $verifiedAt]) {
+            $lead->forceFill([
+                'status' => LeadStatus::Purchased,
+                'classification' => LeadClassification::Retail,
+                'created_at' => $startOfDay->subMonth(),
+            ])->save();
+            Purchase::create(['lead_id' => $lead->id, 'verified_by' => $admin->id, 'verified_at' => $verifiedAt]);
+        }
+
+        $scope = ['stand_id' => $convertedToday->stand_id, 'salesperson_id' => $seller->id, 'classification' => 'R'];
+        $dashboard = $this->actingAs($admin, 'web')->get(route('dashboard', $scope + ['range' => 'today']))->assertOk();
+        $this->assertSame(1, $dashboard->viewData('stats')['purchased_count']);
+        $this->assertSame(1, $dashboard->viewData('stats')['total_leads']);
+
+        $drilldown = route('admin.leads.index', ['dashboard_metric' => 'retail_conversions', 'from' => '2026-12-20', 'to' => '2026-12-20', ...$scope]);
+        $dashboard->assertSee($drilldown);
+        $this->get($drilldown)->assertOk()
+            ->assertViewHas('leads', fn ($leads) => $leads->pluck('id')->all() === [$convertedToday->id]);
+
+        $analytics = $this->get(route('admin.analytics', $scope + ['from' => '2026-12-20', 'to' => '2026-12-20']))->assertOk();
+        $this->assertSame(1, $analytics->viewData('people')->first()->purchased_count);
+        $this->assertSame(1, $analytics->viewData('standPerformance')->first()->purchased_count);
     }
 
     public function test_todays_leads_drilldown_preserves_all_filters_and_uses_india_midnight(): void

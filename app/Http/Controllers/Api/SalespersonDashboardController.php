@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AutoStand;
 use App\Models\Lead;
+use App\Services\FieldCoverage;
 use App\Support\LeadIntakeFields;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -12,7 +13,7 @@ use Illuminate\Http\Request;
 
 class SalespersonDashboardController extends Controller
 {
-    public function __invoke(Request $request): JsonResponse
+    public function __invoke(Request $request, FieldCoverage $coverage): JsonResponse
     {
         $validated = $request->validate([
             'stand_id' => ['nullable', 'integer', 'exists:auto_stands,id'],
@@ -50,6 +51,7 @@ class SalespersonDashboardController extends Controller
                 'today_test_drives' => $todayTestDrives,
                 'upcoming_test_drives' => $upcomingTestDrives,
                 'total_referrals' => $totalReferrals,
+                'field_coverage' => $coverage->for(collect([$user]), $nowLocal->startOfDay())[$user->id],
                 'today_label' => 'Today, '.$nowLocal->format('d M Y'),
                 'updated_at_ist' => $nowLocal->format('h:i A'),
                 'stands' => $stands,

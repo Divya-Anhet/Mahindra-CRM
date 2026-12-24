@@ -74,7 +74,7 @@ class LeadStateMachine
             }
             if ($locked->isDirty('classification')) {
                 AuditLog::record($actor, $locked, ['classification' => $classification->value],
-                    ['classification' => $locked->classification->value], action: 'lead.classification');
+                    ['classification' => $locked->classification->value, 'salesperson_id' => $locked->salesperson_id], action: 'lead.classification');
             }
             $locked->last_activity_at = $now;
             $locked->save();

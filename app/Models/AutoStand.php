@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\TargetRules;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -28,6 +29,14 @@ class AutoStand extends Model
             return $query->whereRaw('1 = 0');
         }
 
+        if (self::countsCustomers()) {
+            return match ($category) {
+                'weak' => $query->has('customers', '<=', $thresholds->weak_max),
+                'hot' => $query->has('customers', '>=', $thresholds->hot_min),
+                'warm' => $query->has('customers', '>', $thresholds->weak_max)->has('customers', '<=', $thresholds->warm_max),
+            };
+        }
+
         return match ($category) {
             'weak' => $query->where('auto_count', '<=', $thresholds->weak_max),
             'hot' => $query->where('auto_count', '>=', $thresholds->hot_min),
@@ -37,7 +46,23 @@ class AutoStand extends Model
 
     public function category(?StandThreshold $thresholds): ?string
     {
-        return $thresholds?->categoryFor($this->auto_count);
+        return $thresholds?->categoryFor(self::countsCustomers() ? $this->customerCount() : $this->auto_count);
+    }
+
+    /** Targets & rules decides whether stands are categorised by autos or by customers. */
+    public static function countsCustomers(): bool
+    {
+        return app(TargetRules::class)->value('stand_count_basis') === 'customers';
+    }
+
+    public function customerCount(): int
+    {
+        return (int) ($this->customers_count ?? $this->customers()->count());
+    }
+
+    public function customers(): HasMany
+    {
+        return $this->hasMany(Customer::class, 'stand_id')->whereNull('customers.anonymized_at');
     }
 
     public function visits(): HasMany

@@ -105,16 +105,27 @@ class TestDriveService
         ?int $availableSlotId = null,
         ?int $assignedStaffId = null,
         bool $assignStaff = false,
+        bool $keepCurrentSlot = false,
     ): TestDrive {
         if (! $showroom->active) {
             throw ValidationException::withMessages(['showroom_id' => 'Select an active showroom.']);
         }
 
-        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId, $assignedStaffId, $assignStaff): TestDrive {
+        return DB::transaction(function () use ($testDrive, $showroom, $date, $timeSlot, $actor, $notes, $availableSlotId, $assignedStaffId, $assignStaff, $keepCurrentSlot): TestDrive {
             $lockedLead = Lead::lockForUpdate()->findOrFail($testDrive->lead_id);
             $lockedDrive = $lockedLead->testDrives()->lockForUpdate()->findOrFail($testDrive->id);
+            $sameSlot = $lockedDrive->attendance === null && $lockedDrive->showroom_id === $showroom->id
+                && $lockedDrive->date?->toDateString() === $date && $lockedDrive->time_slot === $timeSlot;
+            if ($keepCurrentSlot && ! $sameSlot) {
+                throw ValidationException::withMessages(['slot_choice' => 'The appointment has changed. Select an available slot.']);
+            }
+
+            if ($availableSlotId === null && ! $sameSlot && $actor !== null && preg_match('/\A[0-9]{2}:[0-9]{2}\z/', $timeSlot)) {
+                $availableSlotId = TestDriveSlot::where('showroom_id', $showroom->id)->where('date', $date)
+                    ->where('time_slot', $timeSlot)->lockForUpdate()->first()?->id;
+            }
             $slot = $availableSlotId === null ? null : TestDriveSlot::available()->lockForUpdate()->find($availableSlotId);
-            if ($availableSlotId !== null && ($slot === null || $lockedDrive->showroom_id !== null
+            if ($availableSlotId !== null && ($slot === null || ($actor === null && $lockedDrive->showroom_id !== null)
                 || $slot->showroom_id !== $showroom->id || $slot->date->toDateString() !== $date || $slot->time_slot !== $timeSlot)) {
                 throw ValidationException::withMessages(['time_slot' => 'This test-drive slot is no longer available.']);
             }
@@ -134,7 +145,10 @@ class TestDriveService
             }
 
             if ($lockedDrive->attendance === 'no_show') {
-                return $this->createRescheduledDrive($lockedDrive, $lockedLead, $showroom, $date, $timeSlot, $actor, $notes, $assignee);
+                $rescheduled = $this->createRescheduledDrive($lockedDrive, $lockedLead, $showroom, $date, $timeSlot, $actor, $notes, $assignee);
+                $slot?->update(['test_drive_id' => $rescheduled->id]);
+
+                return $rescheduled;
             }
 
             $before = [
@@ -165,11 +179,10 @@ class TestDriveService
             }
             $slotChanged = $lockedDrive->isDirty(['showroom_id', 'date', 'time_slot']);
             $lockedDrive->save();
-            if ($slot !== null) {
-                $slot->update(['test_drive_id' => $lockedDrive->id]);
-            } elseif ($slotChanged) {
+            if ($slotChanged) {
                 TestDriveSlot::where('test_drive_id', $lockedDrive->id)->update(['test_drive_id' => null]);
             }
+            $slot?->update(['test_drive_id' => $lockedDrive->id]);
 
             if ($slotChanged || $lockedDrive->confirmationMessage?->failedDefinitively() || $lockedDrive->confirmation_message_id === null) {
                 $this->queueConfirmation($lockedDrive, $lockedLead);

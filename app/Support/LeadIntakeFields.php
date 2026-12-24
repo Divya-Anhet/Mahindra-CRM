@@ -10,6 +10,15 @@ use Illuminate\Validation\Rule;
 class LeadIntakeFields
 {
     public const OPTIONS = [
+        'driver_age_range' => [
+            'under_18' => 'Under 18',
+            '18_24' => '18–24',
+            '25_34' => '25–34',
+            '35_44' => '35–44',
+            '45_54' => '45–54',
+            '55_64' => '55–64',
+            '65_plus' => '65+',
+        ],
         'owner_or_driver' => ['owner' => 'Vehicle owner', 'driver' => 'Driver'],
         'fuel_type' => ['petrol_cng' => 'Petrol + CNG', 'lpg' => 'LPG', 'diesel' => 'Diesel', 'ev' => 'Electric Vehicle (EV)'],
         'usage' => ['passenger' => 'Passenger', 'cargo' => 'Cargo'],
@@ -20,6 +29,7 @@ class LeadIntakeFields
 
     public const LABELS = [
         'driver_age' => 'Driver age',
+        'driver_age_range' => 'Driver age range',
         'owner_or_driver' => 'Owner or driver',
         'registration_number' => 'Vehicle registration number',
         'brand' => 'Current vehicle brand',
@@ -44,7 +54,9 @@ class LeadIntakeFields
             'location_description' => ['nullable', 'string', 'max:255'],
         ];
         foreach (self::OPTIONS as $field => $options) {
-            $rules['driver_vehicle_details.'.$field] = ['nullable', Rule::in(array_keys($options))];
+            $rules['driver_vehicle_details.'.$field] = $field === 'driver_age_range'
+                ? ['nullable', 'prohibits:driver_vehicle_details.driver_age', Rule::in(array_keys($options))]
+                : ['nullable', Rule::in(array_keys($options))];
         }
 
         return $rules;

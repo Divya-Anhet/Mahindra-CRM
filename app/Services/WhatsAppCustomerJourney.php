@@ -121,12 +121,15 @@ class WhatsAppCustomerJourney
         }
         $key = hash('sha256', $providerId);
         if ($greeting) {
-            return $this->outbound->queueCustomerSession($lead, 'chat_welcome', $key) ? 'chat_welcome_queued' : 'ignored';
+            $action = app(WhatsAppJourney::class)->closingMessageSent($lead) ? 'chat_menu' : 'chat_welcome';
+
+            return $this->outbound->queueCustomerSession($lead, $action, $key) ? $action.'_queued' : 'ignored';
         }
         if ($input === 'chat:sales') {
             $recipient = $chatbot->salesRecipient($lead);
             if ($recipient !== null) {
                 $this->notifications->salesCallback($lead, $recipient, $key);
+                app(FollowUpTasks::class)->requestFromCustomer($lead, $recipient);
             }
             $this->outbound->queueCustomerSession($lead, 'chat_sales', $key);
 

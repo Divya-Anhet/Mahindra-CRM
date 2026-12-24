@@ -15,6 +15,7 @@ use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\Purchase;
 use App\Models\Showroom;
+use App\Models\StaffNotification;
 use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
@@ -23,6 +24,7 @@ use App\Models\VehicleModel;
 use App\Models\Visit;
 use App\Services\ConsentWithdrawalService;
 use App\Services\InboundMessageHandler;
+use App\Services\LeadCaptureService;
 use App\Services\LeadStateMachine;
 use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
@@ -218,7 +220,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         $reply = fn (string $id, string $button) => $inbound->handle($id, $lead->wa_number, 'interactive', ['button_id' => $button]);
         $this->assertSame('vehicle_menu_requested', $reply('menu', 'open_udo_menu'));
         $this->assertSame('model_selected', $reply('model', 'model_select:UDO'));
-        $this->assertSame('purchase_interest_recorded', $reply('interest', 'purchase_interest:no'));
+        $this->assertSame('purchase_interest_recorded', $reply('interest', 'purchase_interest:yes'));
         $sent = collect(app(WhatsAppGateway::class)->sent());
         $this->assertSame($asset->storage_key, $sent->sole('method', 'document')['payload']['storage_key']);
         $this->assertNotSame('Thank you for choosing CAI Mahindra. Which vehicle do you like?', $sent->sole('method', 'interactive_list')['payload']['body']);
@@ -322,9 +324,11 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame($asset->storage_key, $document['payload']['storage_key']);
     }
 
-    public function test_documented_journey_records_answers_and_only_one_decline_referral(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_documented_journey_routes_purchase_interest_and_sends_only_one_decline_referral(bool $interested): void
     {
-        config(['udo.whatsapp_documented_journey' => true]);
+        config(['udo.whatsapp_documented_journey' => true, 'udo.referral_intake' => 'web']);
         $admin = $this->staff(StaffRole::Admin, '+919333333301');
         $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
         $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
@@ -337,7 +341,32 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame('vehicle_menu_requested', $reply('journey-menu', 'open_udo_menu'));
         $this->assertSame('model_selected', $reply('journey-model', 'model_select:UDO'));
         $this->assertSame('ignored', $reply('journey-early', 'test_drive_yes'));
-        $this->assertSame('purchase_interest_recorded', $reply('journey-interest', 'purchase_interest:no'));
+        $answer = $interested ? 'purchase_interest:yes' : 'purchase_interest:no';
+        $this->assertSame('purchase_interest_recorded', $reply('journey-interest', $answer));
+        if (! $interested) {
+            $this->assertFalse($lead->fresh()->purchase_interest);
+            $this->assertSame('ignored', $reply('journey-interest-repeat', $answer));
+            $this->assertSame('ignored', $reply('journey-unexpected-drive', 'test_drive_yes'));
+            $this->assertSame('ignored', $reply('journey-unexpected-finance', 'finance_assistance:yes'));
+            $this->assertNull($lead->fresh()->test_drive_response);
+            $this->assertNull($lead->fresh()->finance_assistance);
+            $this->assertFalse($lead->testDrives()->exists());
+            $this->assertSame([TemplateRegistry::DECLINE_THANKS], $lead->messageLogs()
+                ->where('direction', 'out')->whereIn('payload_redacted->logical_template', [
+                    TemplateRegistry::DECLINE_THANKS, TemplateRegistry::TEST_DRIVE_QUESTION, TemplateRegistry::FINANCE_ASSISTANCE,
+                ])->pluck('payload_redacted')->pluck('logical_template')->all());
+            $this->assertSame('Open referral form', collect(app(WhatsAppGateway::class)->sent())
+                ->sole('method', 'url_button')['payload']['label']);
+
+            $stalePrompt = $lead->messageLogs()->create([
+                'direction' => 'out', 'message_type' => 'template', 'status' => 'queued',
+                'payload_redacted' => ['logical_template' => TemplateRegistry::TEST_DRIVE_QUESTION],
+            ]);
+            app()->call([(new SendWhatsAppMessageJob($stalePrompt->id))->withFakeQueueInteractions(), 'handle']);
+            $this->assertSame('purchase_interest_declined', $stalePrompt->fresh()->error_code);
+
+            return;
+        }
         $prompt = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_QUESTION)->sole();
         $this->assertSame('test_drive_declined', $inbound->handle('journey-drive', $lead->wa_number, 'button', [
             'button_id' => 'test_drive_no', 'reply_to' => $prompt->provider_id,
@@ -356,7 +385,7 @@ class WhatsAppAndTestDriveTest extends TestCase
             'Do you require assistance with vehicle finance?',
         ], $questions);
         $this->assertSame('ignored', $reply('journey-finance-repeat', 'finance_assistance:no'));
-        $this->assertSame([false, false, true], array_values($lead->fresh()->only([
+        $this->assertSame([true, false, true], array_values($lead->fresh()->only([
             'purchase_interest', 'test_drive_response', 'finance_assistance',
         ])));
         $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)->count());
@@ -443,6 +472,80 @@ class WhatsAppAndTestDriveTest extends TestCase
         ]);
     }
 
+    #[TestWith(['en', true])]
+    #[TestWith(['ta', false])]
+    #[TestWith(['kn', true])]
+    #[TestWith(['hi', false])]
+    public function test_attended_drive_feedback_uses_a_localized_rating_list_and_optional_comment(string $locale, bool $openWindow): void
+    {
+        config(['udo.whatsapp_documented_journey' => true, 'udo.whatsapp_feedback_alert_below' => 3]);
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Town Hub', 'address' => '100 Town Rd', 'active' => true]);
+        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver', $locale);
+        $lead->update(['status' => LeadStatus::TestDriveScheduled]);
+        AppSetting::singleton()->update(['template_map' => [
+            TemplateRegistry::TEST_DRIVE_FEEDBACK.':'.$locale => ['name' => 'udo_legacy_feedback', 'language' => $locale],
+            TemplateRegistry::TEST_DRIVE_FEEDBACK_INVITATION.':'.$locale => ['name' => 'udo_feedback_invitation', 'language' => $locale],
+        ]]);
+        $drive = $lead->testDrives()->create([
+            'showroom_id' => $showroom->id, 'date' => today()->toDateString(),
+            'time_slot' => '10:00 AM', 'booked_at' => now(),
+        ]);
+        if ($openWindow) {
+            app(InboundMessageHandler::class)->handle('open-session', $lead->wa_number, 'text', ['text' => 'Thanks']);
+        }
+        $webhook = function (array $fields) use ($lead): void {
+            $message = ['from' => $lead->wa_number, 'timestamp' => now('UTC')->timestamp, ...$fields];
+            $this->postSignedWebhook(['entry' => [['changes' => [['value' => ['messages' => [$message]]]]]]])->assertOk();
+        };
+        $attempts = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK);
+        $gateway = app(WhatsAppGateway::class);
+        $gateway->reset();
+        $this->authenticate($admin);
+        $this->postJson("/api/v1/admin/test-drives/{$drive->id}/attendance", ['attendance' => 'attended'])->assertOk();
+
+        if (! $openWindow) {
+            $invite = $attempts->sole();
+            $this->assertSame('feedback_invitation', $invite->message_type);
+            $this->assertSame('udo_feedback_invitation', $gateway->sent()[0]['payload']['template_name']);
+            $this->assertSame(["feedback_open:{$invite->id}"], $gateway->sent()[0]['payload']['quick_replies']);
+            $fields = ['type' => 'button', 'context' => ['id' => $invite->provider_id],
+                'button' => ['payload' => "feedback_open:{$invite->id}"]];
+            $webhook(['id' => 'open-rating', ...$fields]);
+            $webhook(['id' => 'open-rating-again', ...$fields]);
+            $this->assertSame(2, $attempts->count());
+        }
+
+        $session = $attempts->latest('id')->firstOrFail();
+        $list = collect($gateway->sent())->sole('method', 'interactive_list')['payload'];
+        $this->assertSame(UdoLanguage::text($locale, 'Rate test drive'), $list['button_text']);
+        $this->assertLessThanOrEqual(20, mb_strlen($list['button_text']));
+        $rows = $list['sections'][0]['rows'];
+        $this->assertSame(['⭐ 1', '⭐⭐ 2', '⭐⭐⭐ 3', '⭐⭐⭐⭐ 4', '⭐⭐⭐⭐⭐ 5'], array_column($rows, 'title'));
+        $this->assertSame(UdoLanguage::text($locale, 'Poor'), $rows[1]['description']);
+        $this->assertSame("feedback_rate:{$session->id}:2", $rows[1]['id']);
+
+        $rating = ['type' => 'interactive', 'interactive' => ['list_reply' => ['id' => $rows[1]['id']]]];
+        $webhook(['id' => 'wrong-rating-context', 'context' => ['id' => 'other-prompt'], ...$rating]);
+        $this->assertNull($drive->fresh()->feedback_rating);
+        $webhook(['id' => 'correct-rating-context', 'context' => ['id' => $session->provider_id], ...$rating]);
+        $webhook(['id' => 'already-rated', 'context' => ['id' => $session->provider_id], ...$rating]);
+        $this->assertSame(2, $drive->fresh()->feedback_rating);
+        $this->assertNotNull($drive->fresh()->feedback_at);
+        $this->assertNull($drive->fresh()->feedback_text);
+        $this->assertSame(1, StaffNotification::where('lead_id', $lead->id)
+            ->where('user_id', $admin->id)->where('type', 'low_test_drive_rating')->count());
+
+        $thanks = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS)->sole();
+        $webhook(['id' => 'unrelated-text', 'type' => 'text', 'text' => ['body' => 'I have another question.']]);
+        $this->assertNull($drive->fresh()->feedback_text);
+        $webhook(['id' => 'optional-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Long wait']]);
+        $webhook(['id' => 'second-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Another comment']]);
+        $this->assertSame('Long wait', $drive->fresh()->feedback_text);
+    }
+
     public static function promptReplyTypes(): array
     {
         return ['button reply' => ['button'], 'plain-text reply' => ['plain'], 'quoted reply' => ['quote']];
@@ -494,6 +597,35 @@ class WhatsAppAndTestDriveTest extends TestCase
         $reply('strict-second-yes', $sentAt->addSeconds(6))->assertOk();
         $this->assertSame(1, $lead->testDrives()->count());
         $this->assertSame(LeadStatus::TestDriveRequested, $lead->fresh()->status);
+    }
+
+    public function test_receipt_is_applied_immediately_if_sender_finishes_between_lookup_and_buffering(): void
+    {
+        $this->freezeTime();
+        $lead = Lead::create([
+            'name' => 'Receipt Test', 'language' => 'en', 'source' => 'qr', 'status' => LeadStatus::New,
+            'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC'),
+        ]);
+        $message = $lead->messageLogs()->create([
+            'direction' => 'out', 'message_type' => 'template', 'status' => 'queued',
+            'payload_redacted' => ['dispatch_started_at' => now()->subSeconds(2)->timestamp],
+        ]);
+        $providerId = 'wamid.concurrent-send';
+        $statuses = app(DeliveryStatuses::class);
+        // Simulate a worker linking the ID and checking for receipts just before the insert.
+        DB::connection()->beforeExecuting(function (string $sql, array $bindings) use ($message, $providerId, $statuses): void {
+            if (str_starts_with($sql, 'insert') && str_contains($sql, 'pending_whatsapp_statuses') && in_array($providerId, $bindings, true)) {
+                $message->update(['provider_id' => $providerId, 'status' => 'sent', 'sent_at' => now('UTC')]);
+                $statuses->reconcile($providerId);
+            }
+        });
+        $deliveredAt = now()->subSecond()->timestamp;
+
+        $statuses->record(['id' => $providerId, 'status' => 'delivered', 'timestamp' => $deliveredAt]);
+
+        $this->assertSame('delivered', $message->refresh()->status);
+        $this->assertSame($deliveredAt, $message->provider_delivered_at);
+        $this->assertDatabaseMissing('pending_whatsapp_statuses', ['provider_id' => $providerId]);
     }
 
     public function test_receipt_maintenance_is_scheduled_without_template_approval_configuration(): void
@@ -931,7 +1063,9 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame($menu ? LeadStatus::WhatsappSent : LeadStatus::ModelSelected, $lead->fresh()->status);
     }
 
-    public function test_qr_welcome_checks_uncached_approval_without_waiting_for_the_minute_scheduler(): void
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_qr_welcome_checks_uncached_approval_without_waiting_for_the_minute_scheduler(bool $withStand): void
     {
         config([
             'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10001',
@@ -949,13 +1083,15 @@ class WhatsAppAndTestDriveTest extends TestCase
         $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
         $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
 
-        $lead = $this->captureQrLead($seller, $stand, '9876543001', 'Test Driver');
+        $lead = $this->captureQrLead($seller, $withStand ? $stand : null, '9876543001', 'Test Driver');
 
+        $this->assertSame($withStand ? $stand->id : null, $lead->stand_id);
         $this->assertSame(LeadStatus::WhatsappSent, $lead->fresh()->status);
         $this->assertSame('wamid.immediate-welcome', $lead->messageLogs()->sole()->provider_id);
         app(OutboundMessageService::class)->queueFirstContact($lead);
         Http::assertSentCount(2);
-        Http::assertSent(fn ($request): bool => data_get($request->data(), 'template.name') === 'udo_first_contact');
+        Http::assertSent(fn ($request): bool => data_get($request->data(), 'template.name') === 'udo_first_contact'
+            && data_get($request->data(), 'template.components.0.parameters.*.text') === ['Test Driver', $withStand ? 'Town Hall' : 'CAI Mahindra']);
     }
 
     public function test_cloud_welcome_waits_for_approval_and_resumes_without_another_scan(): void
@@ -1171,10 +1307,11 @@ class WhatsAppAndTestDriveTest extends TestCase
         }
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $journey->retryOutstandingOffers($lead->fresh());
-        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons'], array_column($gateway->sent(), 'method'));
+        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons', 'text'], array_column($gateway->sent(), 'method'));
         $this->assertSame('udo_test_drive_confirmation', $gateway->sent()[1]['payload']['template_name']);
         if (! $alreadyAnswered) {
             $this->assertSame('finance_assistance:yes', $gateway->sent()[2]['payload']['buttons'][0]['id']);
+            $this->assertSame('Thank you for contacting Mahindra. Please type Hi in the text box.', $gateway->sent()[3]['payload']['body']);
         }
     }
 
@@ -2290,6 +2427,87 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->assertSame('cloud_not_configured', $result->errorCode);
     }
 
+    public function test_workspace_business_settings_leave_whatsapp_setup_intact(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        $existingMap = [
+            'first_contact' => ['name' => 'welcome_en', 'language' => 'en_US'],
+            'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+        ];
+        AppSetting::singleton()->update(['template_map' => $existingMap, 'whatsapp_waba_ids' => ['10001']]);
+
+        $this->actingAs($admin, 'web')->patch('/admin/settings', [
+            'bonus_test_drive_amount' => '400',
+            'bonus_purchase_amount' => '200',
+            'retention_days' => '45',
+            'vehicle_brands' => 'TVS, Mahindra',
+        ])->assertRedirect('/admin/settings');
+
+        $settings = AppSetting::singleton();
+        $this->assertSame($existingMap, $settings->template_map);
+        $this->assertSame(['10001'], $settings->whatsapp_waba_ids);
+        $this->assertSame(['TVS', 'Mahindra'], $settings->vehicle_brands);
+        $this->assertSame('400.00', $settings->bonus_test_drive_amount);
+        $this->assertSame(45, $settings->retention_days);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'app_settings.updated', 'actor_id' => $admin->id]);
+    }
+
+    public function test_workspace_business_page_only_shows_business_fields_and_a_link_to_template_mapping(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        AppSetting::singleton()->update(['template_map' => [
+            'first_contact' => ['name' => 'welcome_en', 'language' => 'en_US'],
+        ]]);
+        Http::preventStrayRequests();
+
+        $this->actingAs($admin, 'web')->get('/admin/settings?check_whatsapp=1')
+            ->assertOk()
+            ->assertSeeText('Save business settings')
+            ->assertSee(route('admin.settings.message-templates'))
+            ->assertDontSeeText('Check Meta approval')
+            ->assertDontSee('welcome_en')
+            ->assertDontSee('whatsapp_waba_ids');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_documented_message_template_mapping_is_editable_by_admin_only(): void
+    {
+        $manager = $this->staff(StaffRole::Manager, '+919333333318');
+        $admin = $this->staff(StaffRole::Admin, '+919333333317');
+        $settings = AppSetting::singleton();
+        $settings->update([
+            'whatsapp_waba_ids' => ['10001'],
+            'bonus_test_drive_amount' => '400.00',
+            'template_map' => [
+                'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+                'first_contact:hi' => ['name' => 'welcome_hi', 'language' => 'hi'],
+                'purchase_interest:ta' => ['name' => 'cleared_ta', 'language' => 'ta'],
+            ],
+        ]);
+        $path = route('admin.settings.message-templates');
+        Http::preventStrayRequests();
+
+        $this->actingAs($manager, 'web')->get($path)->assertForbidden();
+        $this->actingAs($admin, 'web')->get($path)->assertOk()
+            ->assertSeeText('Message template mapping')->assertSee('welcome_ta')->assertDontSee('welcome_hi')->assertDontSee('whatsapp_waba_ids');
+
+        $this->patch('/admin/settings', [
+            'templates' => [
+                'first_contact' => ['name' => 'welcome_en', 'language' => 'en_US'],
+                'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+            ],
+        ])->assertRedirect('/admin/settings');
+
+        $this->assertSame('welcome_en', $settings->fresh()->template_map['first_contact']['name']);
+        $this->assertSame('welcome_ta', $settings->fresh()->template_map['first_contact:ta']['name']);
+        $this->assertSame('welcome_hi', $settings->fresh()->template_map['first_contact:hi']['name']);
+        $this->assertArrayNotHasKey('purchase_interest:ta', $settings->fresh()->template_map);
+        $this->assertSame(['10001'], $settings->fresh()->whatsapp_waba_ids);
+        $this->assertSame('400.00', $settings->fresh()->bonus_test_drive_amount);
+        Http::assertNothingSent();
+    }
+
     public function test_admin_web_pages_for_models_settings_test_drives_and_lead_history(): void
     {
         $admin = $this->staff(StaffRole::Admin, '+919333333317');
@@ -2307,7 +2525,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         $this->post('/admin/models', ['code' => 'UDO', 'display_name' => 'Mahindra UDO', 'active' => '1', 'sort_order' => '1'])
             ->assertRedirect('/admin/models');
 
-        $this->get('/admin/settings')->assertOk()->assertSee('Template name mapping');
+        $this->get('/admin/settings')->assertOk()->assertSee('Message template mapping');
         $this->patch('/admin/settings', [
             'whatsapp_waba_ids' => '123456, 789012',
             'templates' => [
@@ -2345,6 +2563,65 @@ class WhatsAppAndTestDriveTest extends TestCase
             ->assertSee('Assigned staff')
             ->assertSee('03:00 PM')
             ->assertSee('test_drive_scheduled');
+    }
+
+    public function test_staff_slot_dropdown_and_whatsapp_share_available_appointments(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 10:00', 'Asia/Kolkata'));
+        config(['udo.slot_strategy' => 'driver_picked']);
+        $admin = $this->staff(StaffRole::Admin, '+919333333301');
+        $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
+        $stand = AutoStand::create(['name' => 'Slot stand', 'locality' => 'Central', 'auto_count' => 8, 'active' => true]);
+        $showroom = Showroom::create(['name' => 'Slot showroom', 'address' => 'Test address', 'active' => true]);
+        $otherShowroom = Showroom::create(['name' => 'Other showroom', 'address' => 'Test address', 'active' => true]);
+        $this->configureTemplates($admin);
+        $lead = $this->captureQrLead($seller, $stand, '9876543030', 'Staff slot lead');
+        $whatsappLead = $this->captureQrLead($seller, $stand, '9876543031', 'WhatsApp slot lead');
+        $lead->update(['status' => LeadStatus::TestDriveRequested]);
+        $whatsappLead->update(['status' => LeadStatus::TestDriveRequested]);
+        $drive = $lead->testDrives()->create(['booked_at' => now('UTC')]);
+        $whatsappDrive = $whatsappLead->testDrives()->create(['booked_at' => now('UTC')]);
+        $scope = ['showroom_id' => $showroom->id, 'date' => '2026-12-20'];
+        $slot = TestDriveSlot::create($scope + ['time_slot' => '11:00']);
+        $next = TestDriveSlot::create($scope + ['time_slot' => '12:00']);
+        TestDriveSlot::create($scope + ['time_slot' => '10:00']);
+        TestDriveSlot::create($scope + ['time_slot' => '13:00', 'active' => false]);
+        $otherSlot = TestDriveSlot::create(['showroom_id' => $otherShowroom->id, 'date' => $scope['date'], 'time_slot' => '14:00']);
+
+        // A historical staff booking may predate inventory tracking.
+        $legacyLead = $this->captureQrLead($seller, $stand, '9876543032', 'Legacy booked lead');
+        $legacyLead->testDrives()->create($scope + ['time_slot' => '15:00', 'booked_at' => now('UTC')]);
+        TestDriveSlot::create($scope + ['time_slot' => '15:00']);
+        $list = route('admin.test-drives.available-slots', [$drive, ...$scope]);
+        $update = route('admin.test-drives.update', $drive);
+        $this->actingAs($seller, 'web')->getJson($list)->assertRedirect(route('login'));
+        $this->actingAs($admin, 'web')->getJson($list)->assertOk()
+            ->assertExactJson(['data' => [['id' => $slot->id, 'time_slot' => '11:00'], ['id' => $next->id, 'time_slot' => '12:00']]]);
+        $this->get(route('admin.test-drives.index'))->assertOk()
+            ->assertSee('name="slot_choice"', false)->assertDontSee('name="time_slot" type="text"', false);
+        $this->patchJson($update, $scope + ['slot_choice' => $otherSlot->id])->assertUnprocessable();
+        $this->patch($update, $scope + ['slot_choice' => $slot->id])->assertRedirect(route('admin.test-drives.index'));
+        $this->assertSame($drive->id, $slot->fresh()->test_drive_id);
+        $this->assertSame('11:00', $drive->fresh()->time_slot);
+        $this->patch($update, $scope + ['slot_choice' => 'current', 'assigned_staff_id' => $admin->id])
+            ->assertRedirect(route('admin.test-drives.index'));
+        $this->assertSame($admin->id, $drive->fresh()->assigned_staff_id);
+        $this->patchJson(route('admin.test-drives.update', $whatsappDrive), $scope + ['slot_choice' => $slot->id])
+            ->assertUnprocessable();
+
+        $gateway = app(WhatsAppGateway::class);
+        $gateway->reset();
+        $whatsappLead->messageLogs()->create([
+            'direction' => 'in', 'message_type' => 'text', 'status' => 'received', 'sent_at' => now('UTC'), 'payload_redacted' => [],
+        ]);
+        app(OutboundMessageService::class)->queueTestDriveSlots($whatsappLead->fresh(), $whatsappDrive->id, 'slots-after-staff-booking');
+        $offer = collect($gateway->sent())->sole();
+        $this->assertSame(['slot_select:'.$next->id, 'slot_select:'.$otherSlot->id], array_column($offer['payload']['sections'][0]['rows'], 'id'));
+
+        $this->patch($update, $scope + ['slot_choice' => $next->id])->assertRedirect(route('admin.test-drives.index'));
+        $this->assertNull($slot->fresh()->test_drive_id);
+        $this->assertSame($drive->id, $next->fresh()->test_drive_id);
+        $this->getJson($list)->assertExactJson(['data' => [['id' => $slot->id, 'time_slot' => '11:00']]]);
     }
 
     public function test_rag_faq_uses_approved_passages_without_exporting_the_question_or_changing_lead_state(): void
@@ -2487,7 +2764,7 @@ class WhatsAppAndTestDriveTest extends TestCase
         return $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::TEST_DRIVE_QUESTION)->latest('id')->firstOrFail()->provider_id;
     }
 
-    private function captureQrLead(User $salesperson, AutoStand $stand, string $tenDigitMobile, string $name, string $locale = 'en'): Lead
+    private function captureQrLead(User $salesperson, ?AutoStand $stand, string $tenDigitMobile, string $name, string $locale = 'en'): Lead
     {
         if (! ConsentText::where('active', true)->exists()) {
             ConsentText::create([
@@ -2499,21 +2776,32 @@ class WhatsAppAndTestDriveTest extends TestCase
             ]);
         }
 
-        $visit = Visit::where('salesperson_id', $salesperson->id)
-            ->where('stand_id', $stand->id)
-            ->whereNull('ended_at')
-            ->first()
-            ?? Visit::create(['salesperson_id' => $salesperson->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
+        $qr = app(QrTokenService::class);
+        if ($stand === null) {
+            $token = $qr->issueGeneral($salesperson)['token'];
+        } else {
+            $visit = Visit::where('salesperson_id', $salesperson->id)
+                ->where('stand_id', $stand->id)
+                ->whereNull('ended_at')
+                ->first()
+                ?? Visit::create(['salesperson_id' => $salesperson->id, 'stand_id' => $stand->id, 'started_at' => now('UTC')]);
 
-        $token = app(QrTokenService::class)->issue($visit, $salesperson)['token'];
+            $token = $qr->issue($visit, $salesperson)['token'];
+        }
 
-        $this->post("/p/q/{$token}/leads", [
+        $payload = [
             'name' => $name,
             'wa_number' => $tenDigitMobile,
             'language' => $locale,
             'consent' => '1',
             'submission_key' => (string) Str::uuid(),
-        ])->assertCreated();
+        ];
+        if (isset(UdoLanguage::SELECTABLE[$locale])) {
+            $this->post("/p/q/{$token}/leads", $payload)->assertCreated();
+        } else {
+            // The form no longer offers this language. Existing leads keep it.
+            $this->assertSame('created', app(LeadCaptureService::class)->captureFromQr($token, $payload)['outcome']);
+        }
 
         return Lead::where('wa_number', '+91'.$tenDigitMobile)->firstOrFail();
     }

@@ -10,6 +10,10 @@ use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\BulkWhatsAppController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\CustomerController;
+use App\Http\Controllers\Master\CustomerImportController;
+use App\Http\Controllers\Master\FieldCoverageController;
+use App\Http\Controllers\Master\FieldWorkController;
 use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
@@ -19,8 +23,10 @@ use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\Master\TargetRuleController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
+use App\Http\Controllers\Master\TravelClaimController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\PublicAssistanceController;
 use App\Http\Controllers\PublicQrLeadController;
@@ -72,6 +78,11 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
+        Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
+        Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
+        Route::post('customers/allocate', [CustomerController::class, 'allocate'])->name('customers.allocate');
+        Route::patch('customers/{customer}', [CustomerController::class, 'update'])->whereNumber('customer')->name('customers.update');
+        Route::resource('customer-imports', CustomerImportController::class)->parameters(['customer-imports' => 'import'])->except(['create', 'edit']);
         Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
         Route::get('models/create', [VehicleModelController::class, 'create'])->name('models.create');
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
@@ -85,6 +96,15 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     });
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-team-leads-reports')->group(function () {
+        Route::get('settings/targets', [TargetRuleController::class, 'show'])->name('settings.targets.show');
+        Route::get('field-coverage', FieldCoverageController::class)->name('field-coverage');
+        Route::get('field-work', FieldWorkController::class)->name('field-work');
+        Route::get('travel-claims', [TravelClaimController::class, 'index'])->name('travel-claims.index');
+        Route::patch('travel-claims/{claim}', [TravelClaimController::class, 'update'])->whereNumber('claim')->name('travel-claims.update');
+        Route::get('travel-claims/{claim}/proofs/{proof}', [TravelClaimController::class, 'proof'])->whereNumber('claim')->name('travel-claims.proof');
+        Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
+        Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
+        Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
         Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
         Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');
@@ -127,6 +147,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:manage-test-drives')->group(function () {
         Route::get('test-drives', [TestDriveController::class, 'index'])->name('test-drives.index');
+        Route::get('test-drives/{testDrive}/available-slots', [TestDriveController::class, 'availableSlots'])->name('test-drives.available-slots');
         Route::patch('test-drives/{testDrive}', [TestDriveController::class, 'update'])->name('test-drives.update');
         Route::post('test-drives/{testDrive}/attendance', [TestDriveController::class, 'attendance'])
             ->middleware('staff.access:confirm-attendance')

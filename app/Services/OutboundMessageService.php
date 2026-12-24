@@ -441,6 +441,23 @@ class OutboundMessageService
         );
     }
 
+    public function queueFeedbackSession(Lead $lead, TestDrive $drive, string $purpose): ?MessageLog
+    {
+        if (! $this->hasOpenCustomerWindow($lead)) {
+            return null;
+        }
+
+        return $this->queueSend(
+            lead: $lead,
+            logicalName: $purpose,
+            transitionKey: "feedback_session:{$purpose}:{$drive->id}",
+            placeholders: [],
+            allowSession: true,
+            templateOverride: ['name' => $purpose.'_session', 'language' => $lead->language ?: 'en'],
+            feedbackDriveId: $drive->id,
+        );
+    }
+
     public function queueTestDriveConfirmation(Lead $lead, TestDrive $testDrive): ?MessageLog
     {
         $testDrive->loadMissing('showroom');

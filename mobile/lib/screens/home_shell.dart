@@ -11,8 +11,10 @@ import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
 import '../ui/udo_time.dart';
+import 'customers_screen.dart';
 import 'lead_detail_screen.dart';
 import 'manual_lead_screen.dart';
+import 'my_day_screen.dart';
 import 'notification_screen.dart';
 import 'qr_display_screen.dart';
 import 'stand_detail_screen.dart';
@@ -256,6 +258,17 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
     if (mounted && expired != null) widget.onSignedOut(expired);
+  }
+
+  Future<void> _openFieldScreen(Widget screen) async {
+    final expired = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(builder: (_) => screen));
+    if (!mounted) return;
+    if (expired != null) {
+      widget.onSignedOut(expired);
+    } else {
+      unawaited(_loadDashboard(silent: true));
+    }
   }
 
   Future<void> _browseStands() async {
@@ -692,6 +705,37 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
             ),
+            if (dash.fieldCoverage.isNotEmpty) ...[
+              const SizedBox(height: UdoTheme.space5),
+              Text(
+                context.tr('Field coverage'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: UdoTheme.space2),
+              Card(
+                child: Column(
+                  children: [
+                    for (final (index, figure)
+                        in dash.fieldCoverage.indexed) ...[
+                      if (index > 0)
+                        const Divider(height: 1, color: UdoTheme.line),
+                      ListTile(
+                        title: Text(context.tr(figure.label)),
+                        trailing: Text(
+                          figure.target == null
+                              ? '${figure.value}'
+                              : '${figure.value} of ${figure.target}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: UdoTheme.space5),
             Text(
               context.tr('Quick Actions'),
@@ -766,6 +810,34 @@ class _HomeShellState extends State<HomeShell> {
                         style: secondaryStyle,
                         icon: const Icon(Icons.task_alt),
                         label: Text(context.tr('Tasks')),
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openFieldScreen(
+                          CustomersScreen(
+                            api: widget.api,
+                            token: widget.session.token,
+                          ),
+                        ),
+                        style: secondaryStyle,
+                        icon: const Icon(Icons.contacts_outlined),
+                        label: Text(context.tr('Customers')),
+                      ),
+                    ),
+                    SizedBox(
+                      width: width,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openFieldScreen(
+                          MyDayScreen(
+                            api: widget.api,
+                            token: widget.session.token,
+                          ),
+                        ),
+                        style: secondaryStyle,
+                        icon: const Icon(Icons.today_outlined),
+                        label: Text(context.tr('My day')),
                       ),
                     ),
                   ],

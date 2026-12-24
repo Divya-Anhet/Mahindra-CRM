@@ -6,6 +6,7 @@ use App\Contracts\VahanLookupGateway;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Models\User;
+use App\Services\TargetRules;
 use App\Services\Vahan\CashfreeVahanLookupGateway;
 use App\Services\Vahan\NullVahanLookupGateway;
 use App\Services\Vahan\StampMitraSandboxLookupGateway;
@@ -14,6 +15,7 @@ use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -23,6 +25,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        $this->app->scoped(TargetRules::class);
+
         $this->app->singleton(WhatsAppGateway::class, function (): WhatsAppGateway {
             return match (config('udo.whatsapp_driver', 'fake')) {
                 'fake' => new FakeWhatsAppGateway,
@@ -43,6 +47,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Paginator::defaultView('pagination.admin');
+
         $isAdmin = static fn (User $user): bool => $user->role === StaffRole::Admin;
         $isManagerOrAdmin = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Manager;
         $fieldStaff = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Salesperson;
