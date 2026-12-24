@@ -108,6 +108,10 @@ class PublicQrLeadCaptureTest extends TestCase
             ->assertOk()
             ->assertSee('CAI Mahindra')
             ->assertSee('Ukkadam Stand')
+            ->assertSee('name="driver_vehicle_details[driver_age_range]"', false)
+            ->assertSee('Select an age range (optional)')
+            ->assertSee('25–34')
+            ->assertDontSee('name="driver_vehicle_details[driver_age]"', false)
             ->assertSee('I consent to CAI Mahindra contacting me on WhatsApp regarding Mahindra UDO.')
             ->assertDontSee('Aadhaar')
             ->assertDontSee('government');
@@ -134,18 +138,33 @@ class PublicQrLeadCaptureTest extends TestCase
         }
         Event::assertNotDispatched(LeadCaptured::class);
 
+        $agePayload = [
+            'name' => 'Ramesh Kumar',
+            'wa_number' => '9876543210',
+            'consent' => '1',
+            'submission_key' => $submissionKey,
+        ];
+        $this->postJson("/p/q/{$token}/leads", $agePayload + [
+            'driver_vehicle_details' => ['driver_age_range' => '20_50'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('driver_vehicle_details.driver_age_range');
+        $this->postJson("/p/q/{$token}/leads", $agePayload + [
+            'driver_vehicle_details' => ['driver_age_range' => '25_34', 'driver_age' => 28],
+        ])->assertUnprocessable()->assertJsonValidationErrors('driver_vehicle_details.driver_age_range');
+
         // Valid 10-digit Indian number normalized and accepted.
         $this->post("/p/q/{$token}/leads", [
             'name' => 'Ramesh Kumar',
             'wa_number' => '098765 43210',
             'consent' => '1',
             'submission_key' => $submissionKey,
+            'driver_vehicle_details' => ['driver_age_range' => '25_34'],
         ])->assertCreated()
             ->assertSee('Thank you for your interest in Mahindra UDO')
             ->assertSee('A WhatsApp message will arrive shortly.');
 
         $lead = Lead::where('wa_number', '+919876543210')->firstOrFail();
         $this->assertSame('qr', $lead->source);
+        $this->assertSame(['driver_age_range' => '25_34'], $lead->driver_vehicle_details);
         $this->assertSame(LeadStatus::New, $lead->status);
         $this->assertSame($salesperson->id, $lead->salesperson_id);
         $this->assertSame($stand->id, $lead->stand_id);

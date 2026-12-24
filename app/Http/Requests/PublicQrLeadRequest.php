@@ -55,6 +55,7 @@ class PublicQrLeadRequest extends FormRequest
             'min' => 'Enter a number of at least :min.',
             'max' => 'Enter no more than :max characters.',
             'in' => 'Select one of the available options.',
+            'driver_vehicle_details.driver_age_range.prohibits' => 'Select one of the available options.',
             'regex' => 'Enter the registration number using only letters, numbers, spaces or hyphens.',
             'numeric' => 'Enter a number.',
             'required_with' => 'Capture your location again or enter a location description.',
