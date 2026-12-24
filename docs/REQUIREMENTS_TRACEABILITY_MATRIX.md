@@ -8,7 +8,9 @@ This inventory retains stable AUD identifiers. PDF references denote the five-pa
 
 ## Current language scope
 
-The project owner confirmed that multilingual support applies to the lead. Original §8 ties the saved lead language to the matching approved WhatsApp template and catalogue. Final changes §4 supports recording that choice during salesperson-assisted entry. The public QR and referral forms and assisted entry keep English, Tamil, Kannada and Hindi. Staff sign-in, Profile and notifications use English. Older staff device preferences do not affect the lead or the staff experience. Regional consent notices, Meta approvals and approved catalogues are still needed for live acceptance of the regional WhatsApp flows.
+The project owner confirmed that multilingual support applies to the lead. Original §8 ties the saved lead language to the matching approved WhatsApp template and catalogue. Final changes §4 supports recording that choice during salesperson-assisted entry. On 24 December 2026 the project owner relayed the client's request to offer English and Tamil only. The public QR and referral forms, assisted entry, template mapping page and new consent notices now accept those two languages. Leads already saved in Kannada or Hindi keep their language, WhatsApp journey and template mappings, and staff can move them to English or Tamil. Staff sign-in, Profile and notifications use English. Older staff device preferences do not affect the lead or the staff experience. Regional consent notices, Meta approvals and approved catalogues are still needed for live acceptance of the regional WhatsApp flows.
+
+Local verification of the English and Tamil change passed 334 Laravel tests with 4,249 assertions, 52 Flutter widget tests, Flutter analysis and four JavaScript tests. The regressions reject Kannada and Hindi on new QR, referral and manual enquiries and on new consent notices. They verify that a saved Kannada or Hindi lead keeps its WhatsApp journey, that installed app versions can still edit it, and that saving template mappings preserves its entries.
 
 ## Historical four-language implementation on 20 December 2026
 

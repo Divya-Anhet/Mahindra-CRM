@@ -502,7 +502,7 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.submittedLeadId, 99);
-    expect(api.submittedLead?['language'], 'hi');
+    expect(api.submittedLead, isNot(contains('language')));
     expect(api.submittedLead?['phone_follow_up_status'], 'contacted');
     expect(api.submittedLead, isNot(contains('stand_id')));
     expect(api.submittedLead, isNot(contains('wa_number')));

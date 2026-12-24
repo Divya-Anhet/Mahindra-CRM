@@ -4,6 +4,8 @@ namespace App\Support;
 
 final class UdoLanguage
 {
+    public const SELECTABLE = ['en' => 'English', 'ta' => 'தமிழ்'];
+
     public const NAMES = ['en' => 'English', 'ta' => 'தமிழ்', 'kn' => 'ಕನ್ನಡ', 'hi' => 'हिन्दी'];
 
     public static function base(?string $locale): string

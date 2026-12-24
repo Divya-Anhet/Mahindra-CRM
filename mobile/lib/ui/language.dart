@@ -9,6 +9,8 @@ const languageNames = {
   'hi': 'हिन्दी',
 };
 
+const selectableLanguages = {'en': 'English', 'ta': 'தமிழ்'};
+
 extension UdoTranslation on BuildContext {
   String tr(String source) {
     final code = Localizations.maybeLocaleOf(this)?.languageCode;
@@ -28,14 +30,15 @@ class DriverLanguagePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DropdownButtonFormField<String>(
-      initialValue: languageNames.containsKey(value) ? value : 'en',
+      initialValue: selectableLanguages.containsKey(value) ? value : null,
+      hint: Text(languageNames[value] ?? value),
       isExpanded: true,
       decoration: InputDecoration(
         labelText: 'Driver language',
         prefixIcon: const Icon(Icons.language),
       ),
       items: [
-        for (final entry in languageNames.entries)
+        for (final entry in selectableLanguages.entries)
           DropdownMenuItem(value: entry.key, child: Text(entry.value)),
       ],
       onChanged: (selected) {

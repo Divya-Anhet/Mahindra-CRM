@@ -24,6 +24,7 @@ use App\Models\VehicleModel;
 use App\Models\Visit;
 use App\Services\ConsentWithdrawalService;
 use App\Services\InboundMessageHandler;
+use App\Services\LeadCaptureService;
 use App\Services\LeadStateMachine;
 use App\Services\OutboundMessageService;
 use App\Services\QrTokenService;
@@ -2477,14 +2478,18 @@ class WhatsAppAndTestDriveTest extends TestCase
         $settings->update([
             'whatsapp_waba_ids' => ['10001'],
             'bonus_test_drive_amount' => '400.00',
-            'template_map' => ['first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta']],
+            'template_map' => [
+                'first_contact:ta' => ['name' => 'welcome_ta', 'language' => 'ta'],
+                'first_contact:hi' => ['name' => 'welcome_hi', 'language' => 'hi'],
+                'purchase_interest:ta' => ['name' => 'cleared_ta', 'language' => 'ta'],
+            ],
         ]);
         $path = route('admin.settings.message-templates');
         Http::preventStrayRequests();
 
         $this->actingAs($manager, 'web')->get($path)->assertForbidden();
         $this->actingAs($admin, 'web')->get($path)->assertOk()
-            ->assertSeeText('Message template mapping')->assertSee('welcome_ta')->assertDontSee('whatsapp_waba_ids');
+            ->assertSeeText('Message template mapping')->assertSee('welcome_ta')->assertDontSee('welcome_hi')->assertDontSee('whatsapp_waba_ids');
 
         $this->patch('/admin/settings', [
             'templates' => [
@@ -2495,6 +2500,8 @@ class WhatsAppAndTestDriveTest extends TestCase
 
         $this->assertSame('welcome_en', $settings->fresh()->template_map['first_contact']['name']);
         $this->assertSame('welcome_ta', $settings->fresh()->template_map['first_contact:ta']['name']);
+        $this->assertSame('welcome_hi', $settings->fresh()->template_map['first_contact:hi']['name']);
+        $this->assertArrayNotHasKey('purchase_interest:ta', $settings->fresh()->template_map);
         $this->assertSame(['10001'], $settings->fresh()->whatsapp_waba_ids);
         $this->assertSame('400.00', $settings->fresh()->bonus_test_drive_amount);
         Http::assertNothingSent();
@@ -2781,13 +2788,19 @@ class WhatsAppAndTestDriveTest extends TestCase
             $token = $qr->issue($visit, $salesperson)['token'];
         }
 
-        $this->post("/p/q/{$token}/leads", [
+        $payload = [
             'name' => $name,
             'wa_number' => $tenDigitMobile,
             'language' => $locale,
             'consent' => '1',
             'submission_key' => (string) Str::uuid(),
-        ])->assertCreated();
+        ];
+        if (isset(UdoLanguage::SELECTABLE[$locale])) {
+            $this->post("/p/q/{$token}/leads", $payload)->assertCreated();
+        } else {
+            // The form no longer offers this language. Existing leads keep it.
+            $this->assertSame('created', app(LeadCaptureService::class)->captureFromQr($token, $payload)['outcome']);
+        }
 
         return Lead::where('wa_number', '+91'.$tenDigitMobile)->firstOrFail();
     }

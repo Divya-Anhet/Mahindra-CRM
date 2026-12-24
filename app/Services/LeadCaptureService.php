@@ -37,7 +37,7 @@ class LeadCaptureService
     {
         $active = ConsentText::where('active', true)->latest('id')->get()->toBase()->unique('language')->keyBy('language');
 
-        return $active->only(array_keys(UdoLanguage::NAMES))
+        return $active->only(array_keys(UdoLanguage::SELECTABLE))
             ->map(fn (ConsentText $notice) => $notice->only(['id', 'version', 'language', 'controller_name', 'purpose', 'body']))
             ->all();
     }
@@ -259,6 +259,11 @@ class LeadCaptureService
             abort_unless(in_array($locked->source, ['manual', 'website'], true)
                 && ($locked->salesperson_id === $actor->id || $actor->can('view-all-leads-reports')), 404);
             abort_if($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost, 409);
+            $language = $input['language'] ?? $locked->language;
+            // Installed app versions resend the saved language on every edit.
+            if ($language !== $locked->language && ! isset(UdoLanguage::SELECTABLE[$language])) {
+                throw ValidationException::withMessages(['language' => 'Select English or Tamil.']);
+            }
             $audit = ['language', 'stand_id', 'phone_follow_up_status', 'exchange_follow_up'];
             $before = $locked->only($audit);
             if (is_array($input['driver_vehicle_details'] ?? null)) {

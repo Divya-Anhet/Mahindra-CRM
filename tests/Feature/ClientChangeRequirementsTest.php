@@ -84,7 +84,7 @@ class ClientChangeRequirementsTest extends TestCase
         $this->assertDatabaseHas('leads', ['name' => 'General QR without selection', 'stand_id' => null, 'source' => 'general_qr']);
         $this->postJson($url.'/leads', [
             'name' => 'General QR driver',
-            'language' => 'hi',
+            'language' => 'ta',
             'wa_number' => '9876543102',
             'consent' => true,
             'submission_key' => (string) Str::uuid(),
@@ -94,7 +94,7 @@ class ClientChangeRequirementsTest extends TestCase
             'longitude' => 76.9921,
         ])->assertCreated();
         $lead = Lead::where('name', 'General QR driver')->sole();
-        $this->assertSame('hi', $lead->language);
+        $this->assertSame('ta', $lead->language);
         $this->assertSame('general_qr', $lead->source);
         $this->assertSame($stand->id, $lead->stand_id);
         $this->assertNull($lead->visit_id);
@@ -161,6 +161,28 @@ class ClientChangeRequirementsTest extends TestCase
         $this->patchJson($url, ['stand_id' => null])->assertOk()->assertJsonPath('data.stand_id', null);
         $this->assertDatabaseHas('leads', ['id' => $id, 'stand_id' => null, 'phone_follow_up_status' => 'contacted']);
         Queue::assertNotPushed(SendWhatsAppMessageJob::class);
+    }
+
+    public function test_manual_leads_offer_english_and_tamil_and_keep_a_saved_retired_language(): void
+    {
+        Queue::fake();
+        Sanctum::actingAs($this->staff(StaffRole::Salesperson, '9876543170'));
+        $input = ['name' => 'Language driver', 'wa_number' => '9876543171', 'submission_key' => (string) Str::uuid()];
+        foreach (['hi', 'kn'] as $retiredLanguage) {
+            $this->postJson('/api/v1/leads', [...$input, 'language' => $retiredLanguage])
+                ->assertUnprocessable()->assertJsonValidationErrors('language');
+        }
+        $id = $this->postJson('/api/v1/leads', [...$input, 'language' => 'ta'])->assertCreated()->json('data.id');
+        $url = "/api/v1/leads/{$id}/manual";
+        $this->patchJson($url, ['language' => 'hi'])->assertUnprocessable()->assertJsonValidationErrors('language');
+        $this->assertDatabaseHas('leads', ['id' => $id, 'language' => 'ta']);
+
+        Lead::whereKey($id)->update(['language' => 'hi']);
+        $this->patchJson($url, ['language' => 'hi', 'phone_follow_up_status' => 'contacted'])->assertOk();
+        $this->assertDatabaseHas('leads', ['id' => $id, 'language' => 'hi', 'phone_follow_up_status' => 'contacted']);
+        $this->patchJson($url, ['language' => 'kn'])->assertUnprocessable()->assertJsonValidationErrors('language');
+        $this->patchJson($url, ['language' => 'en'])->assertOk();
+        $this->assertDatabaseHas('leads', ['id' => $id, 'language' => 'en']);
     }
 
     public function test_manual_lead_never_creates_whatsapp_consent_and_only_its_owner_can_edit_it(): void

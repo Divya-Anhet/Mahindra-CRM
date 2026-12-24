@@ -29,7 +29,7 @@ class AppSettingsController extends Controller
         return view('master.settings.message-templates', [
             'templateMap' => AppSetting::singleton()->template_map ?? [],
             'logicalTemplates' => TemplateRegistry::logicalNames(),
-            'languages' => UdoLanguage::NAMES,
+            'languages' => UdoLanguage::SELECTABLE,
         ]);
     }
 
@@ -41,7 +41,16 @@ class AppSettingsController extends Controller
             $settings = AppSetting::lockForUpdate()->firstOrCreate(['id' => AppSetting::ID]);
             $fields = ['whatsapp_waba_ids', 'template_map', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands'];
             $before = $settings->only($fields);
-            $settings->fill($validated)->fill(['updated_by' => $request->user()->id])->save();
+            $updates = $validated;
+            if ($request->has('templates') && array_key_exists('template_map', $updates)) {
+                $legacy = array_filter($settings->template_map ?? [], function (string $key): bool {
+                    $locale = explode(':', $key, 2)[1] ?? null;
+
+                    return $locale !== null && ! isset(UdoLanguage::SELECTABLE[$locale]);
+                }, ARRAY_FILTER_USE_KEY);
+                $updates['template_map'] = ($updates['template_map'] ?? []) + $legacy;
+            }
+            $settings->fill($updates)->fill(['updated_by' => $request->user()->id])->save();
 
             AuditLog::record(
                 actor: $request->user(),

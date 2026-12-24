@@ -79,15 +79,19 @@ class OperationsCompletionTest extends TestCase
         $this->get($firstLink.'0')->assertGone();
 
         $localized = ConsentText::create([
-            'version' => 'demo-kn-1', 'language' => 'kn', 'active' => true,
-            'purpose' => 'Demo only', 'controller_name' => 'Demo', 'body' => 'Synthetic Kannada consent notice',
+            'version' => 'demo-ta-1', 'language' => 'ta', 'active' => true,
+            'purpose' => 'Demo only', 'controller_name' => 'Demo', 'body' => 'Synthetic Tamil consent notice',
         ]);
-        $this->get($firstLink)->assertOk()->assertSee('Synthetic Kannada consent notice');
+        $this->get($firstLink)->assertOk()->assertSee('Synthetic Tamil consent notice');
         $payload = [
-            'name' => 'Referred Driver', 'language' => 'kn', 'wa_number' => '9333435004', 'consent' => 1,
+            'name' => 'Referred Driver', 'language' => 'ta', 'wa_number' => '9333435004', 'consent' => 1,
             'consent_text_id' => $localized->id, 'submission_key' => Str::uuid()->toString(),
         ];
         $this->post($firstLink, [...$payload, 'language' => 'xx'])->assertSessionHasErrors('language');
+        foreach (['hi', 'kn'] as $retiredLanguage) {
+            $this->postJson($firstLink, [...$payload, 'language' => $retiredLanguage])
+                ->assertUnprocessable()->assertJsonValidationErrors('language');
+        }
         $this->post($firstLink, [...$payload, 'consent' => 0])->assertSessionHasErrors('consent');
         $this->post($firstLink, [...$payload, 'wa_number' => '9333435002'])->assertConflict();
         $checkHeaders = ['X-UDO-Referral-Check' => '1'];
@@ -105,7 +109,7 @@ class OperationsCompletionTest extends TestCase
 
         $lead = Lead::where('wa_number', '+919333435004')->sole();
         $this->assertSame($first->id, $lead->referrer_lead_id);
-        $this->assertSame('kn', $lead->language);
+        $this->assertSame('ta', $lead->language);
         $this->assertSame($localized->id, $lead->latestConsent->consent_text_id);
         $this->assertSame('referral_form', $lead->latestConsent->channel);
         $this->assertSame($first->id, $lead->receivedReferral->referrer_lead_id);

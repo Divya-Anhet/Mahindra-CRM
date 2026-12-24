@@ -151,7 +151,8 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
     try {
       final lead = await widget.api.saveManualLead(widget.token, {
         'name': _name,
-        'language': _language,
+        if (widget.lead == null || _language != widget.lead!.language)
+          'language': _language,
         if (widget.lead == null) ...{
           'wa_number': _mobile,
           'submission_key': _submissionKey,

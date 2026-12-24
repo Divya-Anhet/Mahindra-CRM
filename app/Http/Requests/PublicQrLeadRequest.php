@@ -7,6 +7,7 @@ use App\Support\MobileNumber;
 use App\Support\UdoLanguage;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class PublicQrLeadRequest extends FormRequest
 {
@@ -19,7 +20,7 @@ class PublicQrLeadRequest extends FormRequest
     {
         return [
             ...LeadIntakeFields::rules(),
-            'language' => ['sometimes', 'required', 'string', 'in:en,ta,kn,hi'],
+            'language' => ['sometimes', 'required', 'string', Rule::in(array_keys(UdoLanguage::SELECTABLE))],
             'name' => ['required', 'string', 'max:150'],
             'stand_id' => ['nullable', 'integer', 'min:1'],
             'wa_number' => [
