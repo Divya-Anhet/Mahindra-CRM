@@ -1307,10 +1307,11 @@ class WhatsAppAndTestDriveTest extends TestCase
         }
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $journey->retryOutstandingOffers($lead->fresh());
-        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons'], array_column($gateway->sent(), 'method'));
+        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons', 'text'], array_column($gateway->sent(), 'method'));
         $this->assertSame('udo_test_drive_confirmation', $gateway->sent()[1]['payload']['template_name']);
         if (! $alreadyAnswered) {
             $this->assertSame('finance_assistance:yes', $gateway->sent()[2]['payload']['buttons'][0]['id']);
+            $this->assertSame('Thank you for contacting Mahindra. Please type Hi in the text box.', $gateway->sent()[3]['payload']['body']);
         }
     }
 

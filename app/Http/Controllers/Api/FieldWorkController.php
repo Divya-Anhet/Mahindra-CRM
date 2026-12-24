@@ -26,7 +26,7 @@ class FieldWorkController extends Controller
             'attendance' => $attendance === null ? null : $this->attendance($attendance),
             'attendance_blocker' => $attendance === null ? $fieldWork->attendanceBlocker($request->user()) : null,
             'showroom' => $request->user()->showroom?->only(['id', 'name']),
-            'location_enabled' => (bool) config('udo.visit_gps_enabled'),
+            'location_enabled' => $rules->visitLocationEnabled(),
             'visit_requires_location' => $rules->value('visit_requires_location', on: now(config('udo.display_timezone', 'Asia/Kolkata'))->startOfMonth()) === true,
             'near_me_radius_km' => ($radius = $rules->value('near_me_radius_km')) === null ? null : (float) $radius,
             'work_types' => WorkActivity::TYPES,

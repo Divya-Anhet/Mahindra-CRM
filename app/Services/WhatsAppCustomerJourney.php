@@ -129,7 +129,7 @@ class WhatsAppCustomerJourney
             $recipient = $chatbot->salesRecipient($lead);
             if ($recipient !== null) {
                 $this->notifications->salesCallback($lead, $recipient, $key);
-                app(FollowUpTasks::class)->requestFromCustomer($lead);
+                app(FollowUpTasks::class)->requestFromCustomer($lead, $recipient);
             }
             $this->outbound->queueCustomerSession($lead, 'chat_sales', $key);
 

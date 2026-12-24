@@ -125,9 +125,19 @@ class TravelClaimTest extends TestCase
 
     private function rules(array $values, string $month = '2026-12'): void
     {
-        app(TargetRules::class)->save(TargetRuleGroup::Travel, $values + [
+        $start = CarbonImmutable::parse($month.'-01', 'Asia/Kolkata');
+        $payload = $values + [
             'km_method' => 'entered', 'claim_work_types' => ['field_work', 'test_drive'], 'claim_vehicle_types' => ['Car', 'Two-wheeler'], 'claim_approver' => 'manager',
-        ], CarbonImmutable::parse($month.'-01', 'Asia/Kolkata'), null, $this->admin);
+        ];
+        if ($start->lt(app(TargetRules::class)->earliestStart(TargetRuleGroup::Travel))) {
+            $now = CarbonImmutable::now('Asia/Kolkata');
+            $this->travelTo($start->subDay());
+            app(TargetRules::class)->save(TargetRuleGroup::Travel, $payload, $start, null, $this->admin);
+            $this->travelTo($now);
+
+            return;
+        }
+        app(TargetRules::class)->save(TargetRuleGroup::Travel, $payload, $start, null, $this->admin);
     }
 
     private function activity(string $type, ?float $km, string $at = '2026-12-24 10:00', ?float $lat = null): WorkActivity

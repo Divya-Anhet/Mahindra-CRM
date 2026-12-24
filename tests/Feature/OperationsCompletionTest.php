@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Enums\TargetRuleGroup;
 use App\Models\AppSetting;
 use App\Models\AutoStand;
 use App\Models\Consent;
@@ -17,9 +18,11 @@ use App\Models\TestDriveSlot;
 use App\Models\User;
 use App\Services\InboundMessageHandler;
 use App\Services\StaffAuthentication;
+use App\Services\TargetRules;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsAppReferralService;
 use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -256,7 +259,9 @@ class OperationsCompletionTest extends TestCase
 
     public function test_enabled_visit_observations_are_validated_and_retained(): void
     {
-        config(['udo.visit_observed_count_enabled' => true, 'udo.visit_gps_enabled' => true]);
+        config(['udo.visit_observed_count_enabled' => true]);
+        $admin = $this->staff(StaffRole::Admin, '+919333435039');
+        app(TargetRules::class)->save(TargetRuleGroup::Distances, ['visit_gps_enabled' => true], CarbonImmutable::today('Asia/Kolkata'), null, $admin);
         $seller = $this->staff(StaffRole::Salesperson, '+919333435040');
         $stand = AutoStand::create(['name' => 'Test stand', 'locality' => 'Central', 'auto_count' => 12, 'active' => true]);
         $url = '/api/v1/stands/'.$stand->id.'/visits';

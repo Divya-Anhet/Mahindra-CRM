@@ -21,6 +21,8 @@ class WhatsAppJourney
 {
     private const RETRYABLE_FEEDBACK_ERRORS = ['130429', '131000', '131016', '131047', 'provider_failed'];
 
+    private const DEFAULT_CLOSING_TEXT = 'Thank you for contacting Mahindra. Please type Hi in the text box.';
+
     public function __construct(
         private readonly OutboundMessageService $outbound,
         private readonly OperationsNotifications $notifications,
@@ -55,27 +57,36 @@ class WhatsAppJourney
         }, 3);
     }
 
-    /** Tamil stays off until its approved wording is saved in settings. */
+    /** Tamil uses the same closing message as English unless an admin saves custom wording in settings. */
     public static function closingText(?string $language): ?string
     {
         return match (UdoLanguage::base($language)) {
-            'en' => 'Thank you for contacting Mahindra. Please type Hi in the text box.',
-            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : null,
+            'en' => self::DEFAULT_CLOSING_TEXT,
+            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : self::DEFAULT_CLOSING_TEXT,
             default => null,
         };
     }
 
     public function closingMessageSent(Lead $lead): bool
     {
-        return $lead->messageLogs()->where('direction', 'out')->where('transition_key', 'like', 'journey_closing:%')
+        $key = 'journey_closing:'.($this->activeRenewal($lead)?->id ?? 0);
+
+        return $lead->messageLogs()->where('direction', 'out')->where('transition_key', $key)
             ->whereIn('status', ['sent', 'delivered', 'read'])->exists();
     }
 
     private function isFinished(Lead $lead): bool
     {
-        return $this->decision($lead, 'finance_assistance') !== null
+        if ($this->decision($lead, 'finance_assistance') !== null
             || $this->decision($lead, 'purchase_interest') === false
-            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false);
+            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false)) {
+            return true;
+        }
+
+        $financePrompt = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question');
+
+        return $financePrompt !== null
+            && in_array($financePrompt->status, ['sent', 'delivered', 'read'], true);
     }
 
     public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask

@@ -61,7 +61,7 @@ class CustomerController extends Controller
 
         return view('master.customers.show', [
             'customer' => $record,
-            'visits' => $record->visits()->with('salesperson:id,name')->latest('visited_at')->latest('id')->paginate(20),
+            'visits' => $record->visits()->visibleTo($request->user())->with('salesperson:id,name')->latest('visited_at')->latest('id')->paginate(20),
             'stands' => AutoStand::where('active', true)->orWhere('id', $record->stand_id)->orderBy('name')->get(['id', 'name']),
         ]);
     }

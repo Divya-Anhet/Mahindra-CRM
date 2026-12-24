@@ -23,12 +23,15 @@ class TargetRuleRequest extends FormRequest
     public function rules(): array
     {
         $group = $this->group();
-        $thisMonth = CarbonImmutable::today((string) config('udo.display_timezone', 'Asia/Kolkata'))->format('Y-m');
+        $nextMonth = CarbonImmutable::today((string) config('udo.display_timezone', 'Asia/Kolkata'))
+            ->startOfMonth()
+            ->addMonth()
+            ->format('Y-m');
 
         return [
             ...$group->rules(),
             'starts_on' => $group->startsMonthly()
-                ? ['bail', 'required', 'date_format:Y-m', 'after_or_equal:'.$thisMonth]
+                ? ['bail', 'required', 'date_format:Y-m', 'after_or_equal:'.$nextMonth]
                 : ['prohibited'],
             'salesperson_id' => $group->allowsOverrides()
                 ? ['nullable', 'integer', Rule::exists('users', 'id')->where('role', StaffRole::Salesperson->value)]
@@ -39,7 +42,7 @@ class TargetRuleRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'starts_on.after_or_equal' => 'Choose this month or a later month.',
+            'starts_on.after_or_equal' => 'Monthly rules can start from next month onwards so a month in progress never changes.',
             'required_with' => 'Choose :attribute before saving a rate per kilometre.',
             'salesperson_id.prohibited' => 'This rule applies to everyone.',
         ];

@@ -2,13 +2,14 @@
 
 namespace App\Http\Requests;
 
+use App\Services\TargetRules;
 use Illuminate\Foundation\Http\FormRequest;
 
 class CustomerVisitRequest extends FormRequest
 {
     public function rules(): array
     {
-        $location = config('udo.visit_gps_enabled') ? 'nullable' : 'prohibited';
+        $location = app(TargetRules::class)->visitLocationEnabled() ? 'nullable' : 'prohibited';
 
         return [
             'submission_key' => ['required', 'uuid'],

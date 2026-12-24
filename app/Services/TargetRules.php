@@ -21,6 +21,15 @@ class TargetRules
     private ?Collection $rows = null;
 
     /**
+     * Whether visit and field-work location recording is turned on by an admin.
+     * Defaults to off until the dealership decides who sees location history and for how long.
+     */
+    public function visitLocationEnabled(?CarbonInterface $on = null): bool
+    {
+        return $this->value('visit_gps_enabled', on: $on) === true;
+    }
+
+    /**
      * The value for a salesperson on a date. An override wins over the value for everyone.
      */
     public function value(string $key, ?int $salespersonId = null, ?CarbonInterface $on = null): mixed
@@ -64,14 +73,9 @@ class TargetRules
             return $today;
         }
 
-        $month = $today->startOfMonth();
-        $scopes = [TargetRule::EVERYONE, $salesperson?->id ?? TargetRule::EVERYONE];
-        $inForce = $this->rows()->contains(fn (TargetRule $rule): bool => array_key_exists($rule->key, $group->fields())
-            && in_array($rule->scope_id, $scopes, true)
-            && $rule->effective_from->toDateString() <= $month->toDateString());
-
-        // First-time setup may cover the current month. Later changes never alter it.
-        return $inForce ? $month->addMonth() : $month;
+        // Limits, targets and counting rules always start on the first of a future month
+        // so a month already in progress never changes, including first-time setup.
+        return $today->startOfMonth()->addMonth();
     }
 
     /**
@@ -107,6 +111,8 @@ class TargetRules
                     ]);
                 }
 
+                $this->guardLocationConsistency($group, $changes, $startsOn);
+
                 foreach ($changes as $key => [$before, $value]) {
                     $rule = TargetRule::updateOrCreate(
                         ['key' => $key, 'scope_id' => $scopeId, 'effective_from' => $startsOn->toDateString()],
@@ -124,6 +130,36 @@ class TargetRules
             }, 3);
         } finally {
             $this->rows = null;
+        }
+    }
+
+    /**
+     * Prevent requiring a visit location when visit location capture is off.
+     *
+     * @param  array<string, array{0: mixed, 1: mixed}>  $changes
+     */
+    private function guardLocationConsistency(TargetRuleGroup $group, array $changes, CarbonImmutable $startsOn): void
+    {
+        if ($group === TargetRuleGroup::Visits
+            && array_key_exists('visit_requires_location', $changes)
+            && $changes['visit_requires_location'][1] === true
+            && ! $this->visitLocationEnabled($startsOn)) {
+            throw ValidationException::withMessages([
+                'visit_requires_location' => 'Turn on "Record location on visits and field work" in Distances before requiring a location for visits to count.',
+            ]);
+        }
+
+        if ($group === TargetRuleGroup::Distances
+            && array_key_exists('visit_gps_enabled', $changes)
+            && $changes['visit_gps_enabled'][1] !== true) {
+            $requiredNow = $this->value('visit_requires_location') === true;
+            $requiredLater = $this->scheduled('visit_requires_location', TargetRule::EVERYONE)
+                ->contains(fn (TargetRule $rule): bool => $rule->value === true);
+            if ($requiredNow || $requiredLater) {
+                throw ValidationException::withMessages([
+                    'visit_gps_enabled' => 'Turn off "A visit needs a recorded location to count" in Repeat visits before turning off visit location recording.',
+                ]);
+            }
         }
     }
 

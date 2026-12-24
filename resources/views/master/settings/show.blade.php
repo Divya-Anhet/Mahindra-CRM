@@ -45,7 +45,7 @@
                 <legend>WhatsApp closing message</legend>
                 <p class="muted">Sent once after the last automated message of a QR enquiry. English: "Thank you for contacting Mahindra. Please type Hi in the text box."</p>
                 <x-ui.input name="closing_message_ta" label="Approved Tamil message" :value="$settings->closing_message_ta" maxlength="1000"
-                    help="While this is blank, Tamil customers do not get a closing message." />
+                    help="Leave blank to send the same closing message as English, or enter approved Tamil wording to override it." />
             </fieldset>
 
             <div class="actions">

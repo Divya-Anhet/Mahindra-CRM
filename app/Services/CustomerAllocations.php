@@ -6,6 +6,7 @@ use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\CustomerAllocation;
+use App\Models\Lead;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -64,6 +65,18 @@ class CustomerAllocations
                 $before = ['salesperson_id' => $customer->salesperson_id, 'allocated_for' => $previous?->allocated_for->toDateString()];
                 $customer->update(['salesperson_id' => $locked->id]);
                 AuditLog::record($actor, $customer, $before, ['salesperson_id' => $locked->id, 'allocated_for' => $date->toDateString()], action: 'customer.allocated');
+
+                if ($customer->lead_id !== null) {
+                    $lead = Lead::whereKey($customer->lead_id)->whereNull('anonymized_at')->lockForUpdate()->first();
+                    if ($lead !== null && $lead->salesperson_id !== $locked->id) {
+                        $leadBefore = ['salesperson_id' => $lead->salesperson_id];
+                        $lead->update(['salesperson_id' => $locked->id]);
+                        AuditLog::record($actor, $lead, $leadBefore, [
+                            'salesperson_id' => $locked->id,
+                            'customer_id' => $customer->id,
+                        ], action: 'lead.reallocated');
+                    }
+                }
             }
 
             return [

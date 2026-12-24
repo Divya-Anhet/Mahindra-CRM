@@ -110,6 +110,7 @@ enum TargetRuleGroup: string
             self::Distances => [
                 'attendance_radius_metres' => ['label' => 'Showroom attendance distance (metres)', 'type' => 'integer', 'blank' => 'Attendance off'],
                 'near_me_radius_km' => ['label' => '"Near me" distance (km)', 'type' => 'decimal', 'blank' => 'Distance filter off'],
+                'visit_gps_enabled' => ['label' => 'Record location on visits and field work', 'type' => 'boolean', 'blank' => 'Off'],
             ],
             self::FollowUps => [
                 'follow_up_due_minutes' => ['label' => 'Follow up within (minutes)', 'type' => 'integer', 'blank' => 'By the end of the day'],

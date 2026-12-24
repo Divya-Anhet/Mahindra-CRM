@@ -59,8 +59,14 @@ class FieldWorkTest extends TestCase
 
     public function test_work_type_asks_for_transport_and_records_location_only_where_allowed(): void
     {
-        config(['udo.visit_gps_enabled' => true]);
         $post = fn (array $input) => $this->postJson('/api/v1/work-activities', $input + ['submission_key' => (string) Str::uuid()]);
+
+        // Visit location capture defaults to off until an admin enables it in Targets & rules.
+        $this->getJson('/api/v1/field-setup')->assertOk()->assertJsonPath('data.location_enabled', false);
+        $post(['type' => 'field_work', 'lat' => 11.1, 'lng' => 77])->assertUnprocessable()->assertJsonValidationErrors('lat');
+
+        app(TargetRules::class)->save(TargetRuleGroup::Distances, ['visit_gps_enabled' => true], CarbonImmutable::today('Asia/Kolkata'), null, $this->admin);
+        $this->getJson('/api/v1/field-setup')->assertOk()->assertJsonPath('data.location_enabled', true);
 
         $post(['type' => 'showroom'])->assertUnprocessable()->assertJsonValidationErrors('transport');
         $post(['type' => 'test_drive'])->assertUnprocessable()->assertJsonValidationErrors('transport');

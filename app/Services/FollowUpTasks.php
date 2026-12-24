@@ -97,12 +97,16 @@ class FollowUpTasks
     }
 
     /** A customer who asks again while a request is open keeps the same task. */
-    public function requestFromCustomer(Lead $lead): ?FollowUpTask
+    public function requestFromCustomer(Lead $lead, ?User $fallbackAssignee = null): ?FollowUpTask
     {
-        return DB::transaction(function () use ($lead): ?FollowUpTask {
+        return DB::transaction(function () use ($lead, $fallbackAssignee): ?FollowUpTask {
             $locked = Lead::lockForUpdate()->findOrFail($lead->id);
-            $assignee = User::where('active', true)->where('role', StaffRole::Salesperson)->find((int) $locked->salesperson_id);
-            if ($assignee === null || $locked->anonymized_at !== null || $locked->status === LeadStatus::Lost) {
+            if ($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost) {
+                return null;
+            }
+
+            $assignee = $this->resolveCustomerRequestAssignee($locked, $fallbackAssignee);
+            if ($assignee === null) {
                 return null;
             }
             $open = $locked->followUpTasks()->open()->where('automation_key', 'like', 'customer_request:%')->first();
@@ -125,6 +129,18 @@ class FollowUpTasks
 
             return $task;
         }, 3);
+    }
+
+    private function resolveCustomerRequestAssignee(Lead $lead, ?User $fallbackAssignee): ?User
+    {
+        $activeSalesperson = fn (?int $id): ?User => $id === null
+            ? null
+            : User::where('active', true)->where('role', StaffRole::Salesperson)->find($id);
+
+        return $activeSalesperson($lead->customer()->whereNull('anonymized_at')->value('salesperson_id'))
+            ?? $activeSalesperson($lead->salesperson_id)
+            ?? ($fallbackAssignee !== null ? $activeSalesperson($fallbackAssignee->id) : null)
+            ?? app(ChatbotFlowService::class)->salesAssignee();
     }
 
     public function linkWhatsAppTask(WhatsAppFollowUpTask $entry, Lead $lead, ?TestDrive $drive = null): ?FollowUpTask

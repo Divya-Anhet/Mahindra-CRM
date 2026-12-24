@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Purchase extends Model
 {
-    protected $fillable = ['lead_id', 'verified_by', 'verified_at', 'notes'];
+    protected $fillable = ['lead_id', 'salesperson_id', 'verified_by', 'verified_at', 'notes'];
 
     protected function casts(): array
     {
@@ -19,6 +19,11 @@ class Purchase extends Model
     public function lead(): BelongsTo
     {
         return $this->belongsTo(Lead::class, 'lead_id');
+    }
+
+    public function salesperson(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'salesperson_id');
     }
 
     public function verifiedBy(): BelongsTo

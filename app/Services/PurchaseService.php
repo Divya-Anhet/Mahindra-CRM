@@ -44,6 +44,7 @@ class PurchaseService
 
             $purchase = Purchase::create([
                 'lead_id' => $lockedLead->id,
+                'salesperson_id' => $lockedLead->salesperson_id,
                 'verified_by' => $actor->id,
                 'verified_at' => $now,
                 'notes' => $notes,
@@ -55,6 +56,7 @@ class PurchaseService
                 before: null,
                 after: [
                     'lead_id' => $lockedLead->id,
+                    'salesperson_id' => $lockedLead->salesperson_id,
                     'verified_by' => $actor->id,
                     'verified_at' => $now->toIso8601String(),
                 ],

@@ -29,7 +29,7 @@ class LeadClassificationController extends Controller
                 $locked->last_activity_at = now('UTC');
                 $locked->save();
                 AuditLog::record($request->user(), $locked, ['classification' => $previous->value],
-                    ['classification' => $locked->classification->value], action: 'lead.classification');
+                    ['classification' => $locked->classification->value, 'salesperson_id' => $locked->salesperson_id], action: 'lead.classification');
                 if ($locked->classification === LeadClassification::Booked) {
                     app(OutboundMessageService::class)->queueCustomerTemplate($locked, 'vehicle_booking_question', 'booking:'.$locked->id);
                 }

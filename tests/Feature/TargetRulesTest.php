@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Enums\StaffRole;
+use App\Enums\TargetRuleGroup;
 use App\Models\AuditLog;
 use App\Models\TargetRule;
 use App\Models\User;
@@ -26,24 +27,41 @@ class TargetRulesTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Kolkata'));
     }
 
-    public function test_nothing_is_preset_and_first_setup_can_cover_the_current_month(): void
+    public function test_nothing_is_preset_and_first_setup_starts_from_the_next_month(): void
     {
         $this->authenticate($this->staff());
         $this->assertDatabaseCount('target_rules', 0);
         $this->getJson(self::URL)->assertOk()
             ->assertJsonPath('data.groups.allocation.values.monthly_allocation_limit.value', null)
-            ->assertJsonPath('data.groups.allocation.earliest_start', '2026-12-01');
-
-        $this->patchJson(self::URL.'/allocation', ['monthly_allocation_limit' => 30, 'allocation_limit_action' => 'block', 'starts_on' => '2026-12'])
-            ->assertOk()->assertJsonPath('data.groups.allocation.values.monthly_allocation_limit.value', 30)
             ->assertJsonPath('data.groups.allocation.earliest_start', '2027-01-01');
+
+        // Even first-time setup never alters a month already in progress.
+        $this->patchJson(self::URL.'/allocation', ['monthly_allocation_limit' => 30, 'allocation_limit_action' => 'block', 'starts_on' => '2026-12'])
+            ->assertUnprocessable()->assertJsonValidationErrors('starts_on');
+
+        $this->patchJson(self::URL.'/allocation', ['monthly_allocation_limit' => 30, 'allocation_limit_action' => 'block', 'starts_on' => '2027-01'])
+            ->assertOk()->assertJsonPath('data.groups.allocation.values.monthly_allocation_limit.value', null)
+            ->assertJsonPath('data.groups.allocation.values.monthly_allocation_limit.scheduled.0', ['starts_on' => '2027-01-01', 'value' => 30])
+            ->assertJsonPath('data.groups.allocation.earliest_start', '2027-01-01');
+
+        // Verify month-boundary transition in Asia/Kolkata (IST = UTC+5:30).
+        $rules = app(TargetRules::class);
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 18:29:59', 'UTC'));
+        $this->assertNull($rules->value('monthly_allocation_limit'));
+        $this->assertSame('2027-01-01', $rules->earliestStart(TargetRuleGroup::Allocation)->toDateString());
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-31 18:30:00', 'UTC'));
+        $this->assertSame(30, $rules->value('monthly_allocation_limit'));
+        $this->assertSame('2027-02-01', $rules->earliestStart(TargetRuleGroup::Allocation)->toDateString());
     }
 
     public function test_changing_booking_to_retail_next_month_leaves_this_month_unchanged(): void
     {
         $admin = $this->staff();
         $this->authenticate($admin);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 12:00', 'Asia/Kolkata'));
         $this->patchJson(self::URL.'/sale-event', ['sale_event' => 'booking', 'starts_on' => '2026-12'])->assertOk();
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Kolkata'));
 
         $this->patchJson(self::URL.'/sale-event', ['sale_event' => 'retail', 'starts_on' => '2026-12'])
             ->assertUnprocessable()->assertJsonValidationErrors('starts_on');
@@ -71,7 +89,9 @@ class TargetRulesTest extends TestCase
         $this->authenticate($this->staff());
         $first = $this->staff(StaffRole::Salesperson, '+919000000002');
         $second = $this->staff(StaffRole::Salesperson, '+919000000003');
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 12:00', 'Asia/Kolkata'));
         $this->patchJson(self::URL.'/monthly-sales', ['monthly_sales_target' => 4, 'starts_on' => '2026-12'])->assertOk();
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Kolkata'));
 
         // The value for everyone is already in force, so an override also waits for next month.
         $override = ['monthly_sales_target' => 6, 'salesperson_id' => $first->id];
@@ -114,21 +134,42 @@ class TargetRulesTest extends TestCase
     public function test_travel_claims_need_complete_rules_and_distances_apply_immediately(): void
     {
         $this->authenticate($this->staff());
-        $this->patchJson(self::URL.'/travel', ['claim_rate_per_km' => '3.5', 'starts_on' => '2026-12'])
+        $this->patchJson(self::URL.'/travel', ['claim_rate_per_km' => '3.5', 'starts_on' => '2027-01'])
             ->assertUnprocessable()->assertJsonValidationErrors(['km_method', 'claim_work_types', 'claim_vehicle_types', 'claim_approver']);
         $this->patchJson(self::URL.'/travel', [
             'claim_rate_per_km' => '3.5', 'km_method' => 'entered', 'claim_work_types' => ['test_drive', 'field_work'],
-            'claim_vehicle_types' => 'Two-wheeler, Car', 'claim_approver' => 'manager', 'starts_on' => '2026-12',
+            'claim_vehicle_types' => 'Two-wheeler, Car', 'claim_approver' => 'manager', 'starts_on' => '2027-01',
         ])->assertOk()
-            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.value', '3.50')
-            ->assertJsonPath('data.groups.travel.values.claim_work_types.value', ['field_work', 'test_drive'])
-            ->assertJsonPath('data.groups.travel.values.claim_vehicle_types.value', ['Two-wheeler', 'Car']);
+            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.scheduled.0', ['starts_on' => '2027-01-01', 'value' => '3.50'])
+            ->assertJsonPath('data.groups.travel.values.claim_work_types.scheduled.0', ['starts_on' => '2027-01-01', 'value' => ['field_work', 'test_drive']])
+            ->assertJsonPath('data.groups.travel.values.claim_vehicle_types.scheduled.0', ['starts_on' => '2027-01-01', 'value' => ['Two-wheeler', 'Car']]);
 
         foreach ([150, 200] as $metres) {
             $this->patchJson(self::URL.'/distances', ['attendance_radius_metres' => $metres])->assertOk()
                 ->assertJsonPath('data.groups.distances.values.attendance_radius_metres.value', $metres);
         }
         $this->patchJson(self::URL.'/unknown', [])->assertNotFound();
+    }
+
+    public function test_visit_location_recording_defaults_off_and_blocks_requiring_location_while_off(): void
+    {
+        $this->authenticate($this->staff());
+        $this->assertFalse(app(TargetRules::class)->visitLocationEnabled());
+
+        $this->patchJson(self::URL.'/visits', ['visit_requires_location' => true, 'starts_on' => '2027-01'])
+            ->assertUnprocessable()->assertJsonValidationErrors('visit_requires_location');
+
+        $this->patchJson(self::URL.'/distances', ['visit_gps_enabled' => true])->assertOk()
+            ->assertJsonPath('data.groups.distances.values.visit_gps_enabled.value', true);
+        $this->assertTrue(app(TargetRules::class)->visitLocationEnabled());
+
+        $this->patchJson(self::URL.'/visits', ['visit_requires_location' => true, 'starts_on' => '2027-01'])->assertOk();
+        $this->patchJson(self::URL.'/distances', ['visit_gps_enabled' => false])
+            ->assertUnprocessable()->assertJsonValidationErrors('visit_gps_enabled');
+
+        $this->patchJson(self::URL.'/visits', ['visit_requires_location' => false, 'starts_on' => '2027-01'])->assertOk();
+        $this->patchJson(self::URL.'/distances', ['visit_gps_enabled' => false])->assertOk();
+        $this->assertFalse(app(TargetRules::class)->visitLocationEnabled());
     }
 
     public function test_admin_page_saves_a_form_shows_history_and_keeps_errors_on_the_submitted_group(): void
@@ -145,7 +186,7 @@ class TargetRulesTest extends TestCase
         $this->get($page)->assertOk()->assertSee('Customer count')->assertSee($admin->name)->assertSee('24 Dec 2026');
 
         $this->from($page)->followingRedirects()
-            ->patch("$page/daily-targets", ['group' => 'daily-targets', 'daily_visit_target' => 0, 'starts_on' => '2026-12'])
+            ->patch("$page/daily-targets", ['group' => 'daily-targets', 'daily_visit_target' => 0, 'starts_on' => '2027-01'])
             ->assertOk()->assertSee('daily_visit_target-error')->assertSee('Review the highlighted fields.');
     }
 

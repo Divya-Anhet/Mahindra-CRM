@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\WorkActivity;
+use App\Services\TargetRules;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -11,7 +12,7 @@ class WorkActivityRequest extends FormRequest
     public function rules(): array
     {
         // Location is recorded only at attendance, visits and test drives.
-        $location = config('udo.visit_gps_enabled') && in_array($this->input('type'), ['field_work', 'test_drive'], true) ? 'nullable' : 'prohibited';
+        $location = app(TargetRules::class)->visitLocationEnabled() && in_array($this->input('type'), ['field_work', 'test_drive'], true) ? 'nullable' : 'prohibited';
 
         return [
             'submission_key' => ['required', 'uuid'],

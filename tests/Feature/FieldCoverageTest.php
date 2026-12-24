@@ -9,6 +9,7 @@ use App\Enums\TargetRuleGroup;
 use App\Models\AuditLog;
 use App\Models\AutoStand;
 use App\Models\Customer;
+use App\Models\CustomerAllocation;
 use App\Models\CustomerVisit;
 use App\Models\Lead;
 use App\Models\Purchase;
@@ -16,6 +17,8 @@ use App\Models\StandThreshold;
 use App\Models\User;
 use App\Services\CustomerAllocations;
 use App\Services\FieldCoverage;
+use App\Services\HistoricalSalesAttribution;
+use App\Services\PurchaseService;
 use App\Services\TargetRules;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -65,6 +68,9 @@ class FieldCoverageTest extends TestCase
     {
         $this->rule(TargetRuleGroup::Allocation, ['monthly_allocation_limit' => 200]);
         $this->rule(TargetRuleGroup::DailyTargets, ['daily_visit_target' => 10, 'daily_allocation_target' => 5]);
+        $this->travelTo(CarbonImmutable::parse('2026-11-30 12:00', 'Asia/Kolkata'));
+        $this->rule(TargetRuleGroup::Distances, ['visit_gps_enabled' => true]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Kolkata'));
         $this->rule(TargetRuleGroup::Visits, ['repeat_visit_rule' => 'daily', 'visit_requires_location' => true]);
         $customers = collect(range(1, 4))->map(fn (int $n) => $this->customer($n));
         app(CustomerAllocations::class)->allocate($customers->pluck('id')->all(), $this->seller, CarbonImmutable::today('Asia/Kolkata'), $this->admin);
@@ -76,6 +82,75 @@ class FieldCoverageTest extends TestCase
         $this->assertSame(['value' => 1, 'target' => 10], $this->figure('visited_today'));
         $this->assertSame(2, $this->figure('still_to_visit')['value']);
         $this->assertSame(1, $this->figure('covered')['value']);
+    }
+
+    public function test_allocated_for_the_day_shows_without_a_daily_allocation_target(): void
+    {
+        $customers = collect(range(1, 3))->map(fn (int $n) => $this->customer($n));
+        app(CustomerAllocations::class)->allocate($customers->pluck('id')->all(), $this->seller, CarbonImmutable::today('Asia/Kolkata'), $this->admin);
+
+        $this->assertSame(['value' => 3, 'target' => null], $this->figure('allocated_today'));
+    }
+
+    public function test_reallocation_preserves_prior_sales_credits_future_sales_and_reports_ambiguous_records(): void
+    {
+        $second = $this->staff(StaffRole::Salesperson, '+919000000003');
+        $bookedBefore = $this->lead(1);
+        $retailBefore = $this->lead(2);
+        $retailBefore->update(['status' => LeadStatus::TestDriveCompleted]);
+        $bookedAfter = $this->lead(3);
+        $retailAfter = $this->lead(4);
+        $retailAfter->update(['status' => LeadStatus::TestDriveCompleted]);
+
+        // Booking and retail recorded while seller 1 owns the leads.
+        AuditLog::record($this->admin, $bookedBefore, ['classification' => 'E'], [
+            'classification' => LeadClassification::Booked->value, 'salesperson_id' => $this->seller->id,
+        ], action: 'lead.classification');
+        app(PurchaseService::class)->recordVerifiedPurchase($retailBefore, $this->admin);
+
+        // Move all four customers (and their linked leads) to seller 2.
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 14:00', 'Asia/Kolkata'));
+        $customerIds = [$bookedBefore->customer->id, $retailBefore->customer->id, $bookedAfter->customer->id, $retailAfter->customer->id];
+        app(CustomerAllocations::class)->allocate($customerIds, $second, CarbonImmutable::today('Asia/Kolkata'), $this->admin);
+
+        // Booking and retail recorded after the move belong to seller 2.
+        AuditLog::record($this->admin, $bookedAfter, ['classification' => 'E'], [
+            'classification' => LeadClassification::Booked->value, 'salesperson_id' => $second->id,
+        ], action: 'lead.classification');
+        app(PurchaseService::class)->recordVerifiedPurchase($retailAfter, $this->admin);
+
+        $coverage = app(FieldCoverage::class)->for(collect([$this->seller, $second]), CarbonImmutable::today('Asia/Kolkata'));
+        $pick = fn (int $userId, string $key): int => collect($coverage[$userId])->firstWhere('key', $key)['value'];
+
+        $this->assertSame(1, $pick($this->seller->id, 'bookings'));
+        $this->assertSame(1, $pick($this->seller->id, 'retails'));
+        $this->assertSame(1, $pick($second->id, 'bookings'));
+        $this->assertSame(1, $pick($second->id, 'retails'));
+
+        // Ambiguous legacy purchase (no snapshot, moved without covering allocation interval) is reported, not misattributed.
+        $ambiguousLead = $this->lead(5);
+        $ambiguousCustomer = $ambiguousLead->customer;
+        $ambiguousCustomer->allocations()->update([
+            'created_at' => CarbonImmutable::parse('2026-12-01 08:00', 'UTC'),
+            'ended_at' => CarbonImmutable::parse('2026-12-05 08:00', 'UTC'),
+        ]);
+        $ambiguousCustomer->allocations()->create([
+            'salesperson_id' => $second->id,
+            'allocated_for' => '2026-12-10',
+            'source' => CustomerAllocation::ALLOCATED,
+            'created_at' => CarbonImmutable::parse('2026-12-10 08:00', 'UTC'),
+        ]);
+        Purchase::create([
+            'lead_id' => $ambiguousLead->id,
+            'salesperson_id' => null,
+            'verified_by' => $this->admin->id,
+            'verified_at' => CarbonImmutable::parse('2026-12-07 08:00', 'UTC'),
+        ]);
+
+        $ambiguous = app(HistoricalSalesAttribution::class)->ambiguousRecords();
+        $this->assertCount(1, $ambiguous);
+        $this->assertSame($ambiguousLead->id, $ambiguous[0]['lead_id']);
+        $this->artisan('udo:audit-sales-attribution')->assertExitCode(1);
     }
 
     public function test_a_change_to_retail_next_month_leaves_this_month_counting_bookings(): void
@@ -151,9 +226,10 @@ class FieldCoverageTest extends TestCase
         $start = $month === null ? $today->startOfMonth() : CarbonImmutable::parse($month.'-01', 'Asia/Kolkata');
         if ($group->startsMonthly() && $start->lt(app(TargetRules::class)->earliestStart($group))) {
             // A rule for a month already under way must have been saved the month before.
+            $now = CarbonImmutable::now('Asia/Kolkata');
             $this->travelTo($start->subDay());
             app(TargetRules::class)->save($group, $values, $start, null, $this->admin);
-            $this->travelTo($start->addDays(23)->setTime(12, 0));
+            $this->travelTo($now);
 
             return;
         }

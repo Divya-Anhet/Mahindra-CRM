@@ -4,11 +4,13 @@ namespace App\Services;
 
 use App\Enums\FollowUpTrigger;
 use App\Enums\LeadStatus;
+use App\Enums\StaffRole;
 use App\Events\LeadCaptured;
 use App\Models\AuditLog;
 use App\Models\AutoStand;
 use App\Models\Consent;
 use App\Models\ConsentText;
+use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\QrCode;
 use App\Models\Suppression;
@@ -193,12 +195,31 @@ class LeadCaptureService
 
     public function captureWebsiteEnquiry(User $assignee, array $input): Lead
     {
-        return $this->capturePhoneEnquiry($assignee, $input, 'website');
+        $resolved = $this->customerSalespersonForNumber($input['wa_number'] ?? null) ?? $assignee;
+
+        return $this->capturePhoneEnquiry($resolved, $input, 'website');
+    }
+
+    private function customerSalespersonForNumber(?string $rawNumber): ?User
+    {
+        $number = MobileNumber::normalizeDriver($rawNumber);
+        if ($number === null) {
+            return null;
+        }
+
+        $customer = Customer::where('mobile', $number)->whereNull('anonymized_at')->first();
+        if ($customer?->salesperson_id === null) {
+            return null;
+        }
+
+        return User::where('active', true)->where('role', StaffRole::Salesperson)->find($customer->salesperson_id);
     }
 
     public function captureChatSalesEnquiry(User $assignee, array $input): Lead
     {
-        return $this->capturePhoneEnquiry($assignee, $input, 'whatsapp');
+        $resolved = $this->customerSalespersonForNumber($input['wa_number'] ?? null) ?? $assignee;
+
+        return $this->capturePhoneEnquiry($resolved, $input, 'whatsapp');
     }
 
     private function capturePhoneEnquiry(User $assignee, array $input, string $source, ?User $actor = null): Lead

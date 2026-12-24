@@ -134,11 +134,12 @@ class CustomerRecordsTest extends TestCase
 
     public function test_moving_a_customer_keeps_earlier_visits_and_past_months_with_the_first_salesperson(): void
     {
-        config(['udo.visit_gps_enabled' => true]);
         $admin = $this->staff();
+        $this->rule(TargetRuleGroup::Distances, ['visit_gps_enabled' => true], $admin);
         $first = $this->staff(StaffRole::Salesperson, '+919000000002');
         $second = $this->staff(StaffRole::Salesperson, '+919000000003');
-        $customer = $this->customer('+919876500001');
+        $lead = $this->lead($first, '+919876500001');
+        $customer = $lead->customer;
         $this->allocate([$customer], $first, $admin);
 
         $url = "/api/v1/customers/{$customer->id}/visits";
@@ -153,6 +154,10 @@ class CustomerRecordsTest extends TestCase
         $this->actingAs($admin, 'web')->patch("/admin/customers/{$customer->id}", ['address' => 'New address', 'lat' => 12.5, 'lng' => 77.5])->assertSessionHasNoErrors();
         $this->travelTo(CarbonImmutable::parse('2027-01-05 10:00', 'Asia/Kolkata'));
         $this->allocate([$customer], $second, $admin);
+
+        // Linked lead ownership moves in the same transaction while past visits stay with the first salesperson.
+        $this->assertSame($second->id, $lead->fresh()->salesperson_id);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'lead.reallocated', 'record_type' => 'leads', 'record_id' => $lead->id]);
 
         $recorded = CustomerVisit::sole();
         $this->assertSame($first->id, $recorded->salesperson_id);
@@ -209,6 +214,18 @@ class CustomerRecordsTest extends TestCase
         $this->get("/admin/customers/{$mine->id}")->assertOk();
         $this->post('/admin/customers/allocate', ['to_salesperson_id' => $own->id, 'allocated_for' => '2026-12-24', 'customer_ids' => [$mine->id]])->assertForbidden();
         $this->get('/admin/customer-imports')->assertForbidden();
+
+        // A visit recorded by another team's salesperson before the customer moved must stay hidden from this manager.
+        CustomerVisit::create([
+            'customer_id' => $mine->id, 'salesperson_id' => $other->id, 'visited_at' => now('UTC')->subDay(),
+            'notes' => 'Other team confidential visit', 'submission_key' => (string) Str::uuid(),
+        ]);
+        CustomerVisit::create([
+            'customer_id' => $mine->id, 'salesperson_id' => $own->id, 'visited_at' => now('UTC'),
+            'notes' => 'Own team visit', 'submission_key' => (string) Str::uuid(),
+        ]);
+        $this->actingAs($manager, 'web')->get("/admin/customers/{$mine->id}")->assertOk()
+            ->assertSee('Own team visit')->assertDontSee('Other team confidential visit');
     }
 
     public function test_erasing_a_lead_also_clears_the_customer_and_visit_locations(): void
@@ -230,8 +247,17 @@ class CustomerRecordsTest extends TestCase
 
     private function rule(TargetRuleGroup $group, array $values, User $admin): void
     {
-        $today = CarbonImmutable::today('Asia/Kolkata');
-        app(TargetRules::class)->save($group, $values, $group->startsMonthly() ? $today->startOfMonth() : $today, null, $admin);
+        $now = CarbonImmutable::now('Asia/Kolkata');
+        $today = $now->startOfDay();
+        $start = $group->startsMonthly() ? $today->startOfMonth() : $today;
+        if ($group->startsMonthly() && $start->lt(app(TargetRules::class)->earliestStart($group))) {
+            $this->travelTo($start->subDay());
+            app(TargetRules::class)->save($group, $values, $start, null, $admin);
+            $this->travelTo($now);
+
+            return;
+        }
+        app(TargetRules::class)->save($group, $values, $start, null, $admin);
     }
 
     private function allocate(array $customers, User $salesperson, User $admin, ?string $date = null): array

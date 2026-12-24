@@ -15,7 +15,10 @@ use Illuminate\Support\Facades\DB;
  */
 class FieldCoverage
 {
-    public function __construct(private readonly TargetRules $rules) {}
+    public function __construct(
+        private readonly TargetRules $rules,
+        private readonly HistoricalSalesAttribution $attribution,
+    ) {}
 
     /**
      * @param  Collection<int, User>  $people
@@ -75,12 +78,14 @@ class FieldCoverage
                     ],
                 },
             ];
-            // The daily allocation target sits beside the monthly figure it feeds.
+            // The daily allocation count always shows alongside the monthly figure, with or without a target.
             $dailyAllocation = $this->rules->value('daily_allocation_target', $id, $month);
-            if ($dailyAllocation !== null) {
-                $figures['allocated'][] = $this->figure('allocated_today', 'Allocated for the day',
-                    $dueToday->get($id, collect())->unique('customer_id')->count(), $dailyAllocation);
-            }
+            $figures['allocated'][] = $this->figure(
+                'allocated_today',
+                'Allocated for the day',
+                $dueToday->get($id, collect())->unique('customer_id')->count(),
+                $dailyAllocation,
+            );
 
             $result[$id] = array_merge(...array_values($shown === null ? $figures : array_intersect_key($figures, array_flip($shown))));
         }
@@ -89,36 +94,79 @@ class FieldCoverage
     }
 
     /**
-     * Counts each lead once, in the month it was first booked.
+     * Counts each lead once, in the month it was first booked, under the salesperson responsible at booking time.
      *
      * @param  array<int, int>  $ids
      */
     private function bookings(array $ids, CarbonImmutable $from, CarbonImmutable $until): Collection
     {
-        $first = DB::table('audit_logs')
-            ->join('leads', 'leads.id', '=', 'audit_logs.record_id')
-            ->where('audit_logs.record_type', 'leads')
-            ->where('audit_logs.action', 'lead.classification')
-            ->where('audit_logs.after_json->classification', LeadClassification::Booked->value)
-            ->whereIn('leads.salesperson_id', $ids)
-            ->groupBy('leads.id', 'leads.salesperson_id')
-            ->select('leads.salesperson_id')->selectRaw('MIN(audit_logs.created_at) as booked_at');
+        if ($ids === []) {
+            return collect();
+        }
 
-        return DB::query()->fromSub($first, 'first_bookings')
-            ->where('booked_at', '>=', $from)->where('booked_at', '<', $until)
-            ->groupBy('salesperson_id')->selectRaw('salesperson_id, COUNT(*) as total')->pluck('total', 'salesperson_id');
+        $firstIds = DB::table('audit_logs')
+            ->where('record_type', 'leads')
+            ->where('action', 'lead.classification')
+            ->where('after_json->classification', LeadClassification::Booked->value)
+            ->groupBy('record_id')
+            ->selectRaw('MIN(id) as first_id');
+
+        $rows = DB::table('audit_logs')
+            ->joinSub($firstIds, 'first_bookings', fn ($join) => $join->on('audit_logs.id', '=', 'first_bookings.first_id'))
+            ->join('leads', 'leads.id', '=', 'audit_logs.record_id')
+            ->where('audit_logs.created_at', '>=', $from)
+            ->where('audit_logs.created_at', '<', $until)
+            ->get([
+                'leads.id as lead_id',
+                'leads.salesperson_id as current_salesperson_id',
+                'audit_logs.created_at as event_at',
+                'audit_logs.after_json',
+            ])
+            ->map(function (object $row): object {
+                $after = json_decode((string) $row->after_json, true);
+                $row->explicit_salesperson_id = isset($after['salesperson_id']) ? (int) $after['salesperson_id'] : null;
+
+                return $row;
+            });
+
+        $idLookup = array_flip($ids);
+
+        return $this->attribution->resolve($rows)
+            ->filter(fn (array $item): bool => ! $item['ambiguous'] && $item['salesperson_id'] !== null && isset($idLookup[$item['salesperson_id']]))
+            ->countBy('salesperson_id');
     }
 
     /**
+     * Counts verified retails in the window under the salesperson responsible at verification time.
+     *
      * @param  array<int, int>  $ids
      */
     private function retails(array $ids, CarbonImmutable $from, CarbonImmutable $until): Collection
     {
-        return DB::table('purchases')->join('leads', 'leads.id', '=', 'purchases.lead_id')
-            ->whereIn('leads.salesperson_id', $ids)
-            ->where('purchases.verified_at', '>=', $from)->where('purchases.verified_at', '<', $until)
-            ->groupBy('leads.salesperson_id')->selectRaw('leads.salesperson_id, COUNT(DISTINCT leads.id) as total')
-            ->pluck('total', 'salesperson_id');
+        if ($ids === []) {
+            return collect();
+        }
+
+        $rows = DB::table('purchases')
+            ->join('leads', 'leads.id', '=', 'purchases.lead_id')
+            ->where('purchases.verified_at', '>=', $from)
+            ->where('purchases.verified_at', '<', $until)
+            ->orderBy('purchases.verified_at')
+            ->orderBy('purchases.id')
+            ->get([
+                'leads.id as lead_id',
+                'leads.salesperson_id as current_salesperson_id',
+                'purchases.verified_at as event_at',
+                'purchases.salesperson_id as explicit_salesperson_id',
+            ])
+            ->unique('lead_id')
+            ->values();
+
+        $idLookup = array_flip($ids);
+
+        return $this->attribution->resolve($rows)
+            ->filter(fn (array $item): bool => ! $item['ambiguous'] && $item['salesperson_id'] !== null && isset($idLookup[$item['salesperson_id']]))
+            ->countBy('salesperson_id');
     }
 
     /**

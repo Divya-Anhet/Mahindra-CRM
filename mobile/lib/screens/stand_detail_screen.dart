@@ -31,15 +31,32 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
   static const _countsEnabled = bool.fromEnvironment(
     'UDO_VISIT_OBSERVED_COUNT_ENABLED',
   );
-  static const _gpsEnabled = bool.fromEnvironment('UDO_VISIT_GPS_ENABLED');
   static const _locationChannel = MethodChannel('udo/visit_location');
   final _notesController = TextEditingController();
   final _countController = TextEditingController();
   late Future<PaginatedResult<VisitRecord>> _visitHistory = _loadVisitHistory();
+  bool _locationEnabled = false;
   bool _working = false;
   bool _locating = false;
   Map<String, double>? _location;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocationSetting();
+  }
+
+  Future<void> _loadLocationSetting() async {
+    try {
+      final setup = await widget.api.fetchFieldSetup(widget.session.token);
+      if (mounted && setup.locationEnabled != _locationEnabled) {
+        setState(() => _locationEnabled = setup.locationEnabled);
+      }
+    } catch (_) {
+      // Keep location off if setup cannot be loaded.
+    }
+  }
 
   Future<PaginatedResult<VisitRecord>> _loadVisitHistory() {
     final request = widget.api.fetchVisits(
@@ -264,7 +281,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                               ),
                             ),
                           ),
-                        if (_gpsEnabled)
+                        if (_locationEnabled)
                           TextButton.icon(
                             onPressed: _locating || _working
                                 ? null

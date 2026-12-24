@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\FollowUpTasks;
+use App\Services\HistoricalSalesAttribution;
 use App\Services\OutboundMessageService;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsApp\DeliveryStatuses;
@@ -33,6 +34,29 @@ Artisan::command('udo:preflight-whatsapp-rollback', function (): int {
 
     return 0;
 })->purpose('Check all four WhatsApp journey migrations for historical data before schema rollback');
+
+Artisan::command('udo:audit-sales-attribution', function (HistoricalSalesAttribution $attribution): int {
+    $ambiguous = $attribution->ambiguousRecords();
+    if ($ambiguous === []) {
+        $this->info('No ambiguous historical booking or retail attribution records found.');
+
+        return 0;
+    }
+
+    $this->warn(count($ambiguous).' ambiguous historical sales attribution record(s) found:');
+    foreach ($ambiguous as $item) {
+        $this->line(sprintf(
+            '[%s #%d] lead #%d at %s — %s',
+            $item['record_type'],
+            $item['record_id'],
+            $item['lead_id'],
+            $item['event_at'],
+            $item['reason'],
+        ));
+    }
+
+    return 1;
+})->purpose('Report historical bookings or retails whose responsible salesperson cannot be unambiguously reconstructed');
 
 Schedule::call(fn () => app(OutboundMessageService::class)->resumeMissingCatalogues())
     ->name('udo-whatsapp-catalogues')->everyMinute()->withoutOverlapping(5);

@@ -8,9 +8,12 @@ use App\Enums\StaffRole;
 use App\Enums\TargetRuleGroup;
 use App\Models\AppSetting;
 use App\Models\ConsentText;
+use App\Models\Customer;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
 use App\Models\User;
+use App\Services\ChatbotFlowService;
+use App\Services\CustomerAllocations;
 use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
 use App\Services\LeadCaptureService;
@@ -71,6 +74,92 @@ class FollowUpAndClosingMessageTest extends TestCase
         $this->assertSame($this->seller->id, FollowUpTask::sole()->salesperson_id);
     }
 
+    public function test_website_request_routes_to_existing_customer_salesperson_and_creates_task_for_existing_lead(): void
+    {
+        $admin = $this->staff();
+        $owner = $this->staff(StaffRole::Salesperson, '+919000000010');
+        $fallback = $this->staff(StaffRole::Salesperson, '+919000000011');
+        config(['udo.website_sales_assignee_id' => $fallback->id, 'udo.website_sales_notice' => 'Sales will call.']);
+
+        // Existing imported customer with no lead yet routes to the customer's salesperson.
+        $customer = Customer::create([
+            'name' => 'Imported Customer', 'mobile' => '+919876500055', 'source' => 'import', 'salesperson_id' => $owner->id,
+        ]);
+        $result = app(ChatbotFlowService::class)->captureWebsiteSalesEnquiry([
+            'name' => 'Imported Customer', 'wa_number' => '9876500055', 'submission_key' => (string) Str::uuid(),
+        ]);
+        $this->assertSame('captured', $result['outcome']);
+        $lead = Lead::findOrFail($result['lead_id']);
+        $this->assertSame($owner->id, $lead->salesperson_id);
+        $this->assertSame($owner->id, FollowUpTask::where('lead_id', $lead->id)->sole()->salesperson_id);
+
+        // Moving the customer moves the linked lead; a subsequent website request creates a task for the new owner.
+        app(FollowUpTasks::class)->update(FollowUpTask::where('lead_id', $lead->id)->sole(), $owner, ['status' => 'completed']);
+        $newOwner = $this->staff(StaffRole::Salesperson, '+919000000012');
+        app(CustomerAllocations::class)->allocate([$customer->id], $newOwner, CarbonImmutable::today('Asia/Kolkata'), $admin);
+
+        $second = app(ChatbotFlowService::class)->captureWebsiteSalesEnquiry([
+            'name' => 'Imported Customer', 'wa_number' => '9876500055', 'submission_key' => (string) Str::uuid(),
+        ]);
+        $this->assertSame('acknowledged', $second['outcome']);
+        $this->assertSame($newOwner->id, FollowUpTask::where('lead_id', $lead->id)->latest('id')->firstOrFail()->salesperson_id);
+
+        // A WhatsApp sales enquiry for an imported customer (no lead yet) also routes to that customer's salesperson.
+        Customer::create([
+            'name' => 'WhatsApp Imported Customer', 'mobile' => '+919876500056', 'source' => 'import', 'salesperson_id' => $owner->id,
+        ]);
+        $waLead = app(LeadCaptureService::class)->captureChatSalesEnquiry($fallback, [
+            'name' => 'WhatsApp Imported Customer', 'wa_number' => '9876500056', 'submission_key' => (string) Str::uuid(),
+        ]);
+        $this->assertSame($owner->id, $waLead->salesperson_id);
+        $this->assertSame($owner->id, FollowUpTask::where('lead_id', $waLead->id)->sole()->salesperson_id);
+    }
+
+    public function test_follow_up_request_uses_fallback_when_lead_has_no_active_salesperson(): void
+    {
+        $backup = $this->staff(StaffRole::Salesperson, '+919000000015');
+        config(['udo.website_sales_assignee_id' => $backup->id, 'udo.website_sales_notice' => 'Sales will call.']);
+        $lead = $this->lead('+919876500066');
+        $this->seller->update(['active' => false]);
+
+        $this->assertSame('chat_sales_requested', $this->send($lead, 'chat:sales', 'sales-inactive-owner'));
+        $task = FollowUpTask::where('lead_id', $lead->id)->sole();
+        $this->assertSame($backup->id, $task->salesperson_id);
+    }
+
+    public function test_closing_message_sends_after_unanswered_final_question_handles_delayed_reply_and_reenrollment(): void
+    {
+        $lead = $this->lead('+919876500077');
+        $lead->messageLogs()->create([
+            'direction' => 'in', 'message_type' => 'text', 'status' => 'delivered',
+            'sent_at' => now('UTC'), 'payload_redacted' => [],
+        ]);
+        $lead->forceFill(['purchase_interest' => true, 'test_drive_response' => true])->save();
+
+        // Dispatch the final automated question (finance_assistance). Customer never answers it.
+        app(OutboundMessageService::class)->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+        $this->assertSame([self::CLOSING], $this->bodies()->filter(fn (string $body): bool => $body === self::CLOSING)->values()->all());
+
+        // Retrying sendClosingMessage or receiving a delayed answer never sends a duplicate closing message.
+        app(WhatsAppJourney::class)->sendClosingMessage($lead);
+        $financePrompt = $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::FINANCE_ASSISTANCE)->sole();
+        $this->assertSame('finance_assistance_recorded', app(InboundMessageHandler::class)->handle('late-fin-1', $lead->wa_number, 'interactive', [
+            'button_id' => 'finance_assistance:yes', 'reply_to' => $financePrompt->provider_id,
+        ]));
+        $this->assertCount(1, $this->bodies()->filter(fn (string $body): bool => $body === self::CLOSING));
+
+        // Re-enrollment opens a fresh consent scope, allowing a new closing message once the new journey finishes.
+        $text = ConsentText::firstOrFail();
+        $lead->consents()->create([
+            'consent_text_id' => $text->id, 'purpose' => 'Updates', 'text_version' => 'fixture',
+            'channel' => 'staging_reenrollment', 'granted_at' => now('UTC'),
+        ]);
+        $this->assertFalse(app(WhatsAppJourney::class)->closingMessageSent($lead));
+        app(OutboundMessageService::class)->queueJourneyMessage($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+        $this->assertCount(2, $this->bodies()->filter(fn (string $body): bool => $body === self::CLOSING));
+        $this->assertTrue(app(WhatsAppJourney::class)->closingMessageSent($lead));
+    }
+
     public function test_closing_message_is_sent_once_and_hi_opens_the_menu_without_a_second_welcome(): void
     {
         $lead = $this->lead();
@@ -104,14 +193,16 @@ class FollowUpAndClosingMessageTest extends TestCase
         $this->assertSame([self::CLOSING], $this->bodies()->all());
     }
 
-    public function test_tamil_customers_get_only_the_approved_wording_and_opted_out_or_manual_leads_get_none(): void
+    public function test_tamil_customers_get_default_english_or_custom_wording_and_opted_out_or_manual_leads_get_none(): void
     {
-        $tamil = $this->lead('+919876500002', 'ta');
-        $this->decline($tamil);
-        $this->assertDatabaseMissing('message_logs', ['template_name' => 'journey_closing']);
+        $tamilDefault = $this->lead('+919876500002', 'ta');
+        $this->decline($tamilDefault);
+        $this->assertSame(self::CLOSING, $this->bodies()->last());
+
         $this->actingAs($this->staff(), 'web')->patch('/admin/settings', ['closing_message_ta' => 'சோதனை செய்தி'])->assertSessionHasNoErrors();
         $this->assertSame('சோதனை செய்தி', AppSetting::singleton()->closing_message_ta);
-        app(WhatsAppJourney::class)->sendClosingMessage($tamil);
+        $tamilCustom = $this->lead('+919876500005', 'ta');
+        $this->decline($tamilCustom);
         $this->assertSame('சோதனை செய்தி', $this->bodies()->last());
 
         $stopped = $this->lead('+919876500003');
