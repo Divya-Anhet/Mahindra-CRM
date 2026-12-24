@@ -164,7 +164,7 @@
         </table>
     </section>
 
-    {{ $tasks->links() }}
+    {{ $tasks->links(data: ['label' => 'Follow-up tasks pagination']) }}
 
     <section class="card table-responsive" style="margin-block-start: var(--s5);" aria-labelledby="whatsapp-followups-heading">
         <h2 id="whatsapp-followups-heading">WhatsApp journey follow-ups</h2>
@@ -216,5 +216,5 @@
         </table>
     </section>
 
-    {{ $whatsappTasks->links() }}
+    {{ $whatsappTasks->links(data: ['label' => 'WhatsApp tasks pagination']) }}
 @endsection

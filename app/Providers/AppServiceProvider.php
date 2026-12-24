@@ -14,6 +14,7 @@ use App\Services\WhatsApp\FakeWhatsAppGateway;
 use App\Support\MobileNumber;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -43,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Paginator::defaultView('pagination.admin');
+
         $isAdmin = static fn (User $user): bool => $user->role === StaffRole::Admin;
         $isManagerOrAdmin = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Manager;
         $fieldStaff = static fn (User $user): bool => $isAdmin($user) || $user->role === StaffRole::Salesperson;

@@ -266,6 +266,37 @@ class ClientChangeRequirementsTest extends TestCase
         $this->actingAs($manager, 'web')->get(route('admin.tasks.index', ['status' => 'd2']))->assertOk()->assertSee('Phone follow-up');
     }
 
+    public function test_tasks_use_compact_pagination_with_independent_page_links_and_filters(): void
+    {
+        $admin = $this->staff(StaffRole::Admin, '9876543170');
+        $seller = $this->staff(StaffRole::Salesperson, '9876543171');
+        $lead = $this->lead($seller, '9876543172');
+
+        foreach (range(1, 21) as $index) {
+            $lead->followUpTasks()->create([
+                'salesperson_id' => $seller->id,
+                'subject' => 'Follow-up '.$index,
+                'status' => 'pending',
+                'due_at' => now(),
+            ]);
+            $lead->whatsappFollowUpTasks()->create([
+                'assigned_staff_id' => $seller->id,
+                'purpose' => 'purchase_interest',
+                'journey_scope' => $index,
+            ]);
+        }
+
+        $response = $this->actingAs($admin, 'web')->get(route('admin.tasks.index', ['status' => 'open', 'wa_page' => 2]));
+
+        $response->assertOk()
+            ->assertSee('aria-label="Follow-up tasks pagination"', false)
+            ->assertSee('aria-label="WhatsApp tasks pagination"', false)
+            ->assertSee('status=open&amp;wa_page=2&amp;page=2" rel="next"', false)
+            ->assertSee('status=open&amp;wa_page=1" rel="prev"', false)
+            ->assertSee('aria-current="page">2</span>', false)
+            ->assertDontSee('class="w-5 h-5"', false);
+    }
+
     public function test_whatsapp_answers_keep_stop_and_record_separate_customer_responses(): void
     {
         config(['udo.client_whatsapp_journey' => true]);
