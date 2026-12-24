@@ -50,8 +50,8 @@ class WhatsAppJourneyMigrationTest extends TestCase
     public function test_migration_command_resumes_after_each_consent_scope_ddl(int $committedSteps): void
     {
         $this->assertSame(0, Artisan::call('migrate:rollback', ['--step' => $this->rollbackStepsThrough('2026_12_15_000400_scope_whatsapp_journey_to_consent')]));
-        $lead = Lead::create(['name' => 'Legacy task owner', 'wa_number' => '+919876543097', 'language' => 'en',
-            'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]);
+        $lead = Lead::withoutEvents(fn () => Lead::create(['name' => 'Legacy task owner', 'wa_number' => '+919876543097', 'language' => 'en',
+            'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]));
         $task = DB::table('whatsapp_follow_up_tasks')->insertGetId(['lead_id' => $lead->id, 'purpose' => 'purchase_interest', 'status' => 'completed']);
         Schema::table('consents', fn ($table) => $table->json('whatsapp_journey_answers')->nullable());
         if ($committedSteps >= 2) {
@@ -100,8 +100,8 @@ class WhatsAppJourneyMigrationTest extends TestCase
             $table->timestamp('received_at');
         });
         Schema::table('message_logs', fn ($table) => $table->unsignedBigInteger('provider_delivered_at')->nullable());
-        $lead = Lead::create(['name' => 'Legacy guest', 'wa_number' => '+919876543096', 'language' => 'en',
-            'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]);
+        $lead = Lead::withoutEvents(fn () => Lead::create(['name' => 'Legacy guest', 'wa_number' => '+919876543096', 'language' => 'en',
+            'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]));
         $this->assertSame(0, Artisan::call('migrate'));
         $this->assertSame(0, Artisan::call('migrate'));
         $this->assertDatabaseHas('leads', ['id' => $lead->id, 'name' => 'Legacy guest']);
@@ -162,8 +162,8 @@ class WhatsAppJourneyMigrationTest extends TestCase
 
         DB::beginTransaction();
         try {
-            $lead = Lead::create(['name' => 'Mixed journey', 'wa_number' => '+919876543095', 'language' => 'en',
-                'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]);
+            $lead = Lead::withoutEvents(fn () => Lead::create(['name' => 'Mixed journey', 'wa_number' => '+919876543095', 'language' => 'en',
+                'source' => 'qr', 'status' => 'catalog_sent', 'submission_key' => (string) Str::uuid(), 'last_activity_at' => now('UTC')]));
             $lead->forceFill(['purchase_interest' => true, 'test_drive_response' => false, 'finance_assistance' => true])->save();
             $lead->testDrives()->create(['booked_at' => now()])->forceFill(['feedback_rating' => 4, 'feedback_text' => 'Synthetic'])->save();
             $text = DB::table('consent_texts')->insertGetId(['version' => 'migration-fixture', 'purpose' => 'Test', 'controller_name' => 'Test', 'body' => 'Synthetic', 'active' => true]);

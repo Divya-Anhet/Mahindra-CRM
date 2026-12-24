@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\CustomerAllocation;
 use App\Models\Lead;
 use App\Models\User;
+use App\Models\WorkActivity;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -81,5 +82,6 @@ class CustomerRecords
             'lat' => null, 'lng' => null, 'anonymized_at' => now('UTC'),
         ]);
         $customer->visits()->update(['notes' => null, 'lat' => null, 'lng' => null]);
+        WorkActivity::where('customer_id', $customer->id)->update(['notes' => null, 'lat' => null, 'lng' => null]);
     }
 }

@@ -13,6 +13,7 @@ use App\Http\Controllers\Master\CatalogAssetController;
 use App\Http\Controllers\Master\CustomerController;
 use App\Http\Controllers\Master\CustomerImportController;
 use App\Http\Controllers\Master\FieldCoverageController;
+use App\Http\Controllers\Master\FieldWorkController;
 use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
@@ -25,6 +26,7 @@ use App\Http\Controllers\Master\StandThresholdController;
 use App\Http\Controllers\Master\TargetRuleController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
+use App\Http\Controllers\Master\TravelClaimController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\PublicAssistanceController;
 use App\Http\Controllers\PublicQrLeadController;
@@ -96,6 +98,10 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-team-leads-reports')->group(function () {
         Route::get('settings/targets', [TargetRuleController::class, 'show'])->name('settings.targets.show');
         Route::get('field-coverage', FieldCoverageController::class)->name('field-coverage');
+        Route::get('field-work', FieldWorkController::class)->name('field-work');
+        Route::get('travel-claims', [TravelClaimController::class, 'index'])->name('travel-claims.index');
+        Route::patch('travel-claims/{claim}', [TravelClaimController::class, 'update'])->whereNumber('claim')->name('travel-claims.update');
+        Route::get('travel-claims/{claim}/proofs/{proof}', [TravelClaimController::class, 'proof'])->whereNumber('claim')->name('travel-claims.proof');
         Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
         Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');

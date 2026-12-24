@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\FieldWorkController;
 use App\Http\Controllers\Api\GeneralQrController;
 use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\SalespersonDashboardController;
 use App\Http\Controllers\Api\StaffTokenController;
+use App\Http\Controllers\Api\TravelClaimController;
 use App\Http\Controllers\Api\VisitController;
 use App\Http\Controllers\Api\VisitQrController;
 use App\Http\Controllers\Api\WhatsAppFollowUpTaskController;
@@ -62,6 +64,11 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
             Route::post('customers/{customer}/visits', [CustomerController::class, 'storeVisit'])->whereNumber('customer')->name('customers.visits.store');
             Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');
+            Route::get('field-setup', [FieldWorkController::class, 'setup'])->name('field-setup');
+            Route::post('attendance', [FieldWorkController::class, 'markAttendance'])->name('attendance.store');
+            Route::get('work-activities', [FieldWorkController::class, 'index'])->name('work-activities.index');
+            Route::post('work-activities', [FieldWorkController::class, 'store'])->name('work-activities.store');
+            Route::post('work-activities/{activity}/claim', [TravelClaimController::class, 'store'])->whereNumber('activity')->name('work-activities.claim');
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');
             Route::get('visits/{visit}', [VisitController::class, 'show'])->name('visits.show');
             Route::patch('visits/{visit}', [VisitController::class, 'update'])->name('visits.update');

@@ -11,10 +11,12 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerVisits
 {
+    public function __construct(private readonly FieldWork $fieldWork) {}
+
     /**
      * Record a visit once per submission key. The location belongs to the visit, not the customer.
      *
-     * @param  array{submission_key: string, notes?: string|null, lat?: float|null, lng?: float|null}  $input
+     * @param  array{submission_key: string, notes?: string|null, lat?: float|null, lng?: float|null, transport?: string|null, km_entered?: float|null}  $input
      */
     public function record(Customer $customer, User $actor, array $input): CustomerVisit
     {
@@ -38,6 +40,7 @@ class CustomerVisits
                 'notes' => $input['notes'] ?? null,
                 'submission_key' => $input['submission_key'],
             ]);
+            $this->fieldWork->recordVisit($actor, $visit, $input);
             AuditLog::record($actor, $visit, null, [
                 'customer_id' => $locked->id,
                 'has_location' => $visit->lat !== null,

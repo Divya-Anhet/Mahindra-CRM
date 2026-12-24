@@ -46,6 +46,7 @@
                         @endcannot
                         <a href="{{ route('admin.customers.index') }}" @if(request()->routeIs('admin.customers.*', 'admin.customer-imports.*', 'admin.customer-visits.*')) aria-current="page" @endif><x-ui.icon name="users" /> Customers</a>
                         <a href="{{ route('admin.field-coverage') }}" @if(request()->routeIs('admin.field-coverage')) aria-current="page" @endif><x-ui.icon name="check" /> Field coverage</a>
+                        <a href="{{ route('admin.field-work') }}" @if(request()->routeIs('admin.field-work', 'admin.travel-claims.*')) aria-current="page" @endif><x-ui.icon name="building" /> Attendance &amp; travel</a>
                         <a href="{{ route('admin.tasks.index') }}" @if(request()->routeIs('admin.tasks.*')) aria-current="page" @endif><x-ui.icon name="check" /> Tasks</a>
                         <a href="{{ route('admin.leads.index') }}" @if(request()->routeIs('admin.leads.index')) aria-current="page" @endif><x-ui.icon name="users" /> Leads</a>
                         @can('view-all-leads-reports')
