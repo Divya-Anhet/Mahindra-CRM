@@ -21,6 +21,7 @@ class UdoApi {
   final String baseUrl;
 
   static const _timeout = Duration(seconds: 15);
+  static const _uploadTimeout = Duration(seconds: 90);
   static const _localHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
   static const _stagingAccess = String.fromEnvironment('UDO_STAGING_ACCESS');
   static const otpSignInEnabled =
@@ -451,6 +452,119 @@ class UdoApi {
     }
   }
 
+  Future<PaginatedResult<CustomerRecord>> fetchCustomers(
+    String token, {
+    int page = 1,
+    String? search,
+    String? from,
+    String? to,
+    ({double lat, double lng})? near,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'customers',
+      token: token,
+      query: {
+        'page': '$page',
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        'from': ?from,
+        'to': ?to,
+        if (near != null) ...{'lat': '${near.lat}', 'lng': '${near.lng}'},
+      },
+    );
+    return _parsePaginated(payload!, CustomerRecord.fromJson);
+  }
+
+  Future<CustomerRecord> fetchCustomer(String token, int id) async {
+    final payload = await _request('GET', 'customers/$id', token: token);
+    return _parseRecord(payload!, CustomerRecord.fromJson);
+  }
+
+  Future<void> recordCustomerVisit(
+    String token,
+    int customerId,
+    Map<String, dynamic> input,
+  ) async {
+    await _request(
+      'POST',
+      'customers/$customerId/visits',
+      token: token,
+      body: input,
+      allowedStatuses: const {HttpStatus.ok, HttpStatus.created},
+    );
+  }
+
+  Future<FieldSetup> fetchFieldSetup(String token) async {
+    final payload = await _request('GET', 'field-setup', token: token);
+    return _parseRecord(payload!, FieldSetup.fromJson);
+  }
+
+  Future<void> markAttendance(
+    String token,
+    ({double lat, double lng}) position,
+  ) async {
+    await _request(
+      'POST',
+      'attendance',
+      token: token,
+      body: {'lat': position.lat, 'lng': position.lng},
+      allowedStatuses: const {HttpStatus.ok, HttpStatus.created},
+    );
+  }
+
+  Future<PaginatedResult<WorkActivityRecord>> fetchWorkActivities(
+    String token, {
+    int page = 1,
+  }) async {
+    final payload = await _request(
+      'GET',
+      'work-activities',
+      token: token,
+      query: {'page': '$page'},
+    );
+    return _parsePaginated(payload!, WorkActivityRecord.fromJson);
+  }
+
+  Future<void> recordWorkActivity(
+    String token,
+    Map<String, dynamic> input,
+  ) async {
+    await _request(
+      'POST',
+      'work-activities',
+      token: token,
+      body: input,
+      allowedStatuses: const {HttpStatus.ok, HttpStatus.created},
+    );
+  }
+
+  Future<void> submitTravelClaim(
+    String token,
+    int activityId, {
+    required String vehicleType,
+    required Map<String, ProofFile> proofs,
+  }) async {
+    await _request(
+      'POST',
+      'work-activities/$activityId/claim',
+      token: token,
+      body: {'vehicle_type': vehicleType},
+      files: proofs,
+      allowedStatuses: const {HttpStatus.created},
+    );
+  }
+
+  T _parseRecord<T>(
+    Map<String, dynamic> payload,
+    T Function(Map<String, dynamic>) fromJson,
+  ) {
+    try {
+      return fromJson(payload['data'] as Map<String, dynamic>);
+    } on TypeError {
+      throw const UdoApiException('The server returned an invalid response.');
+    }
+  }
+
   PaginatedResult<T> _parsePaginated<T>(
     Map<String, dynamic> payload,
     T Function(Map<String, dynamic>) fromJson,
@@ -479,6 +593,7 @@ class UdoApi {
     String? token,
     Map<String, String>? query,
     Map<String, dynamic>? body,
+    Map<String, ProofFile> files = const {},
     Set<int> allowedStatuses = const {HttpStatus.ok},
   }) async {
     if (!isConfigured) {
@@ -494,6 +609,7 @@ class UdoApi {
         : baseUri.replace(queryParameters: query);
 
     final client = HttpClient()..connectionTimeout = _timeout;
+    final responseTimeout = files.isEmpty ? _timeout : _uploadTimeout;
 
     try {
       final request = await client.openUrl(method, uri);
@@ -506,16 +622,18 @@ class UdoApi {
       if (token != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
-      if (body != null) {
+      if (files.isNotEmpty) {
+        _writeMultipart(request, body ?? const {}, files);
+      } else if (body != null) {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
       }
 
-      final response = await request.close().timeout(_timeout);
+      final response = await request.close().timeout(responseTimeout);
       final responseBody = await utf8.decoder
           .bind(response)
           .join()
-          .timeout(_timeout);
+          .timeout(responseTimeout);
 
       if (response.statusCode == HttpStatus.noContent) return null;
 
@@ -540,6 +658,38 @@ class UdoApi {
     } finally {
       client.close(force: true);
     }
+  }
+
+  void _writeMultipart(
+    HttpClientRequest request,
+    Map<String, dynamic> fields,
+    Map<String, ProofFile> files,
+  ) {
+    final boundary = 'udo-${DateTime.now().microsecondsSinceEpoch}';
+    request.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'multipart/form-data; boundary=$boundary',
+    );
+    for (final MapEntry(:key, :value) in fields.entries) {
+      request.add(
+        utf8.encode(
+          '--$boundary\r\nContent-Disposition: form-data; name="$key"\r\n\r\n$value\r\n',
+        ),
+      );
+    }
+    for (final MapEntry(:key, :value) in files.entries) {
+      final name = value.name.replaceAll(RegExp(r'["\r\n]'), '_');
+      request
+        ..add(
+          utf8.encode(
+            '--$boundary\r\nContent-Disposition: form-data; name="$key"; filename="$name"\r\n'
+            'Content-Type: ${value.mimeType}\r\n\r\n',
+          ),
+        )
+        ..add(value.bytes)
+        ..add(utf8.encode('\r\n'));
+    }
+    request.add(utf8.encode('--$boundary--\r\n'));
   }
 
   String _resolveErrorMessage(int statusCode, String responseBody) {

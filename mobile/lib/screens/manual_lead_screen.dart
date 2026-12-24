@@ -1,10 +1,9 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../ui/language.dart';
 
 import '../api/udo_api.dart';
+import '../services/device.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
 
@@ -31,7 +30,7 @@ class ManualLeadScreen extends StatefulWidget {
 class _ManualLeadScreenState extends State<ManualLeadScreen> {
   final _form = GlobalKey<FormState>();
   final _details = <String, dynamic>{};
-  late final String _submissionKey = _newSubmissionKey();
+  late final String _submissionKey = newSubmissionKey();
   late String _language = widget.lead?.language ?? 'en';
   late String _name = widget.lead?.name ?? '';
   late String _mobile = widget.lead?.waNumber ?? '';
@@ -88,18 +87,6 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         _otherBrandText = initialBrand;
       }
     }
-  }
-
-  String _newSubmissionKey() {
-    final random = Random.secure();
-    final bytes = List.generate(16, (_) => random.nextInt(256));
-    bytes[6] = (bytes[6] & 15) | 64;
-    bytes[8] = (bytes[8] & 63) | 128;
-    final hex = bytes
-        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-        .join();
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
-        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   Future<void> _checkRegistrationPlate(String rawValue) async {
