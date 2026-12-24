@@ -980,6 +980,354 @@ paths:
         '422':
           $ref: '#/components/responses/ValidationError'
 
+  /customers:
+    get:
+      summary: List customers visible to the signed-in salesperson
+      parameters:
+        - name: search
+          in: query
+          schema: {type: string, maxLength: 150}
+        - name: from
+          in: query
+          description: First allocated date.
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          description: Last allocated date.
+          schema: {type: string, format: date}
+        - name: lat
+          in: query
+          description: Send with lng to list customers within the saved distance, nearest first.
+          schema: {type: number}
+        - name: lng
+          in: query
+          schema: {type: number}
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Paginated customers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {$ref: '#/components/schemas/Customer'}}
+                  links: {$ref: '#/components/schemas/PaginationLinks'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /customers/{id}:
+    get:
+      summary: Show a customer with the latest 20 visible visits
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Customer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/Customer'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /customers/{id}/visits:
+    post:
+      summary: Record a customer visit
+      description: Coordinates are accepted only when location recording is enabled on the server.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submission_key]
+              properties:
+                submission_key: {type: string, format: uuid}
+                transport: {type: string, maxLength: 40, nullable: true}
+                km_entered: {type: number, minimum: 0, maximum: 2000, nullable: true}
+                notes: {type: string, maxLength: 2000, nullable: true}
+                lat: {type: number, minimum: -90, maximum: 90}
+                lng: {type: number, minimum: -180, maximum: 180}
+      responses:
+        '200':
+          description: Existing result of an idempotent replay
+        '201':
+          description: Visit recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/CustomerVisit'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /customer-visits:
+    get:
+      summary: List visible customer visits
+      parameters:
+        - name: from
+          in: query
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          schema: {type: string, format: date}
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Paginated visits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {$ref: '#/components/schemas/CustomerVisit'}}
+                  links: {$ref: '#/components/schemas/PaginationLinks'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /field-setup:
+    get:
+      summary: Read today’s attendance and the field work options that are switched on
+      responses:
+        '200':
+          description: Field work options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/FieldSetup'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /attendance:
+    post:
+      summary: Mark showroom attendance for today
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              properties:
+                lat: {type: number, minimum: -90, maximum: 90}
+                lng: {type: number, minimum: -180, maximum: 180}
+      responses:
+        '200':
+          description: Attendance was already marked today
+        '201':
+          description: Attendance marked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/Attendance'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /work-activities:
+    get:
+      summary: List visible work activities
+      parameters:
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Paginated activities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {$ref: '#/components/schemas/WorkActivity'}}
+                  links: {$ref: '#/components/schemas/PaginationLinks'}
+                  meta: {$ref: '#/components/schemas/PaginationMeta'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      summary: Record a work activity
+      description: Transport is required for showroom and test drive. Coordinates are accepted only for field work and test drives when location recording is enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submission_key, type]
+              properties:
+                type: {type: string, enum: [showroom, field_work, test_drive, other]}
+                customer_id: {type: integer, nullable: true}
+                submission_key: {type: string, format: uuid}
+                transport: {type: string, maxLength: 40, nullable: true}
+                km_entered: {type: number, minimum: 0, maximum: 2000, nullable: true}
+                notes: {type: string, maxLength: 2000, nullable: true}
+                lat: {type: number, minimum: -90, maximum: 90}
+                lng: {type: number, minimum: -180, maximum: 180}
+      responses:
+        '200':
+          description: Existing result of an idempotent replay
+        '201':
+          description: Activity recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/WorkActivity'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /work-activities/{id}/claim:
+    post:
+      summary: Send a travel claim for an own activity, or send a rejected claim again
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [vehicle_type]
+              properties:
+                vehicle_type: {type: string, maxLength: 40}
+                odometer_photo: {type: string, format: binary, description: "JPEG, PNG or WebP up to 10 MB."}
+                receipt: {type: string, format: binary, description: "JPEG, PNG, WebP or PDF up to 10 MB."}
+      responses:
+        '201':
+          description: Claim sent for approval
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/TravelClaim'}
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/field-coverage:
+    get:
+      summary: Read field coverage figures for each visible salesperson
+      description: Managers see their own team.
+      parameters:
+        - name: date
+          in: query
+          schema: {type: string, format: date}
+        - name: salesperson_id
+          in: query
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Figures by salesperson for the selected date
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/settings/targets:
+    get:
+      summary: Read targets and rules (admin and manager)
+      parameters:
+        - name: salesperson_id
+          in: query
+          description: Read the values for one salesperson.
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Current and scheduled values by rule group
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/settings/targets/{group}:
+    patch:
+      summary: Update one rule group (admin only)
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema: {type: string, enum: [allocation, monthly-sales, daily-targets, sale-event, visits, reporting, travel, distances, follow-ups]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Fields of the selected group. A null value clears a setting.
+              additionalProperties: true
+              properties:
+                starts_on: {type: string, example: "2027-01", description: "Start month. Required for every group except reporting, distances and follow-ups."}
+                salesperson_id: {type: integer, nullable: true, description: "Individual target. Allowed for allocation, monthly-sales and daily-targets."}
+      responses:
+        '200':
+          description: Updated values
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
   /admin/settings:
     get:
       summary: Read WhatsApp WABA IDs and template mapping settings (admin only)
@@ -1108,6 +1456,93 @@ components:
           type: string
         locality:
           type: string
+
+    Customer:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        mobile: {type: string, nullable: true}
+        address: {type: string, nullable: true}
+        lat: {type: number, nullable: true}
+        lng: {type: number, nullable: true}
+        stand: {type: object, nullable: true, properties: {id: {type: integer}, name: {type: string}}}
+        lead_id: {type: integer, nullable: true}
+        salesperson_id: {type: integer, nullable: true}
+        allocated_for: {type: string, format: date, nullable: true}
+        last_visit_at: {type: string, format: date-time, nullable: true}
+        distance_km: {type: number, nullable: true}
+        visits: {type: array, items: {$ref: '#/components/schemas/CustomerVisit'}}
+
+    CustomerVisit:
+      type: object
+      properties:
+        id: {type: integer}
+        customer_id: {type: integer}
+        customer: {type: object, nullable: true, properties: {id: {type: integer}, name: {type: string}}}
+        salesperson: {type: object, nullable: true, properties: {id: {type: integer}, name: {type: string}}}
+        visited_at: {type: string, format: date-time}
+        visited_at_ist: {type: string}
+        lat: {type: number, nullable: true}
+        lng: {type: number, nullable: true}
+        notes: {type: string, nullable: true}
+
+    Attendance:
+      type: object
+      properties:
+        id: {type: integer}
+        work_date: {type: string, format: date}
+        marked_at_ist: {type: string}
+        distance_metres: {type: integer}
+
+    FieldSetup:
+      type: object
+      properties:
+        attendance: {nullable: true, allOf: [{$ref: '#/components/schemas/Attendance'}]}
+        attendance_blocker: {type: string, nullable: true}
+        showroom: {type: object, nullable: true, properties: {id: {type: integer}, name: {type: string}}}
+        location_enabled: {type: boolean}
+        visit_requires_location: {type: boolean}
+        near_me_radius_km: {type: number, nullable: true}
+        work_types: {type: object, additionalProperties: {type: string}}
+        enter_kilometres: {type: boolean}
+        claims_open: {type: boolean}
+        vehicle_types: {type: array, items: {type: string}}
+        required_proof: {type: array, items: {type: string, enum: [odometer_photo, receipt]}}
+
+    WorkActivity:
+      type: object
+      properties:
+        id: {type: integer}
+        type: {type: string}
+        type_label: {type: string}
+        transport: {type: string, nullable: true}
+        customer: {type: object, nullable: true, properties: {id: {type: integer}, name: {type: string}}}
+        happened_at: {type: string, format: date-time}
+        happened_at_ist: {type: string}
+        lat: {type: number, nullable: true}
+        lng: {type: number, nullable: true}
+        kilometres: {type: number, nullable: true}
+        notes: {type: string, nullable: true}
+        can_claim: {type: boolean}
+        claim_blocker: {type: string, nullable: true}
+        claim: {nullable: true, allOf: [{$ref: '#/components/schemas/TravelClaim'}]}
+
+    TravelClaim:
+      type: object
+      properties:
+        id: {type: integer}
+        work_activity_id: {type: integer}
+        trip_date: {type: string, format: date}
+        vehicle_type: {type: string}
+        km_method: {type: string, enum: [entered, estimated]}
+        kilometres: {type: number}
+        rate_per_km: {type: string}
+        calculated_amount: {type: string}
+        amount: {type: string}
+        status: {type: string}
+        status_label: {type: string}
+        decision_reason: {type: string, nullable: true}
 
     AutoStand:
       type: object

@@ -6,6 +6,36 @@ At the 21 December 2026 checkpoint `34d6dee`, Laravel passed 324 tests and 4,047
 
 This inventory retains stable AUD identifiers. PDF references denote the five-page final change request unless marked Baseline. Plan references denote the authorized implementation plan. Paths without directories are repository class or file names. The earlier `e47ca28` provider sandbox verification remains the evidence for AUD-QR-07. Commercial VAHAN access, dealership-approved operational settings, physical public-form acceptance and live WhatsApp acceptance remain open.
 
+## Targets, field coverage and travel requirements of 24 December 2026
+
+These requirements come from the final version 1.0 document of 24 December 2026, which replaces draft 0.1 of 23 December. No target, limit, distance or rate is preset. Blank settings keep the behaviour described in the document.
+
+| ID | Requirement | Status | Implementation and evidence | Pending from the dealership |
+| --- | --- | --- | --- | --- |
+| R01 | Customer records and import | Implemented and verified locally | `CustomerImporter`, `CustomerRecords` and the customer pages. Rows are held for review before anything is saved, and match existing leads on mobile number. Import accepts CSV. [CustomerRecordsTest](../tests/Feature/CustomerRecordsTest.php) | Customer database file from the dealership |
+| R02 | Stand categories by auto or customer count | Implemented and verified locally | `stand_count_basis` in Targets & rules. Exact limits are tested. [FieldCoverageTest](../tests/Feature/FieldCoverageTest.php) | Dealership choice of count and limits |
+| R03 | Allocation and monthly limit | Implemented and verified locally | `CustomerAllocations`. A blocking limit refuses an allocation and never blocks a new enquiry. Earlier visits stay with the person who made them. [CustomerRecordsTest](../tests/Feature/CustomerRecordsTest.php) | Limit value |
+| R03-FC | Field Coverage Status | Implemented and verified locally | `FieldCoverage`, the admin page, the API and the mobile dashboard card. [FieldCoverageTest](../tests/Feature/FieldCoverageTest.php) | Meaning of “80/2”; target values |
+| R04 | Showroom attendance | Implemented and verified locally | `FieldWork::markAttendance` and My day in the app. [FieldWorkTest](../tests/Feature/FieldWorkTest.php) · [Mobile tests](../mobile/test/field_work_test.dart) | Attendance distance, showroom coordinates, physical phone check |
+| R05 | Work type and mode of transport | Implemented and verified locally | `WorkActivity` and Add activity in the app. [FieldWorkTest](../tests/Feature/FieldWorkTest.php) · [Mobile tests](../mobile/test/field_work_test.dart) | None |
+| R06 | Mobile date and distance filters | Implemented and verified locally | Customers screen. The date filter works without GPS. [CustomerRecordsTest](../tests/Feature/CustomerRecordsTest.php) · [Mobile tests](../mobile/test/field_work_test.dart) | “Near me” distance, physical phone check |
+| R07 | Visit history with location | Implemented and verified locally | `CustomerVisits`. The visit keeps its own location. Recording it uses the `UDO_VISIT_GPS_ENABLED` server switch, which is off by default. [CustomerRecordsTest](../tests/Feature/CustomerRecordsTest.php) · [Mobile tests](../mobile/test/field_work_test.dart) | Who can see location history, and for how long |
+| R07-KM | Kilometres | Implemented and verified locally | Off, entered or estimated. [TravelClaimTest](../tests/Feature/TravelClaimTest.php) | Kilometre method |
+| R08 | Travel claims | Implemented and verified locally | `TravelClaims`. A claim uses the rate from the trip date. Proof files are private. [TravelClaimTest](../tests/Feature/TravelClaimTest.php) · [Mobile tests](../mobile/test/field_work_test.dart) | Travel policy; claims stay off until a rate is saved |
+| R09 | Follow-up requests | Implemented and verified locally | `FollowUpTasks::requestFromCustomer`. One open request task per lead. [FollowUpAndClosingMessageTest](../tests/Feature/FollowUpAndClosingMessageTest.php) | Follow-up time; the default is the end of the day |
+| R10 | Closing message and “Hi” | Implemented and verified locally | `WhatsAppJourney::sendClosingMessage`. Sent once per consent and never after an opt-out. [FollowUpAndClosingMessageTest](../tests/Feature/FollowUpAndClosingMessageTest.php) | Approved Tamil wording; live WhatsApp check. Tamil customers receive nothing until the wording is saved |
+| R11 | Targets & rules | Implemented and verified locally | `TargetRules`, `TargetRuleGroup` and the settings page, with start dates, individual targets and change history. [TargetRulesTest](../tests/Feature/TargetRulesTest.php) | Setting values |
+
+The full Laravel run passed 367 tests with 4,586 assertions. Flutter analysis and 56 widget tests passed.
+
+Choices to confirm with the dealership:
+
+- The first setup of a rule may start in the current month. Later changes start on the 1st of a following month. Reporting choices, distances and the follow-up time apply immediately.
+- Individual targets are available for the allocation limit, sales target and daily targets.
+- A booking counts once, on the date the lead was first marked Booked.
+- A claim is reduced to the remaining limit. A rejected claim can be sent again. An admin decides a manager-approved claim only when the salesperson has no active manager.
+- The app attaches proof photos from the phone’s files.
+
 ## Current language scope
 
 The project owner confirmed that multilingual support applies to the lead. Original §8 ties the saved lead language to the matching approved WhatsApp template and catalogue. Final changes §4 supports recording that choice during salesperson-assisted entry. On 24 December 2026 the project owner relayed the client's request to offer English and Tamil only. The public QR and referral forms, assisted entry, template mapping page and new consent notices now accept those two languages. Leads already saved in Kannada or Hindi keep their language, WhatsApp journey and template mappings, and staff can move them to English or Tamil. Staff sign-in, Profile and notifications use English. Older staff device preferences do not affect the lead or the staff experience. Regional consent notices, Meta approvals and approved catalogues are still needed for live acceptance of the regional WhatsApp flows.
