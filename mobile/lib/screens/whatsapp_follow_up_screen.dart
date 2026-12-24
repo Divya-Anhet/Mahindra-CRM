@@ -113,6 +113,7 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
             if (result != null) ...[
               for (final task in result.items)
                 ListTile(
+                  key: ValueKey(task.id),
                   title: Text(context.tr(task.title)),
                   subtitle: Text(context.tr('Open lead')),
                   onTap: _busy ? null : () => _open(task),
