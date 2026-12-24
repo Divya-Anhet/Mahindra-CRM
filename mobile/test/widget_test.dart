@@ -1500,6 +1500,13 @@ void main() {
         page: 1,
       ));
       expect(find.text('Market Gate'), findsNothing);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Warm'));
+      await tester.pumpAndSettle();
+      expect(api.standRequests.last, (
+        query: 'Avinashi',
+        category: 'warm',
+        page: 1,
+      ));
       await tester.tap(find.widgetWithText(ChoiceChip, 'Weak'));
       await tester.pumpAndSettle();
       expect(api.standRequests.last, (
