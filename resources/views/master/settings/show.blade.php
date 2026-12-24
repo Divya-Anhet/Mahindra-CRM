@@ -47,5 +47,11 @@
         </form>
     </section>
 
+    <section class="card narrow module-section" aria-labelledby="targets-link-title">
+        <h2 id="targets-link-title">Targets &amp; rules</h2>
+        <p class="muted">Allocation limits, sales and visit targets, counting rules, distances and travel claims.</p>
+        <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.targets.show') }}">Open Targets &amp; rules</a></div>
+    </section>
+
     <p class="module-section"><a href="{{ route('admin.settings.message-templates') }}">Message template mapping</a></p>
 @endsection

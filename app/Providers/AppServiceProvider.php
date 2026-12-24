@@ -6,6 +6,7 @@ use App\Contracts\VahanLookupGateway;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\StaffRole;
 use App\Models\User;
+use App\Services\TargetRules;
 use App\Services\Vahan\CashfreeVahanLookupGateway;
 use App\Services\Vahan\NullVahanLookupGateway;
 use App\Services\Vahan\StampMitraSandboxLookupGateway;
@@ -24,6 +25,8 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        $this->app->scoped(TargetRules::class);
+
         $this->app->singleton(WhatsAppGateway::class, function (): WhatsAppGateway {
             return match (config('udo.whatsapp_driver', 'fake')) {
                 'fake' => new FakeWhatsAppGateway,

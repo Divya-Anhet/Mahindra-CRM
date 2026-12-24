@@ -41,6 +41,9 @@
                         </a>
                     @endcan
                     @can('view-team-leads-reports')
+                        @cannot('manage-master-data')
+                            <a href="{{ route('admin.settings.targets.show') }}" @if(request()->routeIs('admin.settings.targets.*')) aria-current="page" @endif><x-ui.icon name="tune" /> Targets &amp; rules</a>
+                        @endcannot
                         <a href="{{ route('admin.tasks.index') }}" @if(request()->routeIs('admin.tasks.*')) aria-current="page" @endif><x-ui.icon name="check" /> Tasks</a>
                         <a href="{{ route('admin.leads.index') }}" @if(request()->routeIs('admin.leads.index')) aria-current="page" @endif><x-ui.icon name="users" /> Leads</a>
                         @can('view-all-leads-reports')

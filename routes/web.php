@@ -19,6 +19,7 @@ use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\Master\TargetRuleController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
 use App\Http\Controllers\Master\VehicleModelController;
@@ -73,6 +74,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
         Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
+        Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
         Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
         Route::get('models/create', [VehicleModelController::class, 'create'])->name('models.create');
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
@@ -86,6 +88,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
     });
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-team-leads-reports')->group(function () {
+        Route::get('settings/targets', [TargetRuleController::class, 'show'])->name('settings.targets.show');
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
         Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
         Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');

@@ -21,6 +21,7 @@ use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
 use App\Http\Controllers\Master\StaffController;
 use App\Http\Controllers\Master\StandThresholdController;
+use App\Http\Controllers\Master\TargetRuleController;
 use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\VehicleModelController;
 use App\Http\Controllers\StaffNotificationController;
@@ -79,12 +80,16 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
             Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
             Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
+            Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
             Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
             Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
             Route::post('models/{model}/assets', [CatalogAssetController::class, 'store'])->name('models.assets.store');
             Route::patch('assets/{asset}', [CatalogAssetController::class, 'update'])->name('assets.update');
             Route::delete('assets/{asset}', [CatalogAssetController::class, 'destroy'])->name('assets.destroy');
         });
+
+        Route::get('admin/settings/targets', [TargetRuleController::class, 'show'])
+            ->middleware('staff.access:view-team-leads-reports')->name('admin.settings.targets.show');
 
         Route::prefix('admin')->name('admin.')->middleware('staff.access:view-all-leads-reports')->group(function () {
             Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
