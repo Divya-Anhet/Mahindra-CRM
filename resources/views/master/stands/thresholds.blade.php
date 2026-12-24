@@ -4,7 +4,7 @@
 
 @section('content')
     <div class="page-heading">
-        <div><h1>Stand thresholds</h1><p>Classification updates from the auto count when you save these thresholds.</p></div>
+        <div><h1>Stand thresholds</h1><p>Classification uses the {{ \App\Models\AutoStand::countsCustomers() ? 'customer count' : 'auto count' }}. You can change the count in <a href="{{ route('admin.settings.targets.show') }}#reporting">Targets &amp; rules</a>.</p></div>
     </div>
     <section class="card narrow">
         @if($thresholds->updated_at)

@@ -21,6 +21,7 @@ class AutoStandResource extends JsonResource
             'lat' => $this->lat,
             'lng' => $this->lng,
             'auto_count' => $this->auto_count,
+            'customer_count' => $this->customerCount(),
             'notes' => $this->notes,
             'active' => $this->active,
             'category' => $this->category($request->attributes->get('standThresholds')),

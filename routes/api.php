@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\GeneralQrController;
 use App\Http\Controllers\Api\LeadController;
 use App\Http\Controllers\Api\SalespersonDashboardController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Master\AppSettingsController;
 use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\FieldCoverageController;
 use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
@@ -56,6 +58,10 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
                 ->whereNumber('task')->name('whatsapp-follow-ups.complete');
             Route::get('dashboard', SalespersonDashboardController::class)->name('dashboard');
             Route::post('stands/{stand}/visits', [VisitController::class, 'store'])->name('stands.visits.store');
+            Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
+            Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
+            Route::post('customers/{customer}/visits', [CustomerController::class, 'storeVisit'])->whereNumber('customer')->name('customers.visits.store');
+            Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');
             Route::get('visits', [VisitController::class, 'index'])->name('visits.index');
             Route::get('visits/{visit}', [VisitController::class, 'show'])->name('visits.show');
             Route::patch('visits/{visit}', [VisitController::class, 'update'])->name('visits.update');
@@ -88,6 +94,8 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
             Route::delete('assets/{asset}', [CatalogAssetController::class, 'destroy'])->name('assets.destroy');
         });
 
+        Route::get('admin/field-coverage', FieldCoverageController::class)
+            ->middleware('staff.access:view-team-leads-reports')->name('admin.field-coverage');
         Route::get('admin/settings/targets', [TargetRuleController::class, 'show'])
             ->middleware('staff.access:view-team-leads-reports')->name('admin.settings.targets.show');
 

@@ -10,6 +10,9 @@ use App\Http\Controllers\Master\AutoStandController;
 use App\Http\Controllers\Master\BonusController;
 use App\Http\Controllers\Master\BulkWhatsAppController;
 use App\Http\Controllers\Master\CatalogAssetController;
+use App\Http\Controllers\Master\CustomerController;
+use App\Http\Controllers\Master\CustomerImportController;
+use App\Http\Controllers\Master\FieldCoverageController;
 use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
@@ -75,6 +78,9 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
         Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
         Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
+        Route::post('customers/allocate', [CustomerController::class, 'allocate'])->name('customers.allocate');
+        Route::patch('customers/{customer}', [CustomerController::class, 'update'])->whereNumber('customer')->name('customers.update');
+        Route::resource('customer-imports', CustomerImportController::class)->parameters(['customer-imports' => 'import'])->except(['create', 'edit']);
         Route::get('models', [VehicleModelController::class, 'index'])->name('models.index');
         Route::get('models/create', [VehicleModelController::class, 'create'])->name('models.create');
         Route::post('models', [VehicleModelController::class, 'store'])->name('models.store');
@@ -89,6 +95,10 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
 
     Route::prefix('admin')->name('admin.')->middleware('staff.access:view-team-leads-reports')->group(function () {
         Route::get('settings/targets', [TargetRuleController::class, 'show'])->name('settings.targets.show');
+        Route::get('field-coverage', FieldCoverageController::class)->name('field-coverage');
+        Route::get('customers', [CustomerController::class, 'index'])->name('customers.index');
+        Route::get('customers/{customer}', [CustomerController::class, 'show'])->whereNumber('customer')->name('customers.show');
+        Route::get('customer-visits', [CustomerController::class, 'visits'])->name('customer-visits.index');
         Route::get('leads', [ReportingController::class, 'leads'])->name('leads.index');
         Route::post('leads/{lead}/tasks', [FollowUpTaskController::class, 'store'])->name('leads.tasks.store');
         Route::get('tasks', [FollowUpTaskController::class, 'index'])->name('tasks.index');

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\LeadClassification;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Services\CustomerRecords;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -46,6 +47,12 @@ class Lead extends Model
         'last_activity_at',
     ];
 
+    protected static function booted(): void
+    {
+        static::created(fn (Lead $lead) => app(CustomerRecords::class)->linkLead($lead));
+        static::updated(fn (Lead $lead) => app(CustomerRecords::class)->syncLeadChanges($lead));
+    }
+
     protected function casts(): array
     {
         return [
@@ -78,6 +85,11 @@ class Lead extends Model
     public function stand(): BelongsTo
     {
         return $this->belongsTo(AutoStand::class, 'stand_id');
+    }
+
+    public function customer(): HasOne
+    {
+        return $this->hasOne(Customer::class);
     }
 
     public function salesperson(): BelongsTo
