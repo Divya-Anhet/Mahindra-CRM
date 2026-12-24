@@ -14,6 +14,7 @@ enum TargetRuleGroup: string
     case Reporting = 'reporting';
     case Travel = 'travel';
     case Distances = 'distances';
+    case FollowUps = 'follow-ups';
 
     public function title(): string
     {
@@ -26,6 +27,7 @@ enum TargetRuleGroup: string
             self::Reporting => 'Dashboard and reports',
             self::Travel => 'Kilometres and travel claims',
             self::Distances => 'Distances',
+            self::FollowUps => 'Customer follow-up requests',
         };
     }
 
@@ -40,13 +42,14 @@ enum TargetRuleGroup: string
             self::Reporting => 'Review the Hot and Weak stand limits when you change the count basis.',
             self::Travel => 'Travel claims open once a rate per kilometre is saved. A claim keeps the rate from the trip date.',
             self::Distances => 'Used by showroom attendance and the mobile "Near me" filter.',
+            self::FollowUps => 'A customer who asks for a call gets one task with their salesperson.',
         };
     }
 
     /** Limits, targets and counting rules start on the first of a month. */
     public function startsMonthly(): bool
     {
-        return ! in_array($this, [self::Reporting, self::Distances], true);
+        return ! in_array($this, [self::Reporting, self::Distances, self::FollowUps], true);
     }
 
     public function allowsOverrides(): bool
@@ -107,6 +110,9 @@ enum TargetRuleGroup: string
             self::Distances => [
                 'attendance_radius_metres' => ['label' => 'Showroom attendance distance (metres)', 'type' => 'integer', 'blank' => 'Attendance off'],
                 'near_me_radius_km' => ['label' => '"Near me" distance (km)', 'type' => 'decimal', 'blank' => 'Distance filter off'],
+            ],
+            self::FollowUps => [
+                'follow_up_due_minutes' => ['label' => 'Follow up within (minutes)', 'type' => 'integer', 'blank' => 'By the end of the day'],
             ],
         };
     }

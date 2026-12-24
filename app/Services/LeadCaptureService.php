@@ -236,6 +236,9 @@ class LeadCaptureService
             ], action: 'lead.captured');
             app(OperationsNotifications::class)->leadCaptured($lead);
             app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
+            if (in_array($source, ['website', 'whatsapp'], true) && ! $lead->followUpTasks()->exists()) {
+                app(FollowUpTasks::class)->requestFromCustomer($lead);
+            }
             if ($lead->exchange_follow_up) {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Exchange);
             }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\LeadStatus;
+use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Lead;
@@ -10,6 +11,7 @@ use App\Models\MessageLog;
 use App\Models\TestDrive;
 use App\Models\WhatsAppFollowUpTask;
 use App\Services\WhatsApp\PromptStillSending;
+use App\Support\UdoLanguage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +37,45 @@ class WhatsAppJourney
         } else {
             $this->offerReferral($lead);
         }
+    }
+
+    /** Sent once, after the last automated message of a QR enquiry. */
+    public function sendClosingMessage(Lead $lead): void
+    {
+        DB::transaction(function () use ($lead): void {
+            $locked = Lead::lockForUpdate()->find($lead->id);
+            if ($locked === null || ! in_array($locked->source, ['qr', 'general_qr'], true)
+                || ! app(ChatbotFlowService::class)->whatsappEnabled()
+                || ! $this->isFinished($locked) || self::closingText($locked->language) === null
+                || $locked->messageLogs()->where('direction', 'out')->where('status', 'queued')
+                    ->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)->exists()) {
+                return;
+            }
+            $this->outbound->queueCustomerSession($locked, 'journey_closing', 'journey_closing:'.($this->activeRenewal($locked)?->id ?? 0));
+        }, 3);
+    }
+
+    /** Tamil stays off until its approved wording is saved in settings. */
+    public static function closingText(?string $language): ?string
+    {
+        return match (UdoLanguage::base($language)) {
+            'en' => 'Thank you for contacting Mahindra. Please type Hi in the text box.',
+            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : null,
+            default => null,
+        };
+    }
+
+    public function closingMessageSent(Lead $lead): bool
+    {
+        return $lead->messageLogs()->where('direction', 'out')->where('transition_key', 'like', 'journey_closing:%')
+            ->whereIn('status', ['sent', 'delivered', 'read'])->exists();
+    }
+
+    private function isFinished(Lead $lead): bool
+    {
+        return $this->decision($lead, 'finance_assistance') !== null
+            || $this->decision($lead, 'purchase_interest') === false
+            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false);
     }
 
     public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask

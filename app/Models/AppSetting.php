@@ -14,7 +14,7 @@ class AppSetting extends Model
 
     protected $attributes = ['id' => self::ID];
 
-    protected $fillable = ['whatsapp_waba_ids', 'template_map', 'updated_by', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands'];
+    protected $fillable = ['whatsapp_waba_ids', 'template_map', 'updated_by', 'bonus_test_drive_amount', 'bonus_purchase_amount', 'retention_days', 'vehicle_brands', 'closing_message_ta'];
 
     protected function casts(): array
     {

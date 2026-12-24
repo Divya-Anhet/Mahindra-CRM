@@ -14,6 +14,7 @@ use App\Models\WhatsAppFollowUpTask;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class FollowUpTasks
@@ -92,6 +93,37 @@ class FollowUpTasks
                 AuditLog::record(null, $task, null, $this->state($task), action: 'follow_up.auto_assigned');
                 $this->notifications->followUp($task, $task->salesperson_id, 'task_assigned', 'New follow-up task assigned');
             }
+        }, 3);
+    }
+
+    /** A customer who asks again while a request is open keeps the same task. */
+    public function requestFromCustomer(Lead $lead): ?FollowUpTask
+    {
+        return DB::transaction(function () use ($lead): ?FollowUpTask {
+            $locked = Lead::lockForUpdate()->findOrFail($lead->id);
+            $assignee = User::where('active', true)->where('role', StaffRole::Salesperson)->find((int) $locked->salesperson_id);
+            if ($assignee === null || $locked->anonymized_at !== null || $locked->status === LeadStatus::Lost) {
+                return null;
+            }
+            $open = $locked->followUpTasks()->open()->where('automation_key', 'like', 'customer_request:%')->first();
+            if ($open !== null) {
+                return $open;
+            }
+
+            $minutes = app(TargetRules::class)->value('follow_up_due_minutes');
+            $task = $locked->followUpTasks()->create([
+                'automation_key' => 'customer_request:'.Str::ulid(),
+                'salesperson_id' => $assignee->id,
+                'manager_id' => $this->resolveManagerId($assignee),
+                'subject' => 'Customer asked for a follow-up',
+                'status' => 'pending',
+                'due_at' => $minutes === null
+                    ? CarbonImmutable::now((string) config('udo.display_timezone', 'Asia/Kolkata'))->endOfDay()->utc()
+                    : now('UTC')->addMinutes((int) $minutes),
+            ]);
+            AuditLog::record(null, $task, null, $this->state($task), action: 'follow_up.customer_requested');
+
+            return $task;
         }, 3);
     }
 

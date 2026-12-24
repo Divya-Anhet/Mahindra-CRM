@@ -367,6 +367,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             if ($result->providerId !== null) {
                 app(DeliveryStatuses::class)->reconcile($result->providerId);
             }
+            $this->closeJourney($log);
 
             return;
         }
@@ -404,7 +405,23 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
     public function failed(): void
     {
-        $log = MessageLog::find($this->messageLogId);
+        $log = MessageLog::with('lead')->find($this->messageLogId);
+        $this->recordFailure($log);
+        if ($log !== null) {
+            $this->closeJourney($log);
+        }
+    }
+
+    /** The thank-you after a "no" is the last automated message, so the closing message follows it. */
+    private function closeJourney(MessageLog $log): void
+    {
+        if ($log->lead !== null && data_get($log->payload_redacted, 'logical_template') === TemplateRegistry::DECLINE_THANKS) {
+            app(WhatsAppJourney::class)->sendClosingMessage($log->lead);
+        }
+    }
+
+    private function recordFailure(?MessageLog $log): void
+    {
         if ($log?->status === 'queued' && data_get($log->payload_redacted, 'catalog_dispatch_authorized') === true) {
             $this->markCatalogOutcomeUnknown($log);
 
@@ -595,6 +612,13 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 ['id' => 'chat:sales', 'title' => $text('Sales')],
                 ['id' => 'chat:service', 'title' => $text('Service')],
             ]),
+            'chat_menu' => $gateway->sendReplyButtons($lead->wa_number, $text('How can we assist you today?'), [
+                ['id' => 'chat:sales', 'title' => $text('Sales')],
+                ['id' => 'chat:service', 'title' => $text('Service')],
+            ]),
+            'journey_closing' => ($closing = WhatsAppJourney::closingText($lead->language)) === null
+                ? WhatsAppSendResult::permanentFailure('closing_unconfigured', 'The closing message has no approved wording for this language.')
+                : $gateway->sendText($lead->wa_number, $closing),
             'chat_sales' => $gateway->sendText($lead->wa_number, implode("\n", array_filter([
                 $text($chatbot->salesInfo()),
                 $chatbot->salesContact() !== null ? $text('Sales contact').': '.$chatbot->salesContact() : null,

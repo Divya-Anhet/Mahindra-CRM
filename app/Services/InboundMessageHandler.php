@@ -369,6 +369,10 @@ class InboundMessageHandler
             throw $exception;
         }
 
+        if (in_array($outcome, ['purchase_interest_recorded', 'finance_assistance_recorded', 'test_drive_declined'], true)) {
+            app(WhatsAppJourney::class)->sendClosingMessage($lead);
+        }
+
         return $outcome;
     }
 
