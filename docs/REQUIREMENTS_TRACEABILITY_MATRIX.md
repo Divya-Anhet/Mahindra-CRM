@@ -26,7 +26,7 @@ These requirements come from the final version 1.0 document of 24 December 2026,
 | R10 | Closing message and “Hi” | Implemented and verified locally | `WhatsAppJourney::sendClosingMessage`. Sent once per consent and never after an opt-out. [FollowUpAndClosingMessageTest](../tests/Feature/FollowUpAndClosingMessageTest.php) | Approved Tamil wording; live WhatsApp check. Tamil customers receive nothing until the wording is saved |
 | R11 | Targets & rules | Implemented and verified locally | `TargetRules`, `TargetRuleGroup` and the settings page, with start dates, individual targets and change history. [TargetRulesTest](../tests/Feature/TargetRulesTest.php) | Setting values |
 
-The full Laravel run passed 367 tests with 4,586 assertions. Flutter analysis and 56 widget tests passed.
+The full Laravel run passed 367 tests with 4,586 assertions. Flutter analysis and 56 widget tests passed. The debug APK built with the new Android location and file picker code. The new admin pages were reviewed at desktop and phone widths with synthetic data.
 
 Choices to confirm with the dealership:
 

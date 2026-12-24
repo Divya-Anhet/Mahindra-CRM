@@ -43,18 +43,18 @@
                         @foreach($entry['fields'] as $key => $field)
                             <tr>
                                 <td data-label="Setting">{{ $field['label'] }}</td>
-                                <td data-label="Now">
+                                <td data-label="Now"><div>
                                     {{ $group->display($key, $field['value']) }}
                                     @if($salesperson) <span class="muted">({{ $field['overridden'] ? 'own value' : 'same as everyone' }})</span> @endif
-                                </td>
-                                <td data-label="Scheduled">
+                                </div></td>
+                                <td data-label="Scheduled"><div>
                                     @forelse($field['scheduled'] as $change)
                                         <div>{{ $change->effective_from->format('d M Y') }}:
                                             {{ $salesperson && $change->value === null ? 'Same as everyone' : $group->display($key, $change->value) }}</div>
                                     @empty
                                         <span class="muted">No change</span>
                                     @endforelse
-                                </td>
+                                </div></td>
                             </tr>
                         @endforeach
                     </tbody>

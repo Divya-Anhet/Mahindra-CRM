@@ -22,18 +22,18 @@
             <tbody>
                 @forelse($claims as $claim)
                     <tr>
-                        <td data-label="Trip">{{ $claim->trip_date->format('d M Y') }}<br>{{ \App\Models\WorkActivity::TYPES[$claim->activity->type] }}@if($claim->activity->customer), {{ $claim->activity->customer->name }}@endif</td>
+                        <td data-label="Trip"><div>{{ $claim->trip_date->format('d M Y') }}<br>{{ \App\Models\WorkActivity::TYPES[$claim->activity->type] }}@if($claim->activity->customer), {{ $claim->activity->customer->name }}@endif</div></td>
                         <td data-label="Salesperson">{{ $claim->salesperson->name }}</td>
-                        <td data-label="Distance">{{ $claim->kilometres }} km, {{ $claim->vehicle_type }}<br><span class="muted">{{ $claim->km_method === 'entered' ? 'Entered by salesperson' : 'Estimated' }}</span></td>
-                        <td data-label="Amount">₹{{ $claim->amount }}<br><span class="muted">₹{{ $claim->rate_per_km }} per km @if($claim->amount !== $claim->calculated_amount), reduced from ₹{{ $claim->calculated_amount }} by the limit @endif</span></td>
-                        <td data-label="Proof">
+                        <td data-label="Distance"><div>{{ $claim->kilometres }} km, {{ $claim->vehicle_type }}<br><span class="muted">{{ $claim->km_method === 'entered' ? 'Entered by salesperson' : 'Estimated' }}</span></div></td>
+                        <td data-label="Amount"><div>₹{{ $claim->amount }}<br><span class="muted">₹{{ $claim->rate_per_km }} per km @if($claim->amount !== $claim->calculated_amount), reduced from ₹{{ $claim->calculated_amount }} by the limit @endif</span></div></td>
+                        <td data-label="Proof"><div>
                             @forelse($claim->proofs ?? [] as $proof => $path)
                                 <a href="{{ route('admin.travel-claims.proof', [$claim, $proof]) }}">{{ ['odometer_photo' => 'Odometer photo', 'receipt' => 'Receipt or ticket'][$proof] ?? $proof }}</a><br>
                             @empty
                                 None
                             @endforelse
-                        </td>
-                        <td data-label="Decision">
+                        </div></td>
+                        <td data-label="Decision"><div>
                             @if($claim->status === 'pending' && $claim->canBeDecidedBy(auth()->user()))
                                 <form method="POST" action="{{ route('admin.travel-claims.update', $claim) }}">
                                     @csrf
@@ -52,7 +52,7 @@
                                 @if($claim->decidedBy)<br>{{ $claim->decidedBy->name }}@endif
                                 @if($claim->decision_reason)<br>{{ $claim->decision_reason }}@endif
                             @endif
-                        </td>
+                        </div></td>
                     </tr>
                 @empty
                     <tr><td colspan="6" class="empty-cell"><x-ui.empty-state>No travel claims found.</x-ui.empty-state></td></tr>

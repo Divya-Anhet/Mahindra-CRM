@@ -64,7 +64,7 @@
                                 <td data-label="Row">{{ $row->row_number }}</td>
                                 <td data-label="Customer">{{ $row->name ?? '—' }}<br>{{ $row->mobile ?? '—' }}</td>
                                 <td data-label="Stand">{{ $row->stand?->name ?? ($row->stand_name === null ? '—' : $row->stand_name.' (not found)') }}</td>
-                                <td data-label="Result">{{ \App\Models\CustomerImportRow::STATES[$row->state] }}@if($row->issue)<br><span class="muted">{{ $row->issue }}</span>@endif</td>
+                                <td data-label="Result"><div>{{ \App\Models\CustomerImportRow::STATES[$row->state] }}@if($row->issue)<br><span class="muted">{{ $row->issue }}</span>@endif</div></td>
                             </tr>
                         @empty
                             <tr><td colspan="4" class="empty-cell"><x-ui.empty-state>No rows match this filter.</x-ui.empty-state></td></tr>

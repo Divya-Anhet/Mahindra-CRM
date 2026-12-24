@@ -30,7 +30,7 @@
                         @foreach($headings as $key => $label)
                             <td data-label="{{ $label }}">
                                 @if($figure = $byKey->get($key))
-                                    <strong>{{ number_format($figure['value']) }}</strong>@if($figure['target'] !== null) of {{ number_format($figure['target']) }}@endif
+                                    <span><strong>{{ number_format($figure['value']) }}</strong>@if($figure['target'] !== null) of {{ number_format($figure['target']) }}@endif</span>
                                 @else
                                     —
                                 @endif

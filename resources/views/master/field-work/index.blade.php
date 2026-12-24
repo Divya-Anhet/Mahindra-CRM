@@ -31,13 +31,13 @@
                         <tr>
                             <td data-label="Salesperson">{{ $person->name }}</td>
                             <td data-label="Showroom">{{ $mark?->showroom->name ?? $person->showroom?->name ?? 'Not assigned' }}</td>
-                            <td data-label="Attendance">
+                            <td data-label="Attendance"><div>
                                 @if($mark)
                                     <x-ui.badge tone="positive">Marked</x-ui.badge> {{ \App\Support\DisplayTime::format($mark->marked_at) }}, {{ $mark->distance_metres }} m from the showroom
                                 @else
                                     <x-ui.badge tone="neutral">Not marked</x-ui.badge>
                                 @endif
-                            </td>
+                            </div></td>
                         </tr>
                     @empty
                         <tr><td colspan="3" class="empty-cell"><x-ui.empty-state>No active salespeople found.</x-ui.empty-state></td></tr>
@@ -60,8 +60,8 @@
                         <tr>
                             <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($activity->happened_at) }}</td>
                             <td data-label="Salesperson">{{ $activity->salesperson->name }}</td>
-                            <td data-label="Work">{{ \App\Models\WorkActivity::TYPES[$activity->type] }}@if($activity->customer)<br>{{ $activity->customer->name }}@endif</td>
-                            <td data-label="Transport and km">{{ $activity->transport ?? '—' }}@if($kilometres !== null)<br>{{ number_format($kilometres, 2) }} km @endif</td>
+                            <td data-label="Work"><div>{{ \App\Models\WorkActivity::TYPES[$activity->type] }}@if($activity->customer)<br>{{ $activity->customer->name }}@endif</div></td>
+                            <td data-label="Transport and km"><div>{{ $activity->transport ?? '—' }}@if($kilometres !== null)<br>{{ number_format($kilometres, 2) }} km @endif</div></td>
                             <td data-label="Location">
                                 @if($activity->lat !== null)
                                     <a href="https://www.openstreetmap.org/?mlat={{ $activity->lat }}&amp;mlon={{ $activity->lng }}#map=17/{{ $activity->lat }}/{{ $activity->lng }}" rel="noreferrer">View on map</a>

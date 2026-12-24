@@ -69,7 +69,7 @@
             <tbody>
                 @forelse($customers as $customer)
                     <tr>
-                        <td data-label="Customer">
+                        <td data-label="Customer"><div>
                             @if($canAllocate)
                                 <label class="checkbox-row">
                                     <input type="checkbox" form="allocate-customers" name="customer_ids[]" value="{{ $customer->id }}" @checked(in_array((string) $customer->id, (array) old('customer_ids', [])))>
@@ -77,7 +77,7 @@
                                 </label>
                             @endif
                             <a href="{{ route('admin.customers.show', $customer) }}">{{ $customer->name }}</a><br>{{ $customer->visibleMobile(auth()->user()) ?? '—' }}
-                        </td>
+                        </div></td>
                         <td data-label="Auto stand">{{ $customer->stand?->name ?? '—' }}</td>
                         <td data-label="Salesperson">{{ $customer->salesperson?->name ?? 'Not allocated' }}</td>
                         <td data-label="Allocated for">{{ $customer->currentAllocation?->allocated_for->format('d M Y') ?? '—' }}</td>

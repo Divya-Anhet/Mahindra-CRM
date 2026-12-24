@@ -82,6 +82,7 @@ small, .muted { color: var(--muted); }
 .record-meta { margin-block-end: var(--s4); color: var(--muted); font-size: .875rem; }
 .back-link { display: inline-flex; align-items: center; gap: var(--s2); min-height: 2.75rem; margin-block-end: .35rem; font-weight: 650; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(1rem, 3vw, 1.75rem); }
+.card > :is(h2, .muted) + .table-responsive { margin-block-start: var(--s3); }
 .narrow { max-width: 48rem; }
 .settings-form { margin-block-start: var(--s4); }
 .settings-fields { min-width: 0; padding: 0; border: 0; margin: 0 0 var(--s4); }
@@ -410,7 +411,7 @@ td a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75r
     .resource-table, .resource-table tbody, .resource-table tr { display: block; }
     .resource-table tbody tr { border: 1px solid var(--line); border-radius: .55rem; padding: .38rem .7rem; margin-block-end: var(--s3); }
     .resource-table td { display: grid; grid-template-columns: minmax(0, 7rem) minmax(0, 1fr); align-items: center; gap: .6rem; border: 0; padding: .35rem 0; }
-    .resource-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: .79rem; font-weight: 650; white-space: nowrap; }
+    .resource-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: .79rem; font-weight: 650; }
     .catalog-assets-table td { grid-template-columns: max-content minmax(0, 1fr); }
     .resource-table td.empty-cell { display: block; padding: 0; }
     .resource-table td :is(a, .badge) { justify-self: start; }
