@@ -12,6 +12,8 @@ The project owner confirmed that multilingual support applies to the lead. Origi
 
 Local verification of the English and Tamil change passed 334 Laravel tests with 4,249 assertions, 52 Flutter widget tests, Flutter analysis and four JavaScript tests. The regressions reject Kannada and Hindi on new QR, referral and manual enquiries and on new consent notices. They verify that a saved Kannada or Hindi lead keeps its WhatsApp journey, that installed app versions can still edit it, and that saving template mappings preserves its entries.
 
+The EC2 demo runs `9b04702` from 24 December 2026. All eight deployed file hashes matched, the QR form rendered on the server with English and Tamil only, and HTTPS health returned 200. The file backup is at `/var/backups/mahindra-two-languages-9b04702.fFckmPIB`. The change has no migration.
+
 ## Historical four-language implementation on 20 December 2026
 
 This implementation originally included English, Tamil, Kannada and Hindi for driver QR and referral forms, WhatsApp and the salesperson Android app. The current scope above supersedes the earlier staff language choice.
