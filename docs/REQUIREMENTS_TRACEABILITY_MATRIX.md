@@ -28,6 +28,8 @@ These requirements come from the final version 1.0 document of 24 December 2026,
 
 The full Laravel run passed 367 tests with 4,586 assertions. Flutter analysis and 56 widget tests passed. The debug APK built with the new Android location and file picker code. The new admin pages were reviewed at desktop and phone widths with synthetic data.
 
+The EC2 demo runs `d1b41cf` from 24 December 2026. All 75 deployed file hashes matched, three migrations ran, the lead count was unchanged and the eight new or changed admin pages rendered on the server. HTTPS health returned 200 and the worker was active. The three leads with a mobile number received customer records. The database and file backup is at `/var/backups/mahindra-field-d1b41cf.j0bdfpEg`. No rule values are saved on the demo, visit location is off, and its showroom has no coordinates yet.
+
 Choices to confirm with the dealership:
 
 - The first setup of a rule may start in the current month. Later changes start on the 1st of a following month. Reporting choices, distances and the follow-up time apply immediately.
