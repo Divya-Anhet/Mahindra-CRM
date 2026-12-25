@@ -7,10 +7,14 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -19,28 +23,48 @@ class MainActivity : FlutterActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val locationManager by lazy { getSystemService(LocationManager::class.java) }
     private var pending: MethodChannel.Result? = null
+    private var pendingRequirePrecise: Boolean = false
     private var pendingProof: MethodChannel.Result? = null
     private var listener: LocationListener? = null
-    private val timeout = Runnable { finishLocation(null) }
+    private val cancellationSignals = mutableListOf<CancellationSignal>()
+    private val timeout = Runnable { finishLocationError("timeout", "Could not get a location fix in time.") }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "udo/visit_location")
             .setMethodCallHandler { call, result ->
-                if (call.method != "currentLocation") {
-                    result.notImplemented()
-                } else if (pending != null) {
-                    result.error("busy", "Location is already being requested.", null)
-                } else {
-                    pending = result
-                    if (hasLocationPermission()) {
-                        locate()
-                    } else {
-                        requestPermissions(arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        ), 41)
+                when (call.method) {
+                    "currentLocation" -> {
+                        if (pending != null) {
+                            result.error("busy", "Location is already being requested.", null)
+                        } else {
+                            val requirePrecise = call.argument<Boolean>("requirePrecise") == true
+                            pending = result
+                            pendingRequirePrecise = requirePrecise
+                            if (hasRequiredLocationPermission(requirePrecise)) {
+                                locate(requirePrecise)
+                            } else {
+                                requestPermissions(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    ),
+                                    41
+                                )
+                            }
+                        }
                     }
+                    "openLocationSettings" -> {
+                        result.success(launchSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)))
+                    }
+                    "openAppSettings" -> {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", packageName, null)
+                        )
+                        result.success(launchSettings(intent))
+                    }
+                    else -> result.notImplemented()
                 }
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "udo/proof_file")
@@ -48,6 +72,18 @@ class MainActivity : FlutterActivity() {
                 if (call.method == "pick") pickProof(call.argument<Boolean>("allowPdf") == true, result)
                 else result.notImplemented()
             }
+    }
+
+    private fun launchSettings(intent: Intent): Boolean {
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     private fun pickProof(allowPdf: Boolean, result: MethodChannel.Result) {
@@ -113,55 +149,167 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 41 && pending != null) {
-            if (hasLocationPermission()) locate() else finishLocation(null)
+        if (requestCode != 41 || pending == null) return
+
+        val requirePrecise = pendingRequirePrecise
+        if (hasRequiredLocationPermission(requirePrecise)) {
+            locate(requirePrecise)
+            return
+        }
+
+        if (requirePrecise && hasAnyLocationPermission()) {
+            finishLocationError("precise_required", "Precise location permission is required for showroom attendance.")
+            return
+        }
+
+        val permanentlyDenied = !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (permanentlyDenied) {
+            finishLocationError("permission_denied_forever", "Location permission is disabled in app settings.")
+        } else {
+            finishLocationError("permission_denied", "Location permission was denied.")
         }
     }
 
-    private fun hasLocationPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun hasFineLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasAnyLocationPermission(): Boolean =
+        hasFineLocationPermission() ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasRequiredLocationPermission(requirePrecise: Boolean): Boolean =
+        if (requirePrecise) hasFineLocationPermission() else hasAnyLocationPermission()
+
+    private fun isLocationServiceEnabled(manager: LocationManager): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return manager.isLocationEnabled
+        }
+        return manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    }
 
     @Suppress("DEPRECATION")
-    private fun locate() {
-        val manager = locationManager ?: run { finishLocation(null); return }
-        val precise = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val providers = if (precise) listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            else listOf(LocationManager.NETWORK_PROVIDER)
-        // GPS is often too weak inside a showroom, so the first fix from either provider is used.
-        val enabled = providers.filter { manager.isProviderEnabled(it) }
-        if (enabled.isEmpty()) {
-            finishLocation(null)
+    private fun locate(requirePrecise: Boolean) {
+        val manager = locationManager ?: run {
+            finishLocationError("unavailable", "Location service is unavailable on this device.")
             return
         }
-        val fixListener = object : LocationListener {
-            override fun onLocationChanged(location: Location) = finishLocation(location)
-            override fun onProviderDisabled(provider: String) {}
-            override fun onProviderEnabled(provider: String) {}
-            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        if (!isLocationServiceEnabled(manager)) {
+            finishLocationError("services_disabled", "Location services are turned off on this device.")
+            return
         }
+
+        val precise = hasFineLocationPermission()
+        val providers = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
+            providers.add(LocationManager.FUSED_PROVIDER)
+        }
+        if (precise) {
+            providers.add(LocationManager.GPS_PROVIDER)
+        }
+        providers.add(LocationManager.NETWORK_PROVIDER)
+
+        val enabled = providers.distinct().filter {
+            try {
+                manager.isProviderEnabled(it)
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        }
+        if (enabled.isEmpty()) {
+            finishLocationError("services_disabled", "Location services are turned off on this device.")
+            return
+        }
+
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Request a fresh fix (never stale cached home coordinates) across enabled providers.
+                var remaining = enabled.size
+                enabled.forEach { provider ->
+                    val signal = CancellationSignal()
+                    cancellationSignals.add(signal)
+                    manager.getCurrentLocation(provider, signal, mainExecutor) { location ->
+                        if (pending == null) return@getCurrentLocation
+                        if (location != null) {
+                            finishLocationSuccess(location)
+                        } else {
+                            remaining -= 1
+                            if (remaining <= 0) {
+                                finishLocationError("timeout", "Could not get a location fix in time.")
+                            }
+                        }
+                    }
+                }
+                handler.postDelayed(timeout, 20_000)
+                return
+            }
+
+            val fixListener = object : LocationListener {
+                override fun onLocationChanged(location: Location) = finishLocationSuccess(location)
+                override fun onProviderDisabled(provider: String) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            }
             listener = fixListener
             enabled.forEach { manager.requestSingleUpdate(it, fixListener, Looper.getMainLooper()) }
             handler.postDelayed(timeout, 20_000)
         } catch (_: SecurityException) {
-            finishLocation(null)
+            finishLocationError("permission_denied", "Location permission was denied.")
         } catch (_: IllegalArgumentException) {
-            finishLocation(null)
+            finishLocationError("unavailable", "Location provider is unavailable.")
         }
     }
 
-    private fun finishLocation(location: Location?) {
+    private fun clearLocationRequests() {
         handler.removeCallbacks(timeout)
         listener?.let { locationManager?.removeUpdates(it) }
         listener = null
+        cancellationSignals.forEach { signal ->
+            try {
+                signal.cancel()
+            } catch (_: Exception) {
+            }
+        }
+        cancellationSignals.clear()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isMockLocation(location: Location): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            location.isMock
+        } else {
+            location.isFromMockProvider
+        }
+    }
+
+    private fun finishLocationSuccess(location: Location) {
+        if (pendingRequirePrecise && isMockLocation(location)) {
+            finishLocationError("mock_location", "Mock location detected. Disable mock location apps to mark showroom attendance.")
+            return
+        }
+        clearLocationRequests()
         val result = pending
         pending = null
-        result?.success(location?.let { mapOf("lat" to it.latitude, "lng" to it.longitude) })
+        result?.success(
+            mapOf(
+                "lat" to location.latitude,
+                "lng" to location.longitude,
+                "accuracy" to location.accuracy.toDouble()
+            )
+        )
+    }
+
+    private fun finishLocationError(code: String, message: String) {
+        clearLocationRequests()
+        val result = pending
+        pending = null
+        result?.error(code, message, null)
     }
 
     override fun onDestroy() {
-        finishLocation(null)
+        clearLocationRequests()
+        pending = null
         super.onDestroy()
     }
 }

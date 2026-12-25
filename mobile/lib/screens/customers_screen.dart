@@ -36,6 +36,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   FieldSetup? _setup;
   bool _locating = false;
   String? _notice;
+  LocationResult? _locationFailure;
   int _page = 1;
   late Future<PaginatedResult<CustomerRecord>> _result = _load()..ignore();
 
@@ -102,19 +103,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Future<void> _toggleNear() async {
     if (_near != null) {
       _near = null;
+      _locationFailure = null;
+      _notice = null;
       _reload();
       return;
     }
     setState(() {
       _locating = true;
       _notice = null;
+      _locationFailure = null;
     });
-    final position = await currentLocation();
+    final result = await requestCurrentLocation();
     if (!mounted) return;
+    final position = result.position;
     setState(() {
       _locating = false;
       if (position == null) {
-        _notice = 'Turn on location to see customers near you.';
+        _locationFailure = result;
+        _notice = result.failure == LocationFailure.unavailable
+            ? 'Turn on location to see customers near you.'
+            : result.messageFor(contextLabel: 'see customers near you');
       }
     });
     if (position != null) {
@@ -201,6 +209,25 @@ class _CustomersScreenState extends State<CustomersScreen> {
             if (_notice != null) ...[
               const SizedBox(height: UdoTheme.space3),
               UdoNotice(context.tr(_notice!), isError: true),
+              if (_locationFailure != null &&
+                  (_locationFailure!.canOpenLocationSettings ||
+                      _locationFailure!.canOpenAppSettings))
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _locationFailure!.canOpenLocationSettings
+                        ? openLocationSettings
+                        : openAppSettings,
+                    icon: const Icon(Icons.settings_outlined),
+                    label: Text(
+                      context.tr(
+                        _locationFailure!.canOpenLocationSettings
+                            ? 'Open location settings'
+                            : 'Open app settings',
+                      ),
+                    ),
+                  ),
+                ),
             ],
             const SizedBox(height: UdoTheme.space4),
             FutureBuilder<PaginatedResult<CustomerRecord>>(

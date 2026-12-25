@@ -5,6 +5,7 @@ import '../ui/language.dart';
 import 'package:flutter/services.dart';
 
 import '../api/udo_api.dart';
+import '../services/device.dart';
 import '../ui/udo_badges.dart';
 import '../ui/udo_notice.dart';
 import '../ui/udo_theme.dart';
@@ -31,7 +32,6 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
   static const _countsEnabled = bool.fromEnvironment(
     'UDO_VISIT_OBSERVED_COUNT_ENABLED',
   );
-  static const _locationChannel = MethodChannel('udo/visit_location');
   final _notesController = TextEditingController();
   final _countController = TextEditingController();
   late Future<PaginatedResult<VisitRecord>> _visitHistory = _loadVisitHistory();
@@ -39,6 +39,7 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
   bool _working = false;
   bool _locating = false;
   Map<String, double>? _location;
+  LocationResult? _locationFailure;
   String? _error;
 
   @override
@@ -148,32 +149,25 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
     setState(() {
       _locating = true;
       _error = null;
+      _locationFailure = null;
     });
     try {
-      final position = await _locationChannel.invokeMapMethod<String, double>(
-        'currentLocation',
-      );
+      final result = await requestCurrentLocation();
       if (!mounted) return;
+      final position = result.position;
       setState(() {
-        _location = position;
+        _location = position == null
+            ? null
+            : {'lat': position.lat, 'lng': position.lng};
         if (position == null) {
-          _error = context.tr('Location unavailable. You can still check in.');
+          _locationFailure = result;
+          _error = result.failure == LocationFailure.unavailable
+              ? context.tr('Location unavailable. You can still check in.')
+              : context.tr(
+                  '${result.messageFor(contextLabel: 'record the stand visit location')} You can still check in.',
+                );
         }
       });
-    } on PlatformException {
-      if (mounted) {
-        setState(
-          () => _error = context.tr(
-            'Location unavailable. You can still check in.',
-          ),
-        );
-      }
-    } on MissingPluginException {
-      if (mounted) {
-        setState(
-          () => _error = context.tr('Location unavailable on this device.'),
-        );
-      }
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -223,6 +217,13 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                           label: context.tr('Auto count'),
                           value: '${stand.autoCount} ${context.tr('autos')}',
                         ),
+                        if (stand.customerCount != null) ...[
+                          const Divider(color: UdoTheme.line),
+                          DetailRow(
+                            label: context.tr('Customers'),
+                            value: '${stand.customerCount}',
+                          ),
+                        ],
                         if (formatIstTimestamp(context, stand.lastVisitAt)
                             case final lastVisit?) ...[
                           const Divider(color: UdoTheme.line),
@@ -281,13 +282,16 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                               ),
                             ),
                           ),
-                        if (_locationEnabled)
+                        if (_locationEnabled) ...[
                           TextButton.icon(
                             onPressed: _locating || _working
                                 ? null
                                 : _location == null
                                 ? _getLocation
-                                : () => setState(() => _location = null),
+                                : () => setState(() {
+                                    _location = null;
+                                    _locationFailure = null;
+                                  }),
                             icon: const Icon(Icons.my_location),
                             label: Text(
                               _locating
@@ -297,6 +301,24 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
                                   : context.tr('Remove location'),
                             ),
                           ),
+                          if (_locationFailure != null &&
+                              (_locationFailure!.canOpenLocationSettings ||
+                                  _locationFailure!.canOpenAppSettings))
+                            TextButton.icon(
+                              onPressed:
+                                  _locationFailure!.canOpenLocationSettings
+                                  ? openLocationSettings
+                                  : openAppSettings,
+                              icon: const Icon(Icons.settings_outlined),
+                              label: Text(
+                                context.tr(
+                                  _locationFailure!.canOpenLocationSettings
+                                      ? 'Open location settings'
+                                      : 'Open app settings',
+                                ),
+                              ),
+                            ),
+                        ],
                         const SizedBox(height: UdoTheme.space4),
                         FilledButton.icon(
                           onPressed: _working || _locating

@@ -1,6 +1,7 @@
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/screens/customers_screen.dart';
 import 'package:cai_mahindra_udo/screens/my_day_screen.dart';
+import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,8 +47,19 @@ class _FieldApi extends UdoApi {
   ) async {
     attendanceAttempts++;
     if (attendanceError case final error?) throw error;
-    setup['attendance'] = {'marked_at_ist': '24 Dec 2026, 09:30 AM IST'};
+    setup['attendance'] = {
+      'marked_at_ist': '24 Dec 2026, 09:30 AM IST',
+      'distance_metres': 42,
+    };
   }
+
+  @override
+  Future<PaginatedResult<VisitRecord>> fetchVisits(
+    String token, {
+    int page = 1,
+    int? standId,
+  }) async =>
+      PaginatedResult(items: const [], currentPage: 1, lastPage: 1, total: 0);
 
   @override
   Future<PaginatedResult<WorkActivityRecord>> fetchWorkActivities(
@@ -139,6 +151,8 @@ void main() {
   const location = MethodChannel('udo/visit_location');
   const proof = MethodChannel('udo/proof_file');
   Map<String, double>? position;
+  PlatformException? locationException;
+  final locationCalls = <MethodCall>[];
 
   Future<void> pump(WidgetTester tester, Widget screen) async {
     tester.view
@@ -146,7 +160,15 @@ void main() {
       ..physicalSize = const Size(393, 1400);
     addTearDown(tester.view.reset);
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(location, (_) async => position);
+    messenger.setMockMethodCallHandler(location, (call) async {
+      locationCalls.add(call);
+      if (call.method == 'openLocationSettings' ||
+          call.method == 'openAppSettings') {
+        return true;
+      }
+      if (locationException != null) throw locationException!;
+      return position;
+    });
     messenger.setMockMethodCallHandler(
       proof,
       (_) async => {
@@ -166,7 +188,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => position = {'lat': 11.0, 'lng': 77.0});
+  setUp(() {
+    position = {'lat': 11.0, 'lng': 77.0};
+    locationException = null;
+    locationCalls.clear();
+  });
 
   testWidgets('explains a failed attendance check and allows a retry', (
     tester,
@@ -270,4 +296,105 @@ void main() {
     expect(find.textContaining('Location not recorded'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'explains GPS off, precise location needed, and opens settings for showroom attendance',
+    (tester) async {
+      final api = _FieldApi();
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.textContaining('Signing in from home does not mark attendance'),
+        findsOneWidget,
+      );
+
+      locationException = PlatformException(code: 'services_disabled');
+      await tap(tester, 'Mark attendance');
+      expect(locationCalls.first.arguments, equals({'requirePrecise': true}));
+      expect(find.textContaining('Location is turned off'), findsOneWidget);
+      await tap(tester, 'Open location settings');
+      expect(
+        locationCalls.map((c) => c.method),
+        contains('openLocationSettings'),
+      );
+
+      locationException = PlatformException(code: 'precise_required');
+      await tap(tester, 'Try again');
+      expect(find.textContaining('Precise location is needed'), findsOneWidget);
+      await tap(tester, 'Open app settings');
+      expect(locationCalls.map((c) => c.method), contains('openAppSettings'));
+
+      locationException = null;
+      await tap(tester, 'Try again');
+      expect(find.text('Marked at 24 Dec 2026, 09:30 AM IST'), findsOneWidget);
+      expect(find.textContaining('42 m from showroom'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'enforces showroom circular geofence and rejects mock locations before posting attendance',
+    (tester) async {
+      final api = _FieldApi();
+      api.setup['showroom'] = {
+        'id': 1,
+        'name': 'Fixture Showroom',
+        'lat': 11.0,
+        'lng': 77.0,
+      };
+      api.setup['attendance_radius_metres'] = 100;
+
+      // From home (~5.6 km away): blocked locally by geofence check without calling the server.
+      position = {'lat': 11.05, 'lng': 77.0};
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(find.textContaining('Move within 100 m'), findsOneWidget);
+      await tap(tester, 'Mark attendance');
+      expect(api.attendanceAttempts, 0);
+      expect(
+        find.text(
+          'You are 5.6 km from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.',
+        ),
+        findsOneWidget,
+      );
+
+      // Mock GPS app detected: blocked without calling the server.
+      locationException = PlatformException(code: 'mock_location');
+      await tap(tester, 'Try again');
+      expect(api.attendanceAttempts, 0);
+      expect(find.textContaining('Mock location is turned on'), findsOneWidget);
+
+      // Inside showroom geofence (~33 m away): passes local geofence and succeeds on server.
+      locationException = null;
+      position = {'lat': 11.0003, 'lng': 77.0};
+      await tap(tester, 'Try again');
+      expect(api.attendanceAttempts, 1);
+      expect(find.text('Marked at 24 Dec 2026, 09:30 AM IST'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'stand detail displays customer count and follows admin location setting',
+    (tester) async {
+      final api = _FieldApi();
+      final stand = AutoStand.fromJson({
+        'id': 7,
+        'name': 'Market Stand',
+        'locality': 'Central',
+        'auto_count': 15,
+        'customer_count': 42,
+        'active': true,
+        'category': 'hot',
+      });
+      const session = StaffSession(
+        token: 't',
+        name: 'Field Staff',
+        mobile: '+919000000001',
+        role: 'salesperson',
+      );
+      await pump(
+        tester,
+        StandDetailScreen(api: api, session: session, stand: stand),
+      );
+      expect(find.text('42'), findsOneWidget);
+      expect(find.text('Add location'), findsOneWidget);
+    },
+  );
 }

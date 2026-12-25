@@ -39,6 +39,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
   String? _error;
   bool _saving = false;
   bool _locationFailed = false;
+  LocationResult? _locationResult;
 
   bool get _isVisit => widget.customerId != null;
   bool get _needsTransport => _type == 'showroom' || _type == 'test_drive';
@@ -80,18 +81,30 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
     setState(() {
       _saving = true;
       _error = null;
+      _locationResult = null;
     });
     try {
       ({double lat, double lng})? position;
       if (_usesLocation && !withoutLocation) {
-        position = await currentLocation();
+        final result = await requestCurrentLocation();
         if (!mounted) return;
+        position = result.position;
         if (position == null) {
           setState(() {
             _locationFailed = true;
-            _error = _isVisit && _setup!.visitRequiresLocation
-                ? 'Location unavailable. Turn on location and try again. A visit saved without it will not count towards your target.'
-                : 'Location unavailable. Turn on location and try again, or save without it.';
+            _locationResult = result;
+            final base = result.messageFor(
+              contextLabel: _isVisit
+                  ? 'record the visit location'
+                  : 'record the activity location',
+              visitRequiresLocation: _isVisit && _setup!.visitRequiresLocation,
+            );
+            _error =
+                _isVisit &&
+                    _setup!.visitRequiresLocation &&
+                    !base.contains('will not count')
+                ? '$base A visit saved without it will not count towards your target.'
+                : base;
           });
           return;
         }
@@ -270,6 +283,24 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
         ),
       ),
       if (_locationFailed && _usesLocation) ...[
+        if (_locationResult != null &&
+            (_locationResult!.canOpenLocationSettings ||
+                _locationResult!.canOpenAppSettings)) ...[
+          const SizedBox(height: UdoTheme.space2),
+          TextButton.icon(
+            onPressed: _locationResult!.canOpenLocationSettings
+                ? openLocationSettings
+                : openAppSettings,
+            icon: const Icon(Icons.settings_outlined),
+            label: Text(
+              context.tr(
+                _locationResult!.canOpenLocationSettings
+                    ? 'Open location settings'
+                    : 'Open app settings',
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: UdoTheme.space3),
         OutlinedButton(
           onPressed: _saving ? null : () => _save(withoutLocation: true),

@@ -22,10 +22,19 @@ class FieldWorkController extends Controller
         $method = $rules->value('km_method');
         $attendance = $fieldWork->attendanceToday($request->user());
 
+        $showroom = $request->user()->showroom;
+        $attendanceRadius = $rules->value('attendance_radius_metres');
+
         return response()->json(['data' => [
             'attendance' => $attendance === null ? null : $this->attendance($attendance),
             'attendance_blocker' => $attendance === null ? $fieldWork->attendanceBlocker($request->user()) : null,
-            'showroom' => $request->user()->showroom?->only(['id', 'name']),
+            'showroom' => $showroom === null ? null : [
+                'id' => $showroom->id,
+                'name' => $showroom->name,
+                'lat' => $showroom->lat === null ? null : (float) $showroom->lat,
+                'lng' => $showroom->lng === null ? null : (float) $showroom->lng,
+            ],
+            'attendance_radius_metres' => $attendanceRadius === null ? null : (int) $attendanceRadius,
             'location_enabled' => $rules->visitLocationEnabled(),
             'visit_requires_location' => $rules->value('visit_requires_location', on: now(config('udo.display_timezone', 'Asia/Kolkata'))->startOfMonth()) === true,
             'near_me_radius_km' => ($radius = $rules->value('near_me_radius_km')) === null ? null : (float) $radius,

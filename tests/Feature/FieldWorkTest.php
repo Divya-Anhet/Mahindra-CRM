@@ -46,7 +46,12 @@ class FieldWorkTest extends TestCase
         $this->postJson('/api/v1/attendance', ['lat' => 11.05, 'lng' => 77.0])->assertUnprocessable()
             ->assertJsonPath('errors.location.0', 'You are 5.6 km from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.');
         $this->assertSame(0, Attendance::count());
-        $this->getJson('/api/v1/field-setup')->assertOk()->assertJsonPath('data.attendance', null)->assertJsonPath('data.attendance_blocker', null);
+        $this->getJson('/api/v1/field-setup')->assertOk()
+            ->assertJsonPath('data.attendance', null)
+            ->assertJsonPath('data.attendance_blocker', null)
+            ->assertJsonPath('data.showroom.lat', 11)
+            ->assertJsonPath('data.showroom.lng', 77)
+            ->assertJsonPath('data.attendance_radius_metres', 100);
 
         $this->postJson('/api/v1/attendance', ['lat' => 11.0005, 'lng' => 77.0])->assertCreated()->assertJsonPath('data.distance_metres', 56);
         $this->postJson('/api/v1/attendance', ['lat' => 11.0005, 'lng' => 77.0])->assertOk();

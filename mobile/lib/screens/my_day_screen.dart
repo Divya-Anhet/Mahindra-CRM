@@ -29,6 +29,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
   bool _marking = false;
   String? _error;
   String? _attendanceError;
+  LocationResult? _attendanceLocationResult;
 
   @override
   void initState() {
@@ -74,16 +75,38 @@ class _MyDayScreenState extends State<MyDayScreen> {
     setState(() {
       _marking = true;
       _attendanceError = null;
+      _attendanceLocationResult = null;
     });
     try {
-      final position = await currentLocation();
+      final result = await requestCurrentLocation(requirePrecise: true);
       if (!mounted) return;
+      final position = result.position;
       if (position == null) {
-        setState(
-          () => _attendanceError =
-              'Location unavailable. Turn on location and try again.',
-        );
+        setState(() {
+          _attendanceLocationResult = result;
+          _attendanceError = result.messageFor(
+            contextLabel: 'verify you are at the showroom',
+          );
+        });
         return;
+      }
+      final setup = _setup;
+      if (setup != null && setup.hasShowroomGeofence) {
+        final distance = geofenceDistanceMetres(
+          position.lat,
+          position.lng,
+          setup.showroomLat!,
+          setup.showroomLng!,
+        ).round();
+        final radius = setup.attendanceRadiusMetres!;
+        if (distance > radius) {
+          final away = formatGeofenceDistance(distance);
+          setState(
+            () => _attendanceError =
+                'You are $away from ${setup.showroomName}. Attendance needs you within $radius m. Move closer and try again.',
+          );
+          return;
+        }
       }
       await widget.api.markAttendance(widget.token, position);
       if (mounted) await _load();
@@ -167,6 +190,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
 
   Widget _attendanceCard(BuildContext context, FieldSetup setup) {
     final markedAt = setup.attendanceMarkedAt;
+    final locationResult = _attendanceLocationResult;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(UdoTheme.space4),
@@ -178,16 +202,31 @@ class _MyDayScreenState extends State<MyDayScreen> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: UdoTheme.space2),
-            if (markedAt != null)
-              Text('Marked at $markedAt')
-            else if (setup.attendanceBlocker != null)
+            if (markedAt != null) ...[
+              Text('Marked at $markedAt'),
+              if (setup.showroomName != null ||
+                  setup.attendanceDistanceMetres != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    [
+                      ?setup.showroomName,
+                      if (setup.attendanceDistanceMetres != null)
+                        '${setup.attendanceDistanceMetres} m from showroom',
+                    ].join(' · '),
+                    style: const TextStyle(color: UdoTheme.muted),
+                  ),
+                ),
+            ] else if (setup.attendanceBlocker != null)
               Text(
                 context.tr(setup.attendanceBlocker!),
                 style: const TextStyle(color: UdoTheme.muted),
               )
             else ...[
               Text(
-                'Mark attendance when you reach ${setup.showroomName}. Your location is checked once.',
+                setup.attendanceRadiusMetres != null
+                    ? 'Signing in from home does not mark attendance. Move within ${setup.attendanceRadiusMetres} m of ${setup.showroomName} and tap Mark attendance — your location is checked once.'
+                    : 'Signing in from home does not mark attendance. Tap Mark attendance when you reach ${setup.showroomName}. Your location is checked once.',
                 style: const TextStyle(color: UdoTheme.muted),
               ),
               if (_attendanceError != null) ...[
@@ -208,6 +247,24 @@ class _MyDayScreenState extends State<MyDayScreen> {
                   ),
                 ),
               ),
+              if (locationResult != null &&
+                  (locationResult.canOpenLocationSettings ||
+                      locationResult.canOpenAppSettings)) ...[
+                const SizedBox(height: UdoTheme.space2),
+                TextButton.icon(
+                  onPressed: locationResult.canOpenLocationSettings
+                      ? openLocationSettings
+                      : openAppSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                  label: Text(
+                    context.tr(
+                      locationResult.canOpenLocationSettings
+                          ? 'Open location settings'
+                          : 'Open app settings',
+                    ),
+                  ),
+                ),
+              ],
             ],
           ],
         ),
