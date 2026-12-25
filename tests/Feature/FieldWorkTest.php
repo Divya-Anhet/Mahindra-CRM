@@ -105,8 +105,45 @@ class FieldWorkTest extends TestCase
         $own = $this->staff(StaffRole::Salesperson, '+919000000003');
         $own->update(['manager_id' => $manager->id, 'name' => 'Team Seller']);
         $this->actingAs($manager, 'web')->get('/admin/field-work')->assertOk()->assertSee('Team Seller')->assertDontSee('Hidden Seller');
+        $this->authenticate($manager);
+        $this->postJson('/api/v1/attendance', ['lat' => 11, 'lng' => 77])->assertForbidden();
         $this->authenticate($this->admin);
         $this->postJson('/api/v1/attendance', ['lat' => 11, 'lng' => 77])->assertForbidden();
+    }
+
+    public function test_server_geofence_enforces_exact_boundary_and_blocks_inactive_or_unconfigured_showroom(): void
+    {
+        app(TargetRules::class)->save(TargetRuleGroup::Distances, ['attendance_radius_metres' => 100], CarbonImmutable::today('Asia/Kolkata'), null, $this->admin);
+        $showroom = $this->seller->showroom;
+
+        // Invalid manipulated coordinates cannot bypass validation.
+        $this->postJson('/api/v1/attendance', ['lat' => 95, 'lng' => 77])->assertUnprocessable()->assertJsonValidationErrors('lat');
+        $this->postJson('/api/v1/attendance', ['lat' => 11, 'lng' => 185])->assertUnprocessable()->assertJsonValidationErrors('lng');
+        $this->postJson('/api/v1/attendance', [])->assertUnprocessable()->assertJsonValidationErrors(['lat', 'lng']);
+
+        // Missing showroom coordinates block attendance even if a client posts coordinates directly.
+        $showroom->update(['lat' => null, 'lng' => null]);
+        Auth::forgetGuards();
+        $this->getJson('/api/v1/field-setup')->assertOk()
+            ->assertJsonPath('data.showroom.lat', null)
+            ->assertJsonPath('data.attendance_blocker', 'The location of Fixture Showroom has not been saved. Ask your admin.');
+        $this->postJson('/api/v1/attendance', ['lat' => 11.0, 'lng' => 77.0])->assertUnprocessable()->assertJsonValidationErrors('location');
+
+        // Inactive showroom hides coordinates in setup and blocks attendance on the server.
+        $showroom->update(['lat' => 11.0, 'lng' => 77.0, 'active' => false]);
+        Auth::forgetGuards();
+        $this->getJson('/api/v1/field-setup')->assertOk()
+            ->assertJsonPath('data.showroom.lat', null)
+            ->assertJsonPath('data.attendance_blocker', 'You are not assigned to an active showroom. Ask your admin.');
+        $this->postJson('/api/v1/attendance', ['lat' => 11.0, 'lng' => 77.0])->assertUnprocessable()->assertJsonValidationErrors('location');
+
+        // Exact boundary: 101 m is refused, 100 m is accepted.
+        $showroom->update(['active' => true]);
+        Auth::forgetGuards();
+        $this->postJson('/api/v1/attendance', ['lat' => 11.0009083, 'lng' => 77.0])->assertUnprocessable()
+            ->assertJsonPath('errors.location.0', 'You are 101 m from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.');
+        $this->postJson('/api/v1/attendance', ['lat' => 11.0008993, 'lng' => 77.0])->assertCreated()
+            ->assertJsonPath('data.distance_metres', 100);
     }
 
     private function staff(StaffRole $role = StaffRole::Admin, string $mobile = '+919000000001'): User

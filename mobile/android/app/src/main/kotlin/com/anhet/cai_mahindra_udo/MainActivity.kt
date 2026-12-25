@@ -24,10 +24,18 @@ class MainActivity : FlutterActivity() {
     private val locationManager by lazy { getSystemService(LocationManager::class.java) }
     private var pending: MethodChannel.Result? = null
     private var pendingRequirePrecise: Boolean = false
+    private var bestFallbackLocation: Location? = null
     private var pendingProof: MethodChannel.Result? = null
     private var listener: LocationListener? = null
     private val cancellationSignals = mutableListOf<CancellationSignal>()
-    private val timeout = Runnable { finishLocationError("timeout", "Could not get a location fix in time.") }
+    private val timeout = Runnable {
+        val fallback = bestFallbackLocation
+        if (fallback != null) {
+            finishLocationSuccess(fallback)
+        } else {
+            finishLocationError("timeout", "Could not get a location fix in time.")
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -201,14 +209,25 @@ class MainActivity : FlutterActivity() {
         }
 
         val precise = hasFineLocationPermission()
+        val hasFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            manager.allProviders.contains(LocationManager.FUSED_PROVIDER) &&
+            try {
+                manager.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+            } catch (_: IllegalArgumentException) {
+                false
+            }
         val providers = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.allProviders.contains(LocationManager.FUSED_PROVIDER)) {
+        if (hasFused) {
             providers.add(LocationManager.FUSED_PROVIDER)
         }
         if (precise) {
             providers.add(LocationManager.GPS_PROVIDER)
         }
-        providers.add(LocationManager.NETWORK_PROVIDER)
+        // When precise geofence accuracy is required on Android 12+, avoid racing raw cell-tower
+        // NETWORK_PROVIDER against FUSED_PROVIDER (which already fuses GPS + Wi-Fi + cell).
+        if (!requirePrecise || !hasFused) {
+            providers.add(LocationManager.NETWORK_PROVIDER)
+        }
 
         val enabled = providers.distinct().filter {
             try {
@@ -231,11 +250,29 @@ class MainActivity : FlutterActivity() {
                     cancellationSignals.add(signal)
                     manager.getCurrentLocation(provider, signal, mainExecutor) { location ->
                         if (pending == null) return@getCurrentLocation
+                        remaining -= 1
                         if (location != null) {
+                            if (requirePrecise && isMockLocation(location)) {
+                                finishLocationError(
+                                    "mock_location",
+                                    "Mock location detected. Disable mock location apps to mark showroom attendance."
+                                )
+                                return@getCurrentLocation
+                            }
+                            val poorAccuracy = requirePrecise && location.hasAccuracy() && location.accuracy > 150f
+                            if (poorAccuracy && remaining > 0) {
+                                val currentBest = bestFallbackLocation
+                                if (currentBest == null || location.accuracy < currentBest.accuracy) {
+                                    bestFallbackLocation = location
+                                }
+                                return@getCurrentLocation
+                            }
                             finishLocationSuccess(location)
-                        } else {
-                            remaining -= 1
-                            if (remaining <= 0) {
+                        } else if (remaining <= 0) {
+                            val fallback = bestFallbackLocation
+                            if (fallback != null) {
+                                finishLocationSuccess(fallback)
+                            } else {
                                 finishLocationError("timeout", "Could not get a location fix in time.")
                             }
                         }
@@ -265,6 +302,8 @@ class MainActivity : FlutterActivity() {
         handler.removeCallbacks(timeout)
         listener?.let { locationManager?.removeUpdates(it) }
         listener = null
+        bestFallbackLocation = null
+        pendingRequirePrecise = false
         cancellationSignals.forEach { signal ->
             try {
                 signal.cancel()

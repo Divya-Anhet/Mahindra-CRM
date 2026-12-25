@@ -31,8 +31,8 @@ class FieldWorkController extends Controller
             'showroom' => $showroom === null ? null : [
                 'id' => $showroom->id,
                 'name' => $showroom->name,
-                'lat' => $showroom->lat === null ? null : (float) $showroom->lat,
-                'lng' => $showroom->lng === null ? null : (float) $showroom->lng,
+                'lat' => ! $showroom->active || $showroom->lat === null ? null : (float) $showroom->lat,
+                'lng' => ! $showroom->active || $showroom->lng === null ? null : (float) $showroom->lng,
             ],
             'attendance_radius_metres' => $attendanceRadius === null ? null : (int) $attendanceRadius,
             'location_enabled' => $rules->visitLocationEnabled(),
