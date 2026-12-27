@@ -108,7 +108,12 @@ enum TargetRuleGroup: string
                     'options' => ['admin' => 'Admin', 'manager' => "Salesperson's manager"]],
             ],
             self::Distances => [
-                'attendance_radius_metres' => ['label' => 'Showroom attendance distance (metres)', 'type' => 'integer', 'blank' => 'Attendance off'],
+                'attendance_radius_metres' => [
+                    'label' => 'Showroom attendance distance (metres)',
+                    'type' => 'integer',
+                    'blank' => 'Attendance off',
+                    'help' => 'Entered in metres (e.g. 100–150 m; phone GPS normally has 15–30 m drift).',
+                ],
                 'near_me_radius_km' => ['label' => '"Near me" distance (km)', 'type' => 'decimal', 'blank' => 'Distance filter off'],
                 'visit_gps_enabled' => ['label' => 'Record location on visits and field work', 'type' => 'boolean', 'blank' => 'Off'],
             ],

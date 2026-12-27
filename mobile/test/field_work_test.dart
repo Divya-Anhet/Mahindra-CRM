@@ -345,6 +345,11 @@ void main() {
       // From home (~5.6 km away): blocked locally by geofence check without calling the server.
       position = {'lat': 11.05, 'lng': 77.0};
       await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.text('Geofence: within 100 m of Fixture Showroom'),
+        findsOneWidget,
+      );
+      expect(find.text('View showroom'), findsOneWidget);
       expect(find.textContaining('Move within 100 m'), findsOneWidget);
       await tap(tester, 'Mark attendance');
       expect(api.attendanceAttempts, 0);
@@ -395,6 +400,33 @@ void main() {
       );
       expect(find.text('42'), findsOneWidget);
       expect(find.text('Add location'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'hides geofence badge and view showroom button when showroom is unconfigured or inactive',
+    (tester) async {
+      final api = _FieldApi();
+      api.setup['attendance_blocker'] =
+          'You are not assigned to an active showroom. Ask your admin.';
+      api.setup['showroom'] = {
+        'id': 1,
+        'name': 'Inactive Showroom',
+        'lat': null,
+        'lng': null,
+      };
+      api.setup['attendance_radius_metres'] = 100;
+
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.text(
+          'You are not assigned to an active showroom. Ask your admin.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Geofence:'), findsNothing);
+      expect(find.text('View showroom'), findsNothing);
+      expect(find.text('Mark attendance'), findsNothing);
     },
   );
 }

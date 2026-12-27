@@ -7,6 +7,7 @@ use App\Enums\TargetRuleGroup;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\TargetRuleRequest;
 use App\Models\AuditLog;
+use App\Models\Showroom;
 use App\Models\TargetRule;
 use App\Models\User;
 use App\Services\TargetRules;
@@ -34,10 +35,26 @@ class TargetRuleController extends Controller
             return response()->json(['data' => $this->payload($groups, $salesperson)]);
         }
 
+        $teamSalespeople = User::where('role', StaffRole::Salesperson)
+            ->where('active', true)
+            ->when($actor->role === StaffRole::Manager, fn ($query) => $query->where('manager_id', $actor->id));
+
+        $geofenceReadiness = $salesperson === null ? [
+            'attendance_radius_metres' => $rules->value('attendance_radius_metres'),
+            'active_showrooms' => Showroom::where('active', true)->count(),
+            'showrooms_with_coords' => Showroom::where('active', true)->whereNotNull('lat')->whereNotNull('lng')->count(),
+            'active_salespeople' => (clone $teamSalespeople)->count(),
+            'salespeople_ready' => (clone $teamSalespeople)
+                ->whereHas('showroom', fn ($query) => $query->where('active', true)->whereNotNull('lat')->whereNotNull('lng'))
+                ->count(),
+            'team_scoped' => $actor->role === StaffRole::Manager,
+        ] : null;
+
         return view('master.settings.targets', [
             'groups' => $groups,
             'salesperson' => $salesperson,
             'salespeople' => $salespeople->where('active', true)->get(['id', 'name']),
+            'geofenceReadiness' => $geofenceReadiness,
             'history' => AuditLog::with('actor:id,name')
                 ->where('record_type', 'target_rules')
                 ->whereIn('record_id', TargetRule::where('scope_id', $salesperson?->id ?? TargetRule::EVERYONE)->select('id'))

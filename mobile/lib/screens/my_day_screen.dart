@@ -223,6 +223,28 @@ class _MyDayScreenState extends State<MyDayScreen> {
                 style: const TextStyle(color: UdoTheme.muted),
               )
             else ...[
+              if (setup.hasShowroomGeofence) ...[
+                Wrap(
+                  spacing: UdoTheme.space2,
+                  runSpacing: UdoTheme.space2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Chip(
+                      avatar: const Icon(Icons.radar_outlined, size: 18),
+                      label: Text(
+                        'Geofence: within ${setup.attendanceRadiusMetres} m of ${setup.showroomName}',
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () =>
+                          openMap(setup.showroomLat!, setup.showroomLng!),
+                      icon: const Icon(Icons.map_outlined, size: 18),
+                      label: Text(context.tr('View showroom')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: UdoTheme.space2),
+              ],
               Text(
                 setup.attendanceRadiusMetres != null
                     ? 'Signing in from home does not mark attendance. Move within ${setup.attendanceRadiusMetres} m of ${setup.showroomName} and tap Mark attendance — your location is checked once.'

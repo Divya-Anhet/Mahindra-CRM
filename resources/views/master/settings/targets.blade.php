@@ -36,6 +36,35 @@
             <h2 id="{{ $group->value }}-title">{{ $group->title() }}</h2>
             <p class="muted">{{ $group->summary() }}</p>
 
+            @if($group === \App\Enums\TargetRuleGroup::Distances && isset($geofenceReadiness) && $geofenceReadiness !== null)
+                <div class="geofence-readiness" aria-label="Showroom geofence setup status">
+                    <div class="geofence-readiness__title">Showroom attendance geofence checklist</div>
+                    <ul class="geofence-readiness__list">
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['attendance_radius_metres'] !== null ? 'positive' : 'warning'">
+                                {{ $geofenceReadiness['attendance_radius_metres'] !== null ? 'Radius: '.number_format($geofenceReadiness['attendance_radius_metres']).' m' : '1. Set radius below' }}
+                            </x-ui.badge>
+                        </li>
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['showrooms_with_coords'] > 0 ? 'positive' : 'warning'">
+                                Showrooms pinned: {{ $geofenceReadiness['showrooms_with_coords'] }} / {{ $geofenceReadiness['active_showrooms'] }}
+                            </x-ui.badge>
+                            @can('manage-master-data')
+                                <a href="{{ route('admin.showrooms.index') }}">Set showroom map pin</a>
+                            @endcan
+                        </li>
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['salespeople_ready'] > 0 && $geofenceReadiness['salespeople_ready'] === $geofenceReadiness['active_salespeople'] ? 'positive' : 'warning'">
+                                {{ $geofenceReadiness['team_scoped'] ? 'Team salespeople' : 'Salespeople' }} assigned to a pinned showroom: {{ $geofenceReadiness['salespeople_ready'] }} / {{ $geofenceReadiness['active_salespeople'] }}
+                            </x-ui.badge>
+                            @can('manage-master-data')
+                                <a href="{{ route('admin.users.index') }}">Assign showrooms</a>
+                            @endcan
+                        </li>
+                    </ul>
+                </div>
+            @endif
+
             <div class="table-responsive">
                 <table class="resource-table">
                     <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Scheduled</th></tr></thead>
@@ -87,7 +116,7 @@
                                     @case('decimal')
                                         <x-ui.input :name="$key" :label="$field['label']" :value="$saved" type="number"
                                             :min="$field['type'] === 'integer' ? 1 : 0.01" :step="$field['type'] === 'integer' ? 1 : 0.01"
-                                            :help="'Blank: '.$blank" />
+                                            :help="isset($field['help']) ? $field['help'].' Blank: '.$blank : 'Blank: '.$blank" />
                                         @break
                                     @case('boolean')
                                         <x-ui.select :name="$key" :label="$field['label']">

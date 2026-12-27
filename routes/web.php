@@ -18,6 +18,7 @@ use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
+use App\Http\Controllers\Master\MapGeocodeController;
 use App\Http\Controllers\Master\ReportExportController;
 use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
@@ -74,6 +75,7 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::resource('users', StaffController::class)->except(['show', 'destroy']);
         Route::resource('showrooms', ShowroomController::class)->except(['show', 'destroy']);
         Route::resource('stands', AutoStandController::class)->parameters(['stands' => 'stand'])->except(['show', 'destroy']);
+        Route::get('map/geocode', [MapGeocodeController::class, 'search'])->name('map.geocode');
         Route::get('settings/stand-thresholds', [StandThresholdController::class, 'show'])->name('stand-thresholds.show');
         Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');

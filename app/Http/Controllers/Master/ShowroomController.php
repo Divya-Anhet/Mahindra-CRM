@@ -7,18 +7,20 @@ use App\Http\Requests\ShowroomRequest;
 use App\Http\Resources\ShowroomResource;
 use App\Models\Showroom;
 use App\Services\MasterData;
+use App\Services\TargetRules;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class ShowroomController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, TargetRules $rules)
     {
         $showrooms = Showroom::orderBy('name')->orderBy('id')->paginate(20);
+        $attendanceRadius = $rules->value('attendance_radius_metres');
 
         return $request->routeIs('api.*')
             ? ShowroomResource::collection($showrooms)
-            : view('master.showrooms.index', compact('showrooms'));
+            : view('master.showrooms.index', compact('showrooms', 'attendanceRadius'));
     }
 
     public function show(Showroom $showroom): ShowroomResource
@@ -26,14 +28,16 @@ class ShowroomController extends Controller
         return new ShowroomResource($showroom);
     }
 
-    public function create(): View
+    public function create(TargetRules $rules): View
     {
-        return $this->edit(new Showroom(['active' => true]));
+        return $this->edit(new Showroom(['active' => true]), $rules);
     }
 
-    public function edit(Showroom $showroom): View
+    public function edit(Showroom $showroom, TargetRules $rules): View
     {
-        return view('master.showrooms.form', compact('showroom'));
+        $attendanceRadius = $rules->value('attendance_radius_metres');
+
+        return view('master.showrooms.form', compact('showroom', 'attendanceRadius'));
     }
 
     public function store(ShowroomRequest $request, MasterData $masterData)
