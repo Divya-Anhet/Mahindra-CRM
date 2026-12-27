@@ -119,6 +119,73 @@
             @endforeach
         </div>
 
+        <section class="card" aria-labelledby="field-coverage-heading" style="margin-block: var(--s4);">
+            <div class="section-head">
+                <div>
+                    <h2 id="field-coverage-heading">Field Coverage Status</h2>
+                    <p class="muted coverage-summary-subtitle">
+                        Today ({{ $todayLabel }}){{ $fieldCoverage['team_scoped'] ? ' · Your team' : '' }}. Month figures run from the 1st.
+                    </p>
+                </div>
+                <div class="coverage-summary-links">
+                    <a href="{{ route('admin.settings.targets.show') }}">Targets &amp; rules</a>
+                    <a href="{{ route('admin.field-coverage', array_filter(['salesperson_id' => $fieldCoverage['salesperson_filter']])) }}">Full report &rarr;</a>
+                </div>
+            </div>
+
+            @if($fieldCoverage['rows'] !== [] && $fieldCoverage['headings'] !== [])
+                <div class="coverage-summary-grid" aria-label="Field coverage totals">
+                    @foreach($fieldCoverage['totals'] as $total)
+                        <div class="coverage-summary-tile">
+                            <span class="coverage-summary-tile__label">{{ $total['label'] }}</span>
+                            <span class="coverage-summary-tile__value">
+                                <strong>{{ number_format($total['value']) }}</strong>@if($total['target'] !== null) <span class="muted">of {{ number_format($total['target']) }}</span>@endif
+                            </span>
+                        </div>
+                    @endforeach
+                </div>
+
+                <div class="table-responsive">
+                    <table class="resource-table" aria-label="Field coverage summary by salesperson">
+                        <thead>
+                            <tr>
+                                <th scope="col">Salesperson</th>
+                                @foreach($fieldCoverage['headings'] as $label)
+                                    <th scope="col">{{ $label }}</th>
+                                @endforeach
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($fieldCoverage['rows'] as $row)
+                                <tr>
+                                    <td data-label="Salesperson">{{ $row['name'] }}</td>
+                                    @foreach($fieldCoverage['headings'] as $key => $label)
+                                        <td data-label="{{ $label }}">
+                                            @if(isset($row['figures'][$key]))
+                                                @php $figure = $row['figures'][$key]; @endphp
+                                                <span><strong>{{ number_format($figure['value']) }}</strong>@if($figure['target'] !== null) of {{ number_format($figure['target']) }}@endif</span>
+                                            @else
+                                                —
+                                            @endif
+                                        </td>
+                                    @endforeach
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+
+                @if($fieldCoverage['total_salespeople'] > count($fieldCoverage['rows']))
+                    <p class="muted coverage-summary-more">
+                        Showing {{ count($fieldCoverage['rows']) }} of {{ number_format($fieldCoverage['total_salespeople']) }} active salespeople.
+                        <a href="{{ route('admin.field-coverage') }}">View full Field Coverage Status &rarr;</a>
+                    </p>
+                @endif
+            @else
+                <x-ui.empty-state>No active salespeople in this scope.</x-ui.empty-state>
+            @endif
+        </section>
+
         <section class="card" aria-labelledby="ratings-heading" style="margin-block: var(--s4);">
             <h2 id="ratings-heading">Customer Ratings and Feedback</h2>
             @if($ratings['recent']->isNotEmpty())

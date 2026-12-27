@@ -27,6 +27,10 @@ class FieldCoverage
     public function for(Collection $people, CarbonImmutable $date): array
     {
         $ids = $people->pluck('id')->all();
+        if ($ids === []) {
+            return [];
+        }
+
         $month = $date->startOfMonth();
         $dayStart = $date->startOfDay()->utc();
         $until = $date->startOfDay()->addDay()->utc();
@@ -64,6 +68,9 @@ class FieldCoverage
                 'allocated' => [$this->figure('allocated', 'Allocated this month',
                     (int) $allocated->get($id, collect())->where(fn ($row): bool => $countsEnquiries || $row->source === CustomerAllocation::ALLOCATED)->sum('total'),
                     $this->rules->value('monthly_allocation_limit', $id, $month))],
+                'allocated_today' => [$this->figure('allocated_today', 'Allocated for the day',
+                    $dueToday->get($id, collect())->unique('customer_id')->count(),
+                    $this->rules->value('daily_allocation_target', $id, $month))],
                 'visited_today' => [$this->figure('visited_today', 'Visited today', $visitedToday,
                     $repeatRule === null ? null : $this->rules->value('daily_visit_target', $id, $month))],
                 'still_to_visit' => [$this->figure('still_to_visit', 'Still to visit',
@@ -78,14 +85,6 @@ class FieldCoverage
                     ],
                 },
             ];
-            // The daily allocation count always shows alongside the monthly figure, with or without a target.
-            $dailyAllocation = $this->rules->value('daily_allocation_target', $id, $month);
-            $figures['allocated'][] = $this->figure(
-                'allocated_today',
-                'Allocated for the day',
-                $dueToday->get($id, collect())->unique('customer_id')->count(),
-                $dailyAllocation,
-            );
 
             $result[$id] = array_merge(...array_values($shown === null ? $figures : array_intersect_key($figures, array_flip($shown))));
         }

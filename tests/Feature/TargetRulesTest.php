@@ -178,8 +178,10 @@ class TargetRulesTest extends TestCase
         $page = '/admin/settings/targets';
         $this->actingAs($admin, 'web')->get('/admin/settings')->assertOk()->assertSee('Targets &amp; rules', false);
 
-        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => ['sales'], 'stand_count_basis' => 'customers'])
+        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => ['allocated_today', 'sales'], 'stand_count_basis' => 'customers'])
             ->assertRedirect($page)->assertSessionHasNoErrors();
+        $this->assertSame(['allocated_today', 'sales'], app(TargetRules::class)->value('coverage_figures'));
+        $this->get($page)->assertOk()->assertSee('Allocated for the day, Sales this month');
         $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => '', 'stand_count_basis' => 'customers'])
             ->assertRedirect($page)->assertSessionHasNoErrors();
         $this->assertNull(app(TargetRules::class)->value('coverage_figures'));

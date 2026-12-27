@@ -87,7 +87,8 @@ enum TargetRuleGroup: string
             ],
             self::Reporting => [
                 'coverage_figures' => ['label' => 'Field coverage figures to show', 'type' => 'choices', 'blank' => 'All figures',
-                    'options' => ['allocated' => 'Allocated this month', 'visited_today' => 'Visited today', 'still_to_visit' => 'Still to visit',
+                    'options' => ['allocated' => 'Allocated this month', 'allocated_today' => 'Allocated for the day',
+                        'visited_today' => 'Visited today', 'still_to_visit' => 'Still to visit',
                         'covered' => 'Customers covered this month', 'sales' => 'Sales this month']],
                 'stand_count_basis' => ['label' => 'Categorise stands by', 'type' => 'choice', 'blank' => 'Auto count',
                     'options' => ['autos' => 'Auto count', 'customers' => 'Customer count']],
