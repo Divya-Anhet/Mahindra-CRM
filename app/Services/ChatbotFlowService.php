@@ -201,7 +201,10 @@ class ChatbotFlowService
             $existingLead = Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
             if ($existingLead !== null) {
                 $recipient = $this->salesRecipient($existingLead);
-                app(FollowUpTasks::class)->requestFromCustomer($existingLead, $recipient);
+                $task = app(FollowUpTasks::class)->requestFromCustomer($existingLead, $recipient);
+                if ($task?->wasRecentlyCreated && $recipient !== null) {
+                    app(OperationsNotifications::class)->salesCallback($existingLead, $recipient, 'website:task:'.$task->id);
+                }
 
                 return ['outcome' => 'acknowledged', 'lead_id' => null];
             }
@@ -384,9 +387,11 @@ class ChatbotFlowService
     private function prepareReply(string $number, string $type, string $input, string $providerId, ?string $step, ?string $confirmation): array|string
     {
         if ($confirmation === 'sales') {
-            $seller = $this->salesAssignee();
-            $assigned = $seller !== null && Lead::where('submission_key', $this->deterministicUuid($providerId))
-                ->where('source', 'whatsapp')->where('wa_number', $number)->where('salesperson_id', $seller->id)->exists();
+            $assigned = Lead::where('submission_key', $this->deterministicUuid($providerId))
+                ->where('source', 'whatsapp')
+                ->where('wa_number', $number)
+                ->whereHas('salesperson', fn ($q) => $q->where('active', true)->where('role', StaffRole::Salesperson))
+                ->exists();
 
             return $assigned ? $this->callbackReply('sales') : 'ignored';
         }

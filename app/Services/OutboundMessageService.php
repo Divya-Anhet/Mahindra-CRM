@@ -188,7 +188,12 @@ class OutboundMessageService
         MessageLog::where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')
             ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
             ->whereNotNull('template_name')->with('lead')->eachById(function (MessageLog $log) use (&$approvals): void {
+                $isBulk = data_get($log->payload_redacted, 'logical_template') === 'bulk_campaign'
+                    || $log->message_type === 'campaign_session';
                 $blockedReason = $this->canSendToLead($log->lead);
+                if ($blockedReason === null && $isBulk && ! $this->canSendBulk($log->lead)) {
+                    $blockedReason = 'bulk_not_eligible';
+                }
                 if ($blockedReason !== null) {
                     MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
                         ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
@@ -210,12 +215,12 @@ class OutboundMessageService
                     return;
                 }
 
-                DB::transaction(function () use ($log): void {
+                DB::transaction(function () use ($log, $isBulk): void {
                     $resumed = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
                         ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
                         ->update(['error_code' => null, 'error' => null]);
                     if ($resumed === 1) {
-                        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                        SendWhatsAppMessageJob::dispatch($log->id, isBulkCampaign: $isBulk)->afterCommit();
                     }
                 }, 3);
             });

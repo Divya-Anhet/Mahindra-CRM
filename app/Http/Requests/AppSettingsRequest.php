@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Services\TemplateRegistry;
+use App\Support\UdoLanguage;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -97,8 +98,17 @@ class AppSettingsRequest extends FormRequest
                 if (is_array($map)) {
                     $allowed = TemplateRegistry::logicalNames();
                     foreach (array_keys($map) as $key) {
+                        if (! is_array($map[$key])) {
+                            $validator->errors()->add('template_map', "Invalid template mapping for {$key}.");
+
+                            continue;
+                        }
                         [$purpose, $locale] = array_pad(explode(':', (string) $key, 2), 2, null);
-                        if (! in_array($purpose, $allowed, true) || ($locale !== null && (! in_array($locale, ['kn', 'ta', 'hi'], true) || $locale !== ($map[$key]['language'] ?? null)))) {
+                        $expectedLocale = $locale ?? 'en';
+                        $providedLang = is_string($map[$key]['language'] ?? null) ? $map[$key]['language'] : 'en';
+                        if (! in_array($purpose, $allowed, true)
+                            || ($locale !== null && ! in_array($locale, ['kn', 'ta', 'hi'], true))
+                            || UdoLanguage::base($providedLang) !== $expectedLocale) {
                             $validator->errors()->add('template_map', "Unknown logical template key: {$key}.");
                         }
                     }

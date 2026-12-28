@@ -56,14 +56,15 @@ class InboundMessageHandler
         $retryConfirmation = $lead !== null && ! $isStop && $type === 'text'
             && Cache::has($chatbot->confirmationKey($normalized, $providerMessageId));
         if ($lead === null || $retryConfirmation) {
-            if ($isStop || $chatbot->whatsappEnabled()) {
+            if ($isStop) {
+                // Always honor STOP immediately for unknown numbers, even on minor provider timestamp skew.
+                return $this->withdrawals->withdrawUnknownNumber($normalized, $providerMessageId);
+            }
+
+            if ($chatbot->whatsappEnabled()) {
                 $strictProvider = (bool) ($payload['provider_event'] ?? false) || config('udo.whatsapp_driver') === 'cloud';
                 if ($strictProvider && ($receivedAt === null || $receivedAt->gt(CarbonImmutable::now('UTC')))) {
                     return 'ignored';
-                }
-
-                if ($isStop) {
-                    return $this->withdrawals->withdrawUnknownNumber($normalized, $providerMessageId);
                 }
 
                 if ($retryConfirmation && $this->outbound->customerReplyBlockReason($lead) !== null) {

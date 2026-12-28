@@ -101,6 +101,9 @@
                 if (headerType === 'document') {
                     previewHeader.textContent = 'PDF Brochure · Mahindra-UDO.pdf';
                     previewHeader.hidden = false;
+                } else if (headerType === 'image') {
+                    previewHeader.textContent = 'Image Brochure · Mahindra-UDO.jpg';
+                    previewHeader.hidden = false;
                 } else if (headerType === 'text' && headerTextInput && headerTextInput.value.trim() !== '') {
                     previewHeader.textContent = headerTextInput.value.trim();
                     previewHeader.hidden = false;
@@ -144,15 +147,22 @@
 
             chipsContainer.replaceChildren();
             const placeholders = currentPlaceholders();
-            for (const item of placeholders) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'wa-tpl-chip';
-                btn.textContent = '+ ' + item.label + ' (' + item.token + ')';
-                btn.addEventListener('click', function () {
-                    insertAtCursor(bodyInput, item.token);
-                });
-                chipsContainer.appendChild(btn);
+            if (placeholders.length === 0) {
+                const note = document.createElement('span');
+                note.className = 'muted';
+                note.textContent = 'No variables needed for this step.';
+                chipsContainer.appendChild(note);
+            } else {
+                for (const item of placeholders) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'wa-tpl-chip';
+                    btn.textContent = '+ ' + item.label + ' (' + item.token + ')';
+                    btn.addEventListener('click', function () {
+                        insertAtCursor(bodyInput, item.token);
+                    });
+                    chipsContainer.appendChild(btn);
+                }
             }
 
             if (purposeHelp) {
@@ -161,22 +171,42 @@
                     : 'Pick a journey step to automatically apply required placeholders and buttons, or choose Custom.';
             }
 
+            const forcedHeader = spec && (spec.header === 'DOCUMENT' ? 'document' : (spec.header === 'IMAGE' ? 'image' : null));
+            const reqButtons = spec && spec.buttons && Array.isArray(spec.buttons[locale]) ? spec.buttons[locale] : [];
+
             if (applyDefaults && spec) {
                 if (categorySelect && spec.category) {
                     categorySelect.value = spec.category;
                 }
                 if (headerTypeSelect) {
-                    headerTypeSelect.value = spec.header === 'DOCUMENT' ? 'document' : 'none';
+                    headerTypeSelect.value = forcedHeader || 'none';
                     syncHeaderVisibility();
                 }
-                if (buttonsInput) {
-                    const reqButtons = (spec.buttons && spec.buttons[locale]) || [];
+            }
+
+            if (headerTypeSelect) {
+                headerTypeSelect.style.pointerEvents = forcedHeader ? 'none' : '';
+                headerTypeSelect.style.opacity = forcedHeader ? '.75' : '';
+                if (forcedHeader) {
+                    headerTypeSelect.value = forcedHeader;
+                    syncHeaderVisibility();
+                }
+            }
+
+            if (buttonsInput) {
+                if (reqButtons.length > 0) {
                     buttonsInput.value = reqButtons.join(', ');
-                    if (buttonsHelp) {
-                        buttonsHelp.textContent = reqButtons.length > 0
-                            ? 'Required buttons for this step: ' + reqButtons.join(', ')
-                            : 'Optional quick-reply buttons (comma-separated, up to 3).';
+                    buttonsInput.readOnly = true;
+                } else {
+                    buttonsInput.readOnly = false;
+                    if (applyDefaults) {
+                        buttonsInput.value = '';
                     }
+                }
+                if (buttonsHelp) {
+                    buttonsHelp.textContent = reqButtons.length > 0
+                        ? 'Required buttons for this step (locked to match CRM workflow): ' + reqButtons.join(', ')
+                        : 'Optional quick-reply buttons (comma-separated, up to 3).';
                 }
             }
             updatePreview();
@@ -184,6 +214,12 @@
 
         function syncHeaderVisibility() {
             if (!headerTextWrap || !headerTypeSelect) return;
+            const key = purposeSelect ? purposeSelect.value : 'custom';
+            const spec = key !== 'custom' ? specs[key] : null;
+            const forcedHeader = spec && (spec.header === 'DOCUMENT' ? 'document' : (spec.header === 'IMAGE' ? 'image' : null));
+            if (forcedHeader && headerTypeSelect.value !== forcedHeader) {
+                headerTypeSelect.value = forcedHeader;
+            }
             headerTextWrap.hidden = headerTypeSelect.value !== 'text';
             updatePreview();
         }
@@ -229,16 +265,18 @@
             if (el) el.addEventListener('input', updatePreview);
         });
 
-        // Keep hidden language code synced when changing smart mapping dropdowns
+        // Keep hidden language code synced on page load and whenever smart mapping dropdowns change
         document.querySelectorAll('[data-wa-map-select]').forEach((select) => {
-            select.addEventListener('change', function () {
+            function syncLang() {
                 const targetId = select.getAttribute('data-lang-target');
                 const target = targetId ? document.getElementById(targetId) : null;
                 const opt = select.options[select.selectedIndex];
                 if (target && opt) {
                     target.value = opt.getAttribute('data-lang') || 'en_US';
                 }
-            });
+            }
+            syncLang();
+            select.addEventListener('change', syncLang);
         });
 
         // Filter Meta template library cards
@@ -273,15 +311,18 @@
             if (el) el.addEventListener('change', applyFilters);
         });
 
-        // Confirm destructive template delete
-        document.querySelectorAll('form[data-confirm]').forEach((form) => {
-            form.addEventListener('submit', function (event) {
-                const message = form.getAttribute('data-confirm');
-                if (message && !global.confirm(message)) {
-                    event.preventDefault();
-                }
-            });
-        });
+        // Confirm destructive template delete in capture phase BEFORE ui.js's data-busy-label handler runs
+        document.addEventListener('submit', function (event) {
+            const form = event.target instanceof HTMLFormElement ? event.target : null;
+            if (!form || !form.hasAttribute('data-confirm')) {
+                return;
+            }
+            const message = form.getAttribute('data-confirm');
+            if (message && !global.confirm(message)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }, { capture: true });
 
         syncPurposeUi(false);
         syncHeaderVisibility();

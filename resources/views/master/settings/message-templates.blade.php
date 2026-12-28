@@ -112,7 +112,8 @@
                             <select id="wa-create-header-type" name="header_type" data-wa-header-type>
                                 <option value="none" @selected(($createSubmitted ? old('header_type', 'none') : 'none') === 'none')>None</option>
                                 <option value="text" @selected(($createSubmitted ? old('header_type') : '') === 'text')>Short heading text</option>
-                                <option value="document" @selected(($createSubmitted ? old('header_type') : '') === 'document')>Approved PDF brochure (for catalogue steps)</option>
+                                <option value="document" @selected(($createSubmitted ? old('header_type') : '') === 'document')>Approved PDF brochure (for PDF catalogue)</option>
+                                <option value="image" @selected(($createSubmitted ? old('header_type') : '') === 'image')>Approved image brochure (for image catalogue)</option>
                             </select>
                             @if($createSubmitted) <x-ui.field-error name="header_type" /> @endif
                         </div>
@@ -226,8 +227,7 @@
                 <div class="wa-tpl-list" data-wa-list>
                     @foreach($metaTemplates as $tpl)
                         @php
-                            $lookupKey = $tpl['name'].':'.$tpl['language'];
-                            $usedFor = $mappedByTemplate[$lookupKey] ?? [];
+                            $usedFor = \App\Services\MetaTemplateManager::activeMappingsFor($mappedByTemplate, $tpl['name'], $tpl['language']);
                             $isActiveMapped = $usedFor !== [];
                             $statusTone = match ($tpl['status']) {
                                 'APPROVED' => 'positive',
@@ -237,6 +237,8 @@
                             $langLabel = $tpl['locale'] === 'ta' ? 'தமிழ் (ta)' : ($tpl['locale'] === 'en' ? 'English ('.$tpl['language'].')' : $tpl['language']);
                             $isEditingThis = old('_form') === 'edit_template_'.$tpl['id'];
                             $firstMappedPurpose = $usedFor[0]['purpose'] ?? 'custom';
+                            $canInPlaceEdit = in_array($tpl['status'], ['APPROVED', 'REJECTED', 'PAUSED'], true);
+                            $unsupportedHeader = in_array($tpl['header_format'] ?? null, ['VIDEO', 'LOCATION'], true);
                         @endphp
                         <article class="wa-tpl-card"
                             data-wa-card
@@ -288,8 +290,8 @@
                             </div>
 
                             <div class="wa-tpl-card__actions">
-                                {{-- Quick Assign to any compatible English/Tamil journey step --}}
-                                @if(isset($languages[$tpl['locale']]))
+                                {{-- Quick Assign only for APPROVED templates so live flows cannot be broken --}}
+                                @if(isset($languages[$tpl['locale']]) && $tpl['status'] === 'APPROVED')
                                     <form method="POST" action="{{ route('admin.settings.message-templates.assign') }}" class="wa-tpl-inline-assign" data-busy-label="Assigning…">
                                         @csrf
                                         <input type="hidden" name="locale" value="{{ $tpl['locale'] }}">
@@ -306,8 +308,8 @@
                                     </form>
                                 @endif
 
-                                {{-- Edit (Zero-downtime new version OR in-place) --}}
-                                @if(isset($languages[$tpl['locale']]))
+                                {{-- Edit (Zero-downtime new version OR in-place when Meta status permits) --}}
+                                @if(isset($languages[$tpl['locale']]) && ! $unsupportedHeader)
                                     <details class="wa-tpl-edit-details" @if($isEditingThis && $errors->any()) open @endif>
                                         <summary class="btn btn-outline">Edit</summary>
                                         <form method="POST" action="{{ route('admin.settings.message-templates.update', $tpl['id']) }}" class="wa-tpl-edit-form" data-busy-label="Saving…">
@@ -318,6 +320,8 @@
                                             <input type="hidden" name="category" value="{{ $tpl['category'] }}">
                                             @if($tpl['header_format'] === 'DOCUMENT')
                                                 <input type="hidden" name="header_type" value="document">
+                                            @elseif($tpl['header_format'] === 'IMAGE')
+                                                <input type="hidden" name="header_type" value="image">
                                             @elseif($tpl['header_format'] === 'TEXT')
                                                 <input type="hidden" name="header_type" value="text">
                                                 <div class="field">
@@ -334,9 +338,11 @@
                                                     <option value="new_version" @selected(($isEditingThis ? old('edit_mode') : 'new_version') === 'new_version')>
                                                         Save as new version (Recommended — keeps current template live until approved)
                                                     </option>
-                                                    <option value="in_place" @selected(($isEditingThis ? old('edit_mode') : '') === 'in_place')>
-                                                        Edit this template in Meta (pauses until Meta re-approves)
-                                                    </option>
+                                                    @if($canInPlaceEdit)
+                                                        <option value="in_place" @selected(($isEditingThis ? old('edit_mode') : '') === 'in_place')>
+                                                            Edit this template in Meta (pauses until Meta re-approves)
+                                                        </option>
+                                                    @endif
                                                 </select>
                                             </div>
 
@@ -376,8 +382,6 @@
                                         data-busy-label="Deleting…">
                                         @csrf
                                         @method('DELETE')
-                                        <input type="hidden" name="template_name" value="{{ $tpl['name'] }}">
-                                        <input type="hidden" name="meta_language" value="{{ $tpl['language'] }}">
                                         <button class="btn btn-outline wa-tpl-delete-btn" type="submit">Delete</button>
                                     </form>
                                 @endif
@@ -432,7 +436,20 @@
                             $label = $spec['label'] ?? \Illuminate\Support\Str::headline($logicalName);
                             $currentName = is_string($mapped['name'] ?? null) ? $mapped['name'] : '';
                             $currentLang = is_string($mapped['language'] ?? null) ? $mapped['language'] : ($code === 'en' ? 'en_US' : $code);
-                            $hasCurrentInMeta = collect($localeTemplates)->contains(fn (array $t): bool => $t['name'] === $currentName);
+                            $selectedOptionId = null;
+                            if ($currentName !== '') {
+                                $exactMatch = collect($localeTemplates)->first(fn (array $t): bool => $t['name'] === $currentName && $t['language'] === $currentLang);
+                                if ($exactMatch !== null) {
+                                    $selectedOptionId = $exactMatch['id'];
+                                } elseif ($currentLang === $code) {
+                                    $legacyMatch = collect($localeTemplates)
+                                        ->filter(fn (array $t): bool => $t['name'] === $currentName && $t['locale'] === $code)
+                                        ->sortByDesc(fn (array $t): int => $t['status'] === 'APPROVED' ? 1 : 0)
+                                        ->first();
+                                    $selectedOptionId = $legacyMatch['id'] ?? null;
+                                }
+                            }
+                            $hasCurrentInMeta = $selectedOptionId !== null;
                         @endphp
 
                         @if($useSmartDropdown)
@@ -442,14 +459,19 @@
                                     <select id="map-{{ $key }}" name="templates[{{ $key }}][name]" data-wa-map-select data-lang-target="map-lang-{{ $key }}">
                                         <option value="" data-lang="{{ $code === 'en' ? 'en_US' : $code }}">Not assigned</option>
                                         @if($currentName !== '' && ! $hasCurrentInMeta)
-                                            <option value="{{ $currentName }}" data-lang="{{ $currentLang }}" selected>{{ $currentName }} (Not in Meta yet)</option>
+                                            <option value="{{ $currentName }}" data-lang="{{ $currentLang }}" selected>{{ $currentName }} ({{ $currentLang }} · Not in Meta yet)</option>
                                         @endif
                                         @foreach($localeTemplates as $option)
-                                            <option value="{{ $option['name'] }}"
-                                                data-lang="{{ $option['language'] }}"
-                                                @selected($currentName === $option['name'])>
-                                                {{ $option['name'] }} — [{{ ucfirst(strtolower($option['status'])) }}]
-                                            </option>
+                                            @php
+                                                $isCurrent = $selectedOptionId !== null && $option['id'] === $selectedOptionId;
+                                            @endphp
+                                            @if($option['status'] === 'APPROVED' || $isCurrent)
+                                                <option value="{{ $option['name'] }}"
+                                                    data-lang="{{ $option['language'] }}"
+                                                    @selected($isCurrent)>
+                                                    {{ $option['name'] }} ({{ $option['language'] }}) — [{{ ucfirst(strtolower($option['status'])) }}]
+                                                </option>
+                                            @endif
                                         @endforeach
                                     </select>
                                     <input type="hidden" id="map-lang-{{ $key }}" name="templates[{{ $key }}][language]" value="{{ $currentLang }}">

@@ -122,20 +122,10 @@ class WhatsAppTemplateController extends Controller
 
     public function destroy(Request $request, string $templateId, MetaTemplateManager $manager): RedirectResponse
     {
-        $validated = $request->validate([
-            'template_name' => ['required', 'string', 'max:120'],
-            'meta_language' => ['required', 'string', 'max:16'],
-        ]);
-
-        $manager->deleteTemplate(
-            $templateId,
-            $validated['template_name'],
-            $validated['meta_language'],
-            $request->user(),
-        );
+        $deleted = $manager->deleteTemplate($templateId, $request->user());
 
         return redirect()
             ->route('admin.settings.message-templates')
-            ->with('success', "Deleted template \"{$validated['template_name']}\" from Meta.");
+            ->with('success', "Deleted template \"{$deleted['name']}\" ({$deleted['language']}) from Meta.");
     }
 }

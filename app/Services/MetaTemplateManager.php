@@ -252,7 +252,7 @@ class MetaTemplateManager
                 'parameter_format' => 'POSITIONAL',
                 'header' => null,
                 'placeholders' => [],
-                'buttons' => [],
+                'buttons' => ['en' => ['Rate test drive'], 'ta' => ['மதிப்பிடுக']],
             ],
             'vehicle_booking_question' => [
                 'label' => 'Vehicle booking question',
@@ -408,7 +408,8 @@ class MetaTemplateManager
     }
 
     /**
-     * Reverse-index template_map by "name:language" so each Meta template shows where it is used.
+     * Reverse-index template_map by both exact "name:language" and base-locale "name:base"
+     * so legacy mappings (e.g. "en" matching Meta's "en_US") are always recognized as active.
      *
      * @param  array<string, array{name?: string, language?: string}>  $templateMap
      * @return array<string, list<array{map_key: string, purpose: string, locale: string, label: string}>>
@@ -423,17 +424,38 @@ class MetaTemplateManager
                 continue;
             }
             [$purpose, $locale] = array_pad(explode(':', $mapKey, 2), 2, 'en');
+            $cleanName = trim($entry['name']);
             $metaLang = trim((string) ($entry['language'] ?? $locale)) ?: 'en';
-            $lookup = trim($entry['name']).':'.$metaLang;
-            $index[$lookup][] = [
+            $slot = [
                 'map_key' => $mapKey,
                 'purpose' => $purpose,
                 'locale' => $locale,
                 'label' => $specs[$purpose]['label'] ?? Str::headline($purpose),
             ];
+            $index[$cleanName.':'.$metaLang][] = $slot;
         }
 
         return $index;
+    }
+
+    /**
+     * Resolve all active CRM mappings matching one Meta template (exact language OR same base locale).
+     *
+     * @param  array<string, list<array{map_key: string, purpose: string, locale: string, label: string}>>  $mappedIndex
+     * @return list<array{map_key: string, purpose: string, locale: string, label: string}>
+     */
+    public static function activeMappingsFor(array $mappedIndex, string $name, string $metaLanguage): array
+    {
+        $exact = $mappedIndex[$name.':'.$metaLanguage] ?? [];
+        $base = UdoLanguage::base($metaLanguage);
+        $fallback = $base !== $metaLanguage ? ($mappedIndex[$name.':'.$base] ?? []) : [];
+
+        $combined = [];
+        foreach ([...$exact, ...$fallback] as $slot) {
+            $combined[$slot['map_key']] = $slot;
+        }
+
+        return array_values($combined);
     }
 
     /**
@@ -451,10 +473,15 @@ class MetaTemplateManager
         $metaLanguage = (string) $input['language'];
         $locale = UdoLanguage::base($metaLanguage);
         $category = $spec['category'] ?? (string) $input['category'];
-        $parameterFormat = $spec['parameter_format'] ?? 'POSITIONAL';
+        $parameterFormat = $spec['parameter_format']
+            ?? (in_array($input['parameter_format'] ?? null, ['POSITIONAL', 'NAMED'], true) ? (string) $input['parameter_format'] : $this->detectParameterFormat((string) $input['body']));
 
-        $existing = $this->listTemplates(refresh: true)['templates'];
-        $name = $this->uniqueTemplateName((string) ($input['title'] ?? ''), $purpose, $metaLanguage, $existing);
+        $listResult = $this->listTemplates(refresh: true);
+        if ($listResult['error'] !== null) {
+            throw ValidationException::withMessages(['body' => $listResult['error']]);
+        }
+        $existing = $listResult['templates'];
+        $name = $this->uniqueTemplateName((string) ($input['title'] ?? ''), $purpose, $existing);
 
         $components = $this->buildComponents($input, $spec, $locale, $parameterFormat);
         $payload = [
@@ -478,7 +505,7 @@ class MetaTemplateManager
         }
 
         $id = (string) $response->json('id', '');
-        $status = (string) $response->json('status', 'PENDING');
+        $status = strtoupper((string) $response->json('status', 'PENDING'));
 
         $this->forgetCaches($name, $metaLanguage);
 
@@ -489,7 +516,7 @@ class MetaTemplateManager
             // Only auto-assign when this journey step has no template mapped yet,
             // so replacing an existing approved template never interrupts live sends.
             if ($current === null || blank($current['name'] ?? null)) {
-                $this->assignTemplate($purpose, $locale, $name, $metaLanguage, $actor);
+                $this->persistMapping($mapKey, $name, $metaLanguage, $actor);
                 $assigned = true;
             }
         }
@@ -529,10 +556,19 @@ class MetaTemplateManager
     {
         $this->ensureConfigured();
 
-        $templates = $this->listTemplates(refresh: true)['templates'];
-        $current = collect($templates)->firstWhere('id', $templateId);
+        $listResult = $this->listTemplates(refresh: true);
+        if ($listResult['error'] !== null) {
+            throw ValidationException::withMessages(['body' => $listResult['error']]);
+        }
+        $current = collect($listResult['templates'])->firstWhere('id', $templateId);
         if ($current === null) {
             throw ValidationException::withMessages(['body' => 'Template was not found in Meta. Sync the list and try again.']);
+        }
+
+        if (in_array($current['header_format'] ?? null, ['VIDEO', 'LOCATION'], true)) {
+            throw ValidationException::withMessages([
+                'body' => 'Templates with '.strtolower((string) $current['header_format']).' headers cannot be edited from the CRM without losing their header. Edit this template in Meta WhatsApp Manager.',
+            ]);
         }
 
         $mode = (string) ($input['edit_mode'] ?? 'new_version');
@@ -540,6 +576,12 @@ class MetaTemplateManager
         $spec = $purpose !== null ? (self::purposeSpecs()[$purpose] ?? null) : null;
         $metaLanguage = (string) $current['language'];
         $locale = UdoLanguage::base($metaLanguage);
+        $bodyText = (string) ($input['body'] ?? '');
+        $hasBodyTokens = preg_match('/\{\{[^{}]+\}\}/', $bodyText) === 1;
+        $currentFormat = (string) ($current['parameter_format'] ?? 'POSITIONAL');
+        $parameterFormat = $spec !== null
+            ? (string) $spec['parameter_format']
+            : ($mode === 'new_version' && $hasBodyTokens ? $this->detectParameterFormat($bodyText) : $currentFormat);
 
         if ($mode === 'new_version') {
             $baseTitle = preg_replace('/_v\d+\z/', '', (string) $current['name']) ?: (string) $current['name'];
@@ -549,19 +591,33 @@ class MetaTemplateManager
                 'language' => $metaLanguage,
                 'category' => $input['category'] ?? $current['category'],
                 'purpose' => $purpose,
+                'parameter_format' => $parameterFormat,
             ], $actor);
 
             return [...$created, 'mode' => 'new_version'];
         }
 
-        $parameterFormat = (string) ($spec['parameter_format'] ?? $current['parameter_format'] ?? 'POSITIONAL');
+        if (! in_array($current['status'], ['APPROVED', 'REJECTED', 'PAUSED'], true)) {
+            throw ValidationException::withMessages([
+                'edit_mode' => "Meta only allows in-place editing on Approved, Rejected, or Paused templates (current status: {$current['status']}). Choose \"Save as new version\" instead.",
+            ]);
+        }
+
+        if ($spec === null && $hasBodyTokens && $this->detectParameterFormat($bodyText) !== $currentFormat) {
+            throw ValidationException::withMessages([
+                'body' => "This template uses {$currentFormat} variables in Meta. Keep the same variable style or choose \"Save as new version\".",
+            ]);
+        }
+
         $components = $this->buildComponents($input, $spec, $locale, $parameterFormat);
+        $editPayload = ['components' => $components];
+        // Meta forbids sending category when editing an APPROVED template in place.
+        if ($current['status'] !== 'APPROVED') {
+            $editPayload['category'] = $spec['category'] ?? (string) ($input['category'] ?? $current['category']);
+        }
 
         try {
-            $response = $this->http()->post($this->graphBase().'/'.$templateId, [
-                'category' => $spec['category'] ?? (string) ($input['category'] ?? $current['category']),
-                'components' => $components,
-            ]);
+            $response = $this->http()->post($this->graphBase().'/'.$templateId, $editPayload);
         } catch (ConnectionException) {
             throw ValidationException::withMessages(['body' => 'Could not reach Meta WhatsApp API. Please try again.']);
         }
@@ -603,7 +659,8 @@ class MetaTemplateManager
     }
 
     /**
-     * Assign a Meta template to a CRM journey step or bulk campaign slot.
+     * Assign a Meta template to a CRM journey step or bulk campaign slot after verifying
+     * approval status and structural compatibility against the step's runtime contract.
      */
     public function assignTemplate(string $purpose, string $locale, string $templateName, string $metaLanguage, User $actor): void
     {
@@ -621,38 +678,73 @@ class MetaTemplateManager
         $cleanName = trim($templateName);
         $cleanLang = trim($metaLanguage);
 
-        DB::transaction(function () use ($mapKey, $cleanName, $cleanLang, $actor): void {
-            $settings = AppSetting::lockForUpdate()->firstOrCreate(['id' => AppSetting::ID]);
-            $before = ['template_map' => $settings->template_map];
-            $map = $settings->template_map ?? [];
-            $map[$mapKey] = ['name' => $cleanName, 'language' => $cleanLang];
-            $settings->fill(['template_map' => $map, 'updated_by' => $actor->id])->save();
-
-            AuditLog::record(
-                actor: $actor,
-                record: $settings,
-                before: $before,
-                after: ['template_map' => $settings->template_map],
-                action: 'app_settings.updated',
+        if ($this->isConfigured()) {
+            $listResult = $this->listTemplates(refresh: true);
+            if ($listResult['error'] !== null) {
+                throw ValidationException::withMessages(['template_name' => $listResult['error']]);
+            }
+            $metaTpl = collect($listResult['templates'])->first(
+                static fn (array $t): bool => $t['name'] === $cleanName && $t['language'] === $cleanLang,
             );
-        }, 3);
+            if ($metaTpl === null) {
+                throw ValidationException::withMessages(['template_name' => "Template [{$cleanName}] ({$cleanLang}) was not found in Meta."]);
+            }
 
-        $this->forgetCaches($cleanName, $cleanLang);
+            if (in_array($metaTpl['status'], ['REJECTED', 'PAUSED', 'DISABLED'], true)) {
+                throw ValidationException::withMessages([
+                    'template_name' => "Cannot assign [{$cleanName}] because its Meta status is {$metaTpl['status']}.",
+                ]);
+            }
+
+            if ($metaTpl['status'] !== 'APPROVED') {
+                $existingEntry = AppSetting::singleton()->template_map[$mapKey] ?? null;
+                $existingName = is_string($existingEntry['name'] ?? null) ? trim($existingEntry['name']) : '';
+                if ($existingName !== '' && $existingName !== $cleanName) {
+                    $existingMeta = collect($listResult['templates'])->first(
+                        static fn (array $t): bool => $t['name'] === $existingName
+                            && UdoLanguage::base($t['language']) === $locale,
+                    );
+                    if (($existingMeta['status'] ?? null) === 'APPROVED') {
+                        throw ValidationException::withMessages([
+                            'template_name' => "Cannot replace active approved template [{$existingName}] with pending template [{$cleanName}]. Wait for Meta approval first.",
+                        ]);
+                    }
+                }
+            }
+
+            $this->assertTemplateCompatibleWithPurpose($metaTpl, $purpose, $locale);
+        }
+
+        $this->persistMapping($mapKey, $cleanName, $cleanLang, $actor);
     }
 
     /**
-     * Safely delete an unmapped template from Meta.
-     * Refuses deletion while actively mapped or while queued messages reference it.
+     * Safely delete an unmapped template from Meta using authoritative Meta lookup
+     * and URL query string parameters required by Graph API v25.0.
+     *
+     * @return array{name: string, language: string}
      */
-    public function deleteTemplate(string $templateId, string $templateName, string $metaLanguage, User $actor): void
+    public function deleteTemplate(string $templateId, User $actor): array
     {
         $this->ensureConfigured();
 
+        $listResult = $this->listTemplates(refresh: true);
+        if ($listResult['error'] !== null) {
+            throw ValidationException::withMessages(['template' => $listResult['error']]);
+        }
+        $target = collect($listResult['templates'])->firstWhere('id', $templateId);
+        if ($target === null) {
+            throw ValidationException::withMessages(['template' => 'Template was not found in Meta. Sync the list and try again.']);
+        }
+
+        $templateName = (string) $target['name'];
+        $metaLanguage = (string) $target['language'];
+
         $settings = AppSetting::singleton();
         $mapped = $this->mappedPurposesByTemplate($settings->template_map ?? []);
-        $lookup = trim($templateName).':'.trim($metaLanguage);
-        if (isset($mapped[$lookup]) && $mapped[$lookup] !== []) {
-            $labels = implode(', ', array_column($mapped[$lookup], 'label'));
+        $activeSlots = self::activeMappingsFor($mapped, $templateName, $metaLanguage);
+        if ($activeSlots !== []) {
+            $labels = implode(', ', array_column($activeSlots, 'label'));
 
             throw ValidationException::withMessages([
                 'template' => "Cannot delete [{$templateName}] while it is active for: {$labels}. Assign another template to that step first.",
@@ -670,10 +762,12 @@ class MetaTemplateManager
         }
 
         try {
-            $response = $this->http()->delete($this->templatesEndpoint(), [
-                'hsm_id' => $templateId,
-                'name' => $templateName,
-            ]);
+            $response = $this->http()
+                ->withQueryParameters([
+                    'hsm_id' => $templateId,
+                    'name' => $templateName,
+                ])
+                ->delete($this->templatesEndpoint());
         } catch (ConnectionException) {
             throw ValidationException::withMessages(['template' => 'Could not reach Meta WhatsApp API. Please try again.']);
         }
@@ -697,6 +791,92 @@ class MetaTemplateManager
             after: ['deleted' => true],
             action: 'whatsapp_template.deleted',
         );
+
+        return ['name' => $templateName, 'language' => $metaLanguage];
+    }
+
+    private function persistMapping(string $mapKey, string $cleanName, string $cleanLang, User $actor): void
+    {
+        DB::transaction(function () use ($mapKey, $cleanName, $cleanLang, $actor): void {
+            $settings = AppSetting::lockForUpdate()->firstOrCreate(['id' => AppSetting::ID]);
+            $before = ['template_map' => $settings->template_map];
+            $map = $settings->template_map ?? [];
+            $map[$mapKey] = ['name' => $cleanName, 'language' => $cleanLang];
+            $settings->fill(['template_map' => $map, 'updated_by' => $actor->id])->save();
+
+            AuditLog::record(
+                actor: $actor,
+                record: $settings,
+                before: $before,
+                after: ['template_map' => $settings->template_map],
+                action: 'app_settings.updated',
+            );
+        }, 3);
+
+        $this->forgetCaches($cleanName, $cleanLang);
+    }
+
+    /**
+     * Ensure a Meta template matches the exact placeholder, header, and button contract
+     * expected at runtime before assigning it to a CRM step.
+     *
+     * @param  array<string, mixed>  $metaTpl
+     */
+    private function assertTemplateCompatibleWithPurpose(array $metaTpl, string $purpose, string $locale): void
+    {
+        $spec = self::purposeSpecs()[$purpose] ?? null;
+        if ($spec === null) {
+            return;
+        }
+
+        $expectedTokens = array_column($spec['placeholders'], 'token');
+        $actualTokens = is_array($metaTpl['placeholders'] ?? null) ? $metaTpl['placeholders'] : [];
+        $missing = array_values(array_diff($expectedTokens, $actualTokens));
+        $extra = array_values(array_diff($actualTokens, $expectedTokens));
+        if ($missing !== [] || $extra !== []) {
+            $expectedDesc = $expectedTokens === [] ? 'no variables' : implode(', ', $expectedTokens);
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] does not match the variables required by \"{$spec['label']}\" (expected: {$expectedDesc}).",
+            ]);
+        }
+
+        if ($expectedTokens !== [] && strtoupper((string) ($metaTpl['parameter_format'] ?? 'POSITIONAL')) !== $spec['parameter_format']) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] uses {$metaTpl['parameter_format']} parameters, but \"{$spec['label']}\" requires {$spec['parameter_format']} parameters.",
+            ]);
+        }
+
+        $headerFormat = is_string($metaTpl['header_format'] ?? null) ? strtoupper($metaTpl['header_format']) : null;
+        if (in_array($headerFormat, ['VIDEO', 'LOCATION'], true)) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] has an unsupported {$headerFormat} header and cannot be assigned to \"{$spec['label']}\".",
+            ]);
+        }
+        if ($spec['header'] !== null && $headerFormat !== $spec['header']) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] must have a {$spec['header']} header for \"{$spec['label']}\".",
+            ]);
+        }
+        if ($spec['header'] === null && $purpose !== TemplateRegistry::CATALOG && in_array($headerFormat, ['DOCUMENT', 'IMAGE'], true)) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] has a {$headerFormat} header, which is not supplied by \"{$spec['label']}\".",
+            ]);
+        }
+        if ($headerFormat === 'TEXT' && is_string($metaTpl['header_text'] ?? null) && preg_match('/\{\{[^{}]*\}\}/', $metaTpl['header_text']) === 1) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] has a variable in its TEXT header, which is not supported by \"{$spec['label']}\".",
+            ]);
+        }
+
+        $requiredButtons = $spec['buttons'][$locale] ?? [];
+        $actualQuickReplies = is_array($metaTpl['quick_reply_buttons'] ?? null)
+            ? $metaTpl['quick_reply_buttons']
+            : (is_array($metaTpl['buttons'] ?? null) ? $metaTpl['buttons'] : []);
+        if ($requiredButtons !== [] && count($actualQuickReplies) !== count($requiredButtons)) {
+            throw ValidationException::withMessages([
+                'template_name' => "Template [{$metaTpl['name']}] must have ".count($requiredButtons)." quick-reply button(s) for \"{$spec['label']}\".",
+            ]);
+        }
     }
 
     public function forgetCaches(?string $templateName = null, ?string $metaLanguage = null): void
@@ -723,6 +903,7 @@ class MetaTemplateManager
         $body = '';
         $footer = null;
         $buttons = [];
+        $quickReplyButtons = [];
 
         foreach ((array) ($raw['components'] ?? []) as $component) {
             if (! is_array($component)) {
@@ -740,6 +921,9 @@ class MetaTemplateManager
                 foreach ($component['buttons'] as $button) {
                     if (is_array($button) && is_string($button['text'] ?? null)) {
                         $buttons[] = $button['text'];
+                        if (strtoupper((string) ($button['type'] ?? 'QUICK_REPLY')) === 'QUICK_REPLY') {
+                            $quickReplyButtons[] = $button['text'];
+                        }
                     }
                 }
             }
@@ -764,6 +948,7 @@ class MetaTemplateManager
             'body' => $body,
             'footer' => $footer,
             'buttons' => $buttons,
+            'quick_reply_buttons' => $quickReplyButtons,
             'placeholders' => array_values(array_unique($matches[0] ?? [])),
         ];
     }
@@ -779,6 +964,8 @@ class MetaTemplateManager
         $headerType = (string) ($input['header_type'] ?? 'none');
         if ($spec !== null && ($spec['header'] ?? null) === 'DOCUMENT') {
             $headerType = 'document';
+        } elseif ($spec !== null && ($spec['header'] ?? null) === 'IMAGE') {
+            $headerType = 'image';
         }
 
         if ($headerType === 'text' && filled($input['header_text'] ?? null)) {
@@ -788,10 +975,17 @@ class MetaTemplateManager
                 'text' => trim((string) $input['header_text']),
             ];
         } elseif ($headerType === 'document') {
-            $handle = $this->uploadApprovedCatalogueSample($locale);
+            $handle = $this->uploadApprovedCatalogueSample($locale, 'pdf');
             $components[] = [
                 'type' => 'HEADER',
                 'format' => 'DOCUMENT',
+                'example' => ['header_handle' => [$handle]],
+            ];
+        } elseif ($headerType === 'image') {
+            $handle = $this->uploadApprovedCatalogueSample($locale, 'image');
+            $components[] = [
+                'type' => 'HEADER',
+                'format' => 'IMAGE',
                 'example' => ['header_handle' => [$handle]],
             ];
         }
@@ -880,66 +1074,83 @@ class MetaTemplateManager
     }
 
     /**
-     * Upload the approved PDF catalogue as Meta's required sample handle for DOCUMENT headers.
+     * Upload an approved PDF or image catalogue as Meta's required sample handle for media headers.
      */
-    private function uploadApprovedCatalogueSample(string $locale): string
+    private function uploadApprovedCatalogueSample(string $locale, string $fileType = 'pdf'): string
     {
         $asset = CatalogAsset::where('approved', true)
-            ->where('file_type', 'pdf')
+            ->where('file_type', $fileType)
             ->where('language', $locale)
             ->latest('approved_at')
             ->first()
             ?? CatalogAsset::where('approved', true)
-                ->where('file_type', 'pdf')
+                ->where('file_type', $fileType)
                 ->latest('approved_at')
                 ->first();
 
         if ($asset === null) {
+            $kind = $fileType === 'pdf' ? 'PDF' : 'image';
             throw ValidationException::withMessages([
-                'header_type' => 'Upload and approve a PDF catalogue in Models & catalog before creating a PDF brochure template.',
+                'header_type' => "Upload and approve a {$kind} catalogue in Models & catalog before creating a {$kind} brochure template.",
             ]);
         }
 
         $disk = Storage::disk((string) config('udo.catalog_disk', 'local'));
         if (! $disk->exists($asset->storage_key)) {
             throw ValidationException::withMessages([
-                'header_type' => 'The approved PDF brochure file could not be read from storage.',
+                'header_type' => 'The approved catalogue file could not be read from storage.',
             ]);
         }
 
         $bytes = (string) $disk->get($asset->storage_key);
-        $appId = $this->resolveMetaAppId();
+        $mime = $fileType === 'pdf'
+            ? 'application/pdf'
+            : ((new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'image/jpeg');
+        if ($fileType === 'image' && ! in_array($mime, ['image/jpeg', 'image/png'], true)) {
+            throw ValidationException::withMessages([
+                'header_type' => 'Meta WhatsApp image templates only support JPEG or PNG images. Upload an approved JPG or PNG catalogue image in Models & catalog.',
+            ]);
+        }
+        $ext = match ($mime) {
+            'image/png' => 'png',
+            'application/pdf' => 'pdf',
+            default => 'jpg',
+        };
 
         try {
+            $appId = $this->resolveMetaAppId();
             $session = $this->http()->post($this->graphBase()."/{$appId}/uploads", [
-                'file_name' => "Mahindra-UDO-{$locale}.pdf",
+                'file_name' => "Mahindra-UDO-{$locale}.{$ext}",
                 'file_length' => strlen($bytes),
-                'file_type' => 'application/pdf',
+                'file_type' => $mime,
             ]);
             $uploadId = $session->json('id');
-            if (! $session->successful() || ! is_string($uploadId) || $uploadId === '') {
+            if (! $session->successful()
+                || ! is_string($uploadId)
+                || preg_match('/\Aupload:[A-Za-z0-9:_\-+=]+(?:\?sig=[A-Za-z0-9_\-+=.]+)?\z/', $uploadId) !== 1) {
                 throw ValidationException::withMessages([
-                    'header_type' => $this->metaErrorMessage($session, 'Could not start Meta PDF sample upload.'),
+                    'header_type' => $this->metaErrorMessage($session, 'Could not start Meta brochure sample upload.'),
                 ]);
             }
 
             $upload = Http::withToken((string) config('udo.whatsapp_access_token'), 'OAuth')
                 ->withHeaders(['file_offset' => '0'])
                 ->withoutRedirecting()
+                ->connectTimeout(5)
                 ->timeout(30)
-                ->withBody($bytes, 'application/pdf')
+                ->withBody($bytes, $mime)
                 ->post($this->graphBase()."/{$uploadId}");
             $handle = $upload->json('h');
             if (! $upload->successful() || ! is_string($handle) || $handle === '') {
                 throw ValidationException::withMessages([
-                    'header_type' => $this->metaErrorMessage($upload, 'Could not upload PDF sample to Meta.'),
+                    'header_type' => $this->metaErrorMessage($upload, 'Could not upload brochure sample to Meta.'),
                 ]);
             }
 
             return $handle;
         } catch (ConnectionException) {
             throw ValidationException::withMessages([
-                'header_type' => 'Could not reach Meta to upload the PDF brochure sample. Please try again.',
+                'header_type' => 'Could not reach Meta to upload the brochure sample. Please try again.',
             ]);
         }
     }
@@ -956,7 +1167,7 @@ class MetaTemplateManager
         $id = $response->json('id');
         if (! $response->successful() || ! is_string($id) || ! ctype_digit($id)) {
             throw ValidationException::withMessages([
-                'header_type' => 'Could not identify the Meta App ID for PDF header uploads.',
+                'header_type' => 'Could not identify the Meta App ID for media header uploads.',
             ]);
         }
 
@@ -965,47 +1176,56 @@ class MetaTemplateManager
         return $id;
     }
 
+    private function detectParameterFormat(string $body): string
+    {
+        preg_match_all('/\{\{([^{}]+)\}\}/', $body, $matches);
+        $tokens = $matches[1] ?? [];
+        if ($tokens !== [] && collect($tokens)->every(static fn (string $t): bool => preg_match('/\A[a-z][a-z0-9_]*\z/', $t) === 1)) {
+            return 'NAMED';
+        }
+
+        return 'POSITIONAL';
+    }
+
     /**
-     * Generate a clean Meta-compliant lowercase slug and auto-increment _vN on collision
-     * so non-technical admins never hit Meta duplicate-name or 30-day cooldown errors.
+     * Generate a clean Meta-compliant lowercase slug and auto-increment _vN across all languages
+     * so non-technical admins never hit Meta duplicate-name, cross-language category, or 30-day cooldown errors.
      *
      * @param  list<array<string, mixed>>  $existing
      */
-    private function uniqueTemplateName(string $title, ?string $purpose, string $metaLanguage, array $existing): string
+    private function uniqueTemplateName(string $title, ?string $purpose, array $existing): string
     {
         $source = trim($title) !== '' ? $title : ($purpose ?? 'message');
         $slug = Str::of($source)
             ->lower()
             ->replaceMatches('/[^a-z0-9]+/', '_')
             ->trim('_')
+            ->replaceMatches('/\Amahindra_udo_/', '')
             ->replaceMatches('/_v\d+\z/', '')
-            ->substr(0, 40)
+            ->substr(0, 36)
             ->trim('_')
             ->toString();
 
         if ($slug === '') {
-            $slug = 'custom_message';
+            $slug = $purpose !== null
+                ? Str::of($purpose)->lower()->replaceMatches('/[^a-z0-9]+/', '_')->trim('_')->substr(0, 36)->toString()
+                : 'custom_message';
         }
-        if (! str_starts_with($slug, 'mahindra_udo_')) {
-            $slug = 'mahindra_udo_'.$slug;
-        }
-        $slug = rtrim(substr($slug, 0, 50), '_');
+        $prefix = 'mahindra_udo_'.$slug;
 
         $taken = [];
         foreach ($existing as $tpl) {
-            if (($tpl['language'] ?? '') === $metaLanguage) {
-                $taken[(string) $tpl['name']] = true;
-            }
+            $taken[(string) $tpl['name']] = true;
         }
 
         for ($version = 1; $version <= 99; $version++) {
-            $candidate = "{$slug}_v{$version}";
+            $candidate = "{$prefix}_v{$version}";
             if (! isset($taken[$candidate])) {
                 return $candidate;
             }
         }
 
-        return $slug.'_'.now()->format('YmdHis');
+        return $prefix.'_'.now()->format('YmdHis');
     }
 
     private function normalizedPurpose(mixed $value): ?string
@@ -1061,6 +1281,11 @@ class MetaTemplateManager
 
     private function metaErrorMessage(Response $response, string $fallback): string
     {
+        $code = (int) $response->json('error.code', 0);
+        if ($response->status() === 429 || in_array($code, [4, 613, 80007], true)) {
+            return 'Meta rate limit reached. Wait a minute and try again.';
+        }
+
         $detail = $response->json('error.error_user_msg')
             ?? $response->json('error.message')
             ?? null;
