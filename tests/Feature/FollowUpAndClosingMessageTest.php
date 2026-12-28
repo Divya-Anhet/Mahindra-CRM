@@ -6,6 +6,7 @@ use App\Contracts\WhatsAppGateway;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Enums\TargetRuleGroup;
+use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AppSetting;
 use App\Models\ConsentText;
 use App\Models\Customer;
@@ -59,6 +60,19 @@ class FollowUpAndClosingMessageTest extends TestCase
         $this->assertSame([$this->seller->id, $lead->id, 'pending'], [$task->salesperson_id, $task->lead_id, $task->status]);
         $this->assertSame('2026-12-24 23:59', $task->due_at->setTimezone('Asia/Kolkata')->format('Y-m-d H:i'));
 
+        // Customer follow-up requests require a recorded outcome before they can be closed.
+        $this->withToken($this->seller->createToken('task-test')->plainTextToken)
+            ->getJson('/api/v1/tasks')
+            ->assertOk()
+            ->assertJsonPath('data.0.requires_outcome', true);
+        $this->withToken($this->seller->createToken('task-test-2')->plainTextToken)
+            ->patchJson("/api/v1/tasks/{$task->id}", ['status' => 'completed', 'remarks' => '   '])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('remarks');
+        $this->actingAs($this->staff(), 'web')
+            ->patch("/admin/tasks/{$task->id}", ['status' => 'completed'])
+            ->assertSessionHasErrors('remarks');
+
         app(FollowUpTasks::class)->update($task, $this->seller, ['status' => 'completed', 'remarks' => 'Called the customer']);
         app(TargetRules::class)->save(TargetRuleGroup::FollowUps, ['follow_up_due_minutes' => 30], CarbonImmutable::today('Asia/Kolkata'), null, $this->staff());
         $this->send($lead, 'chat:sales', 'sales-3');
@@ -94,7 +108,7 @@ class FollowUpAndClosingMessageTest extends TestCase
         $this->assertSame($owner->id, FollowUpTask::where('lead_id', $lead->id)->sole()->salesperson_id);
 
         // Moving the customer moves the linked lead; a subsequent website request creates a task for the new owner.
-        app(FollowUpTasks::class)->update(FollowUpTask::where('lead_id', $lead->id)->sole(), $owner, ['status' => 'completed']);
+        app(FollowUpTasks::class)->update(FollowUpTask::where('lead_id', $lead->id)->sole(), $owner, ['status' => 'completed', 'remarks' => 'Spoke with customer']);
         $newOwner = $this->staff(StaffRole::Salesperson, '+919000000012');
         app(CustomerAllocations::class)->allocate([$customer->id], $newOwner, CarbonImmutable::today('Asia/Kolkata'), $admin);
 
@@ -188,6 +202,14 @@ class FollowUpAndClosingMessageTest extends TestCase
             'payload_redacted' => ['logical_template' => TemplateRegistry::DECLINE_THANKS]]);
         app(WhatsAppJourney::class)->sendClosingMessage($lead);
         $this->assertSame([], $this->gateway->sent());
+
+        // A failed preceding decline/referral thank-you must never trigger the closing message (even via job failure callback).
+        $thanks->update(['status' => 'failed', 'error_code' => 'provider_failed']);
+        (new SendWhatsAppMessageJob($thanks->id))->failed();
+        app(WhatsAppJourney::class)->sendClosingMessage($lead);
+        $this->assertSame([], $this->gateway->sent());
+
+        // Once the thank-you succeeds, closing message sends cleanly once.
         $thanks->update(['status' => 'sent']);
         app(WhatsAppJourney::class)->sendClosingMessage($lead);
         $this->assertSame([self::CLOSING], $this->bodies()->all());

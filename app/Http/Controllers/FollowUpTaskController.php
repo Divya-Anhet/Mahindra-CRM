@@ -63,7 +63,11 @@ class FollowUpTaskController extends Controller
                 $task->lead->makeHidden(['salesperson_id', 'salesperson']);
                 $task->salesperson->makeHidden('manager_id');
 
-                return [...$task->toArray(), 'can_escalate' => isset($recipients[$task->id])];
+                return [
+                    ...$task->toArray(),
+                    'can_escalate' => isset($recipients[$task->id]),
+                    'requires_outcome' => $task->isCustomerRequest(),
+                ];
             });
 
             return response()->json([

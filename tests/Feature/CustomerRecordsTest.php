@@ -215,17 +215,41 @@ class CustomerRecordsTest extends TestCase
         $this->post('/admin/customers/allocate', ['to_salesperson_id' => $own->id, 'allocated_for' => '2026-12-24', 'customer_ids' => [$mine->id]])->assertForbidden();
         $this->get('/admin/customer-imports')->assertForbidden();
 
-        // A visit recorded by another team's salesperson before the customer moved must stay hidden from this manager.
+        // A visit and earlier allocation recorded by another team's salesperson before the customer moved must stay hidden.
+        $other->update(['name' => 'Previous Team Seller']);
+        $own->update(['name' => 'Current Team Seller']);
+        $moved = $this->customer('+919876500009', ['name' => 'Moved Customer']);
+        $this->allocate([$moved], $other, $admin, '2026-12-23');
         CustomerVisit::create([
-            'customer_id' => $mine->id, 'salesperson_id' => $other->id, 'visited_at' => now('UTC')->subDay(),
+            'customer_id' => $moved->id, 'salesperson_id' => $other->id,
+            'visited_at' => CarbonImmutable::parse('2026-12-23 11:15', 'Asia/Kolkata')->utc(),
             'notes' => 'Other team confidential visit', 'submission_key' => (string) Str::uuid(),
         ]);
-        CustomerVisit::create([
-            'customer_id' => $mine->id, 'salesperson_id' => $own->id, 'visited_at' => now('UTC'),
-            'notes' => 'Own team visit', 'submission_key' => (string) Str::uuid(),
-        ]);
-        $this->actingAs($manager, 'web')->get("/admin/customers/{$mine->id}")->assertOk()
-            ->assertSee('Own team visit')->assertDontSee('Other team confidential visit');
+        $this->allocate([$moved], $own, $admin, '2026-12-24');
+
+        // Manager cannot see previous team's visit timestamp on customer index or previous salesperson in allocation history.
+        $this->actingAs($manager, 'web')->get('/admin/customers')->assertOk()
+            ->assertSee('Moved Customer')
+            ->assertDontSee('23 Dec 2026');
+        $this->actingAs($manager, 'web')->get("/admin/customers/{$moved->id}")->assertOk()
+            ->assertSee('Current Team Seller')
+            ->assertDontSee('Previous Team Seller')
+            ->assertDontSee('Other team confidential visit')
+            ->assertDontSee('23 Dec 2026');
+
+        // New salesperson cannot see previous team's visit timestamp via API index or detail.
+        $this->authenticate($own);
+        $this->getJson('/api/v1/customers?search=Moved')->assertOk()
+            ->assertJsonPath('data.0.id', $moved->id)
+            ->assertJsonPath('data.0.last_visit_at', null);
+        $this->getJson("/api/v1/customers/{$moved->id}")->assertOk()
+            ->assertJsonPath('data.last_visit_at', null)
+            ->assertJsonCount(0, 'data.visits');
+
+        // Admin retains full historical visibility across teams.
+        $this->actingAs($admin, 'web')->get("/admin/customers/{$moved->id}")->assertOk()
+            ->assertSee('Previous Team Seller')
+            ->assertSee('Other team confidential visit');
     }
 
     public function test_erasing_a_lead_also_clears_the_customer_and_visit_locations(): void

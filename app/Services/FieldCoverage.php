@@ -34,12 +34,12 @@ class FieldCoverage
         $month = $date->startOfMonth();
         $dayStart = $date->startOfDay()->utc();
         $until = $date->startOfDay()->addDay()->utc();
-        $shown = $this->rules->value('coverage_figures');
+        $shown = $this->rules->value('coverage_figures', on: $date);
         $repeatRule = $this->rules->value('repeat_visit_rule', on: $month);
         $needsLocation = $this->rules->value('visit_requires_location', on: $month) === true;
         $saleEvent = $this->rules->value('sale_event', on: $month);
 
-        $allocated = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($month, $month->endOfMonth(), true)
+        $allocated = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($month, $date, true)
             ->toBase()->select('salesperson_id', 'source')->selectRaw('COUNT(DISTINCT customer_id) as total')
             ->groupBy('salesperson_id', 'source')->get()->groupBy('salesperson_id');
         $dueToday = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($date, $date, false)

@@ -13,7 +13,8 @@ class WorkActivityResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $claimBlocker = app(TravelClaims::class)->blocker($this->resource);
+        $claims = app(TravelClaims::class);
+        $claimBlocker = $claims->blocker($this->resource);
 
         return [
             'id' => $this->id,
@@ -29,6 +30,7 @@ class WorkActivityResource extends JsonResource
             'notes' => $this->notes,
             'can_claim' => $claimBlocker === null,
             'claim_blocker' => $claimBlocker,
+            'claim_policy' => $claims->policyFor($this->resource),
             'claim' => $this->claim === null ? null : new TravelClaimResource($this->claim),
         ];
     }

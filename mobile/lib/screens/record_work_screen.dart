@@ -44,8 +44,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
   bool get _isVisit => widget.customerId != null;
   bool get _needsTransport => _type == 'showroom' || _type == 'test_drive';
   bool get _usesLocation =>
-      _setup!.locationEnabled &&
-      (_isVisit || _type == 'field_work' || _type == 'test_drive');
+      _setup!.locationEnabled && (_isVisit || _type == 'test_drive');
 
   @override
   void initState() {
@@ -242,7 +241,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
             final km = double.tryParse(text);
             return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(text) ||
                     km == null ||
-                    km > 2000
+                    km > 99999.99
                 ? context.tr('Enter kilometres, for example 12.5.')
                 : null;
           },

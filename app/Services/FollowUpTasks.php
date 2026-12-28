@@ -196,9 +196,15 @@ class FollowUpTasks
             Lead::lockForUpdate()->findOrFail($task->lead_id);
             $locked = FollowUpTask::visibleTo($actor)->lockForUpdate()->findOrFail($task->id);
             abort_if($locked->lead->anonymized_at !== null, 409);
+            $remarks = isset($input['remarks']) ? trim((string) $input['remarks']) : '';
+            if ($locked->isCustomerRequest() && $input['status'] === 'completed' && $remarks === '') {
+                throw ValidationException::withMessages([
+                    'remarks' => 'Record the follow-up outcome before closing this task.',
+                ]);
+            }
             $before = $this->state($locked);
             $locked->status = $input['status'];
-            $locked->remarks = $input['remarks'] ?? null;
+            $locked->remarks = $remarks === '' ? null : $remarks;
             if (isset($input['due_at'])) {
                 $locked->due_at = CarbonImmutable::createFromFormat('Y-m-d\TH:i', $input['due_at'], 'Asia/Kolkata')->utc();
             }

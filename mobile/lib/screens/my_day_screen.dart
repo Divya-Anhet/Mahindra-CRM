@@ -92,15 +92,18 @@ class _MyDayScreenState extends State<MyDayScreen> {
       }
       final setup = _setup;
       if (setup != null && setup.hasShowroomGeofence) {
-        final distance = geofenceDistanceMetres(
+        final exactDistance = geofenceDistanceMetres(
           position.lat,
           position.lng,
           setup.showroomLat!,
           setup.showroomLng!,
-        ).round();
+        );
         final radius = setup.attendanceRadiusMetres!;
-        if (distance > radius) {
-          final away = formatGeofenceDistance(distance);
+        if (exactDistance > radius) {
+          final displayDistance = exactDistance.ceil() <= radius
+              ? radius + 1
+              : exactDistance.ceil();
+          final away = formatGeofenceDistance(displayDistance);
           setState(
             () => _attendanceError =
                 'You are $away from ${setup.showroomName}. Attendance needs you within $radius m. Move closer and try again.',
@@ -393,7 +396,11 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
   };
 
   final _proofs = <String, ProofFile>{};
-  late String? _vehicle = widget.setup.vehicleTypes
+  List<String> get _vehicleTypes =>
+      widget.activity.claimVehicleTypes ?? widget.setup.vehicleTypes;
+  List<String> get _requiredProof =>
+      widget.activity.claimRequiredProof ?? widget.setup.requiredProof;
+  late String? _vehicle = _vehicleTypes
       .where(
         (type) =>
             type.toLowerCase() == widget.activity.transport?.toLowerCase(),
@@ -472,7 +479,7 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
                 labelText: context.tr('Vehicle type'),
               ),
               items: [
-                for (final type in widget.setup.vehicleTypes)
+                for (final type in _vehicleTypes)
                   DropdownMenuItem(value: type, child: Text(type)),
               ],
               onChanged: (value) => setState(() => _vehicle = value),
@@ -486,16 +493,18 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
                 ),
                 label: Text(
                   _proofs[key]?.name ??
-                      '$value${widget.setup.requiredProof.contains(key) ? '' : ' (optional)'}',
+                      '$value${_requiredProof.contains(key) ? '' : ' (optional)'}',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
             const SizedBox(height: UdoTheme.space4),
             Text(
-              context.tr(
-                'The amount is calculated from the rate on the day of the trip.',
-              ),
+              activity.claimRatePerKm != null
+                  ? 'Rate on trip date: ₹${activity.claimRatePerKm} per km. ${context.tr('The amount is calculated from the rate on the day of the trip.')}'
+                  : context.tr(
+                      'The amount is calculated from the rate on the day of the trip.',
+                    ),
               style: const TextStyle(color: UdoTheme.muted),
             ),
             if (_error != null) ...[

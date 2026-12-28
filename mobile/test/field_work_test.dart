@@ -2,6 +2,7 @@ import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/screens/customers_screen.dart';
 import 'package:cai_mahindra_udo/screens/my_day_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
+import 'package:cai_mahindra_udo/screens/tasks_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,6 +36,38 @@ class _FieldApi extends UdoApi {
   final visits = <Map<String, dynamic>>[];
   final activities = <Map<String, dynamic>>[];
   Map<String, ProofFile>? claimProofs;
+  String? claimedVehicle;
+  Map<String, dynamic>? lastTaskUpdate;
+  List<Map<String, dynamic>>? customActivities;
+
+  @override
+  Future<PaginatedResult<FollowUpTask>> fetchTasks(
+    String token, {
+    int page = 1,
+    String? status,
+  }) async => PaginatedResult(
+    items: [
+      FollowUpTask.fromJson({
+        'id': 9,
+        'subject': 'Customer asked for a follow-up',
+        'status': 'pending',
+        'requires_outcome': true,
+        'lead': {'name': 'Arun'},
+      }),
+    ],
+    currentPage: 1,
+    lastPage: 1,
+    total: 1,
+  );
+
+  @override
+  Future<void> updateTask(
+    String token,
+    int taskId,
+    Map<String, dynamic> input,
+  ) async {
+    lastTaskUpdate = {'id': taskId, ...input};
+  }
 
   @override
   Future<FieldSetup> fetchFieldSetup(String token) async =>
@@ -66,22 +99,26 @@ class _FieldApi extends UdoApi {
     String token, {
     int page = 1,
   }) async => PaginatedResult(
-    items: [
-      WorkActivityRecord.fromJson({
-        'id': 4,
-        'type_label': 'Test drive',
-        'happened_at_ist': '24 Dec 2026, 10:00 AM IST',
-        'can_claim': true,
-        'transport': 'car',
-        'kilometres': 10,
-        'claim': {
-          'amount': '40.00',
-          'status': 'rejected',
-          'status_label': 'Rejected',
-          'decision_reason': 'Photo is unclear',
-        },
-      }),
-    ],
+    items:
+        (customActivities ??
+                [
+                  {
+                    'id': 4,
+                    'type_label': 'Test drive',
+                    'happened_at_ist': '24 Dec 2026, 10:00 AM IST',
+                    'can_claim': true,
+                    'transport': 'car',
+                    'kilometres': 10,
+                    'claim': {
+                      'amount': '40.00',
+                      'status': 'rejected',
+                      'status_label': 'Rejected',
+                      'decision_reason': 'Photo is unclear',
+                    },
+                  },
+                ])
+            .map(WorkActivityRecord.fromJson)
+            .toList(),
     currentPage: 1,
     lastPage: 1,
     total: 1,
@@ -100,7 +137,7 @@ class _FieldApi extends UdoApi {
     required String vehicleType,
     required Map<String, ProofFile> proofs,
   }) async {
-    expect((activityId, vehicleType), (4, 'Car'));
+    claimedVehicle = vehicleType;
     claimProofs = proofs;
   }
 
@@ -429,4 +466,96 @@ void main() {
       expect(find.text('Mark attendance'), findsNothing);
     },
   );
+
+  testWidgets(
+    'standalone field work does not capture location while test drive does',
+    (tester) async {
+      final api = _FieldApi();
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      await tap(tester, 'Add activity');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Field work').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Your location is recorded'), findsNothing);
+      await tap(tester, 'Save');
+      expect(locationCalls, isEmpty);
+      expect(api.activities.single['type'], 'field_work');
+      expect(api.activities.single.containsKey('lat'), isFalse);
+
+      await tap(tester, 'Add activity');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test drive').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Your location is recorded'), findsOneWidget);
+      await tap(tester, 'Car');
+      await tap(tester, 'Save');
+      expect(locationCalls, isNotEmpty);
+      expect(api.activities.last['type'], 'test_drive');
+      expect(api.activities.last['lat'], 11.0);
+    },
+  );
+
+  testWidgets(
+    'historical travel claim uses trip-date vehicle types and proof requirements',
+    (tester) async {
+      final api = _FieldApi();
+      // Current setup changed to Car + odometer_photo, while historical Dec activity used Two-wheeler + receipt at ₹4.00/km.
+      api.setup['vehicle_types'] = ['Car'];
+      api.setup['required_proof'] = ['odometer_photo'];
+      api.customActivities = [
+        {
+          'id': 9,
+          'type_label': 'Test drive',
+          'happened_at_ist': '20 Dec 2026, 10:00 AM IST',
+          'can_claim': true,
+          'transport': 'Two-wheeler',
+          'kilometres': 15,
+          'claim_policy': {
+            'vehicle_types': ['Two-wheeler'],
+            'required_proof': ['receipt'],
+            'km_method': 'entered',
+            'rate_per_km': '4.00',
+          },
+        },
+      ];
+
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      await tap(tester, 'Claim travel');
+      expect(find.textContaining('Rate on trip date: ₹4.00'), findsOneWidget);
+      expect(find.text('Odometer photo (optional)'), findsOneWidget);
+      expect(find.text('Receipt or ticket'), findsOneWidget);
+      await tap(tester, 'Receipt or ticket');
+      await tap(tester, 'Send for approval');
+      expect(api.claimedVehicle, 'Two-wheeler');
+      expect(api.claimProofs!.containsKey('receipt'), isTrue);
+    },
+  );
+
+  testWidgets('customer follow-up request requires an outcome before closing', (
+    tester,
+  ) async {
+    final api = _FieldApi();
+    await pump(tester, TasksScreen(api: api, token: 't'));
+    await tap(tester, 'Customer asked for a follow-up');
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Completed').last);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Save');
+    expect(
+      find.text('Record the follow-up outcome before closing this task.'),
+      findsOneWidget,
+    );
+    expect(api.lastTaskUpdate, isNull);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Outcome / remarks'),
+      'Customer booked test drive',
+    );
+    await tap(tester, 'Save');
+    expect(api.lastTaskUpdate?['status'], 'completed');
+    expect(api.lastTaskUpdate?['remarks'], 'Customer booked test drive');
+  });
 }

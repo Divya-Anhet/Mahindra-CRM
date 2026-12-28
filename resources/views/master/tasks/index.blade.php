@@ -136,8 +136,9 @@
                                             <option value="{{ $status }}" @selected($task->status === $status)>{{ ucfirst($status) }}</option>
                                         @endforeach
                                     </x-ui.select>
-                                    <x-ui.input name="remarks" label="Remarks" :id="'remarks-'.$task->id" :value="$task->remarks"
-                                        type="textarea" rows="3" maxlength="2000" help="Required for pending, delayed, and escalated tasks." />
+                                    <x-ui.input name="remarks" :label="$task->isCustomerRequest() ? 'Outcome / remarks' : 'Remarks'" :id="'remarks-'.$task->id" :value="$task->remarks"
+                                        type="textarea" rows="3" maxlength="2000"
+                                        :help="$task->isCustomerRequest() ? 'Required to close this customer follow-up request and for pending, delayed, or escalated tasks.' : 'Required for pending, delayed, and escalated tasks.'" />
                                     <x-ui.input name="due_at" label="Due date and time (IST)" :id="'due-'.$task->id"
                                         :value="$task->due_at?->copy()->timezone('Asia/Kolkata')->format('Y-m-d\TH:i')" type="datetime-local" />
                                     @if(isset($escalationRecipients[$task->id]) && $task->status !== 'completed')

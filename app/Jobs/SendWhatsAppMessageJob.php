@@ -407,23 +407,19 @@ class SendWhatsAppMessageJob implements ShouldQueue
     {
         $log = MessageLog::with('lead')->find($this->messageLogId);
         $this->recordFailure($log);
-        if ($log !== null) {
-            $this->closeJourney($log);
-        }
     }
 
-    /** The thank-you after a "no" or the final finance question is the last automated message, so the closing message follows it. */
+    /** The thank-you after a "no" or the final finance question is the last automated message, so the closing message follows it only once sent. */
     private function closeJourney(MessageLog $log): void
     {
         $log->refresh();
-        if ($log->lead === null) {
+        if ($log->lead === null || ! in_array($log->status, ['sent', 'delivered', 'read'], true)) {
             return;
         }
 
         $logical = data_get($log->payload_redacted, 'logical_template');
         $isDeclineThanks = $logical === TemplateRegistry::DECLINE_THANKS;
-        $isSentFinalQuestion = in_array($logical, [TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question'], true)
-            && in_array($log->status, ['sent', 'delivered', 'read'], true);
+        $isSentFinalQuestion = in_array($logical, [TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question'], true);
 
         if ($isDeclineThanks || $isSentFinalQuestion) {
             app(WhatsAppJourney::class)->sendClosingMessage($log->lead);

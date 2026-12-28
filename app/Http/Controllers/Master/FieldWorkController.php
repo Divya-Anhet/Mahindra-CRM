@@ -27,12 +27,15 @@ class FieldWorkController extends Controller
             ->orderBy('name')->get(['id', 'name', 'showroom_id']);
         $people = isset($filters['salesperson_id']) ? $salespeople->where('id', (int) $filters['salesperson_id'])->values() : $salespeople;
 
+        $dailyKm = collect($fieldWork->dailyKilometresFor($people->modelKeys(), $date));
+
         return view('master.field-work.index', [
             'date' => $date,
             'filters' => $filters,
             'salespeople' => $salespeople,
             'people' => $people,
             'attendance' => Attendance::whereIn('salesperson_id', $people->modelKeys())->where('work_date', $date->toDateString())->with('showroom:id,name')->get()->keyBy('salesperson_id'),
+            'dailyKm' => $dailyKm,
             'activities' => WorkActivity::whereIn('salesperson_id', $people->modelKeys())
                 ->where('happened_at', '>=', $date->utc())->where('happened_at', '<', $date->addDay()->utc())
                 ->with(['salesperson:id,name', 'customer:id,name', 'claim'])->orderBy('happened_at')->orderBy('id')->paginate(50)->withQueryString(),

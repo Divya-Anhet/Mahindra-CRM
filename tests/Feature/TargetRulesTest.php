@@ -178,13 +178,21 @@ class TargetRulesTest extends TestCase
         $page = '/admin/settings/targets';
         $this->actingAs($admin, 'web')->get('/admin/settings')->assertOk()->assertSee('Targets &amp; rules', false);
 
-        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => ['allocated_today', 'sales'], 'stand_count_basis' => 'customers'])
+        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => ['allocated_today', 'sales']])
             ->assertRedirect($page)->assertSessionHasNoErrors();
         $this->assertSame(['allocated_today', 'sales'], app(TargetRules::class)->value('coverage_figures'));
         $this->get($page)->assertOk()->assertSee('Allocated for the day, Sales this month');
-        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => '', 'stand_count_basis' => 'customers'])
+        $this->from($page)->patch("$page/reporting", ['group' => 'reporting', 'coverage_figures' => ''])
             ->assertRedirect($page)->assertSessionHasNoErrors();
         $this->assertNull(app(TargetRules::class)->value('coverage_figures'));
+
+        // Stand count basis is a counting rule and must start on the first of a future month.
+        $this->from($page)->patch("$page/stand-classification", ['group' => 'stand-classification', 'stand_count_basis' => 'customers', 'starts_on' => '2026-12'])
+            ->assertRedirect($page)->assertSessionHasErrors('starts_on');
+        $this->from($page)->patch("$page/stand-classification", ['group' => 'stand-classification', 'stand_count_basis' => 'customers', 'starts_on' => '2027-01'])
+            ->assertRedirect($page)->assertSessionHasNoErrors();
+        $this->assertNull(app(TargetRules::class)->value('stand_count_basis'));
+        $this->assertSame('customers', app(TargetRules::class)->value('stand_count_basis', on: CarbonImmutable::parse('2027-01-01', 'Asia/Kolkata')));
         $this->get($page)->assertOk()->assertSee('Customer count')->assertSee($admin->name)->assertSee('24 Dec 2026');
 
         $this->from($page)->followingRedirects()

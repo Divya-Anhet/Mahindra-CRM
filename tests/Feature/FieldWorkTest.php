@@ -82,8 +82,12 @@ class FieldWorkTest extends TestCase
         $post(['type' => 'test_drive'])->assertUnprocessable()->assertJsonValidationErrors('transport');
         $post(['type' => 'office'])->assertUnprocessable()->assertJsonValidationErrors('type');
         $post(['type' => 'other', 'lat' => 11, 'lng' => 77])->assertUnprocessable()->assertJsonValidationErrors('lat');
-        $post(['type' => 'field_work'])->assertCreated();
-        $post(['type' => 'showroom', 'transport' => 'Bus'])->assertCreated();
+        // Standalone field_work must never capture staff GPS coordinates (only attendance, customer visits, and test drives).
+        $post(['type' => 'field_work', 'lat' => 11.1, 'lng' => 77])->assertUnprocessable()->assertJsonValidationErrors('lat');
+        $post(['type' => 'field_work', 'km_entered' => 2500.50])->assertCreated();
+        $showroomActivity = $post(['type' => 'showroom', 'transport' => 'Bus'])->assertCreated()->json('data');
+        $this->assertNull($showroomActivity['lat']);
+        $this->assertNull($showroomActivity['lng']);
         $key = (string) Str::uuid();
         $post(['type' => 'test_drive', 'transport' => 'Car', 'lat' => 11.1, 'lng' => 77, 'submission_key' => $key])->assertCreated();
         $post(['type' => 'test_drive', 'transport' => 'Car', 'lat' => 11.1, 'lng' => 77, 'submission_key' => $key])->assertOk();
@@ -142,9 +146,11 @@ class FieldWorkTest extends TestCase
             ->assertJsonPath('data.attendance_blocker', 'You are not assigned to an active showroom. Ask your admin.');
         $this->postJson('/api/v1/attendance', ['lat' => 11.0, 'lng' => 77.0])->assertUnprocessable()->assertJsonValidationErrors('location');
 
-        // Exact boundary: 101 m is refused, 100 m is accepted.
+        // Exact Haversine boundary: 100.3 m (previously rounded to 100) and 101 m are refused; 99.997 m (<= 100 m) is accepted.
         $showroom->update(['active' => true]);
         Auth::forgetGuards();
+        $this->postJson('/api/v1/attendance', ['lat' => 11.0009020, 'lng' => 77.0])->assertUnprocessable()
+            ->assertJsonPath('errors.location.0', 'You are 101 m from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.');
         $this->postJson('/api/v1/attendance', ['lat' => 11.0009083, 'lng' => 77.0])->assertUnprocessable()
             ->assertJsonPath('errors.location.0', 'You are 101 m from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.');
         $this->postJson('/api/v1/attendance', ['lat' => 11.0008993, 'lng' => 77.0])->assertCreated()

@@ -145,7 +145,7 @@ class TargetRules
             && $changes['visit_requires_location'][1] === true
             && ! $this->visitLocationEnabled($startsOn)) {
             throw ValidationException::withMessages([
-                'visit_requires_location' => 'Turn on "Record location on visits and field work" in Distances before requiring a location for visits to count.',
+                'visit_requires_location' => 'Turn on "Record location on visits and test drives" in Distances before requiring a location for visits to count.',
             ]);
         }
 

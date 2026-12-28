@@ -33,9 +33,12 @@ class TravelClaimController extends Controller
         $record = TravelClaim::visibleTo($request->user())->findOrFail($claim);
         $input = $request->validate([
             'decision' => ['required', Rule::in(['accept', 'reject'])],
-            'reason' => ['nullable', 'required_if:decision,reject', 'string', 'max:500'],
-        ], ['reason.required_if' => 'Give a reason for rejecting this claim.']);
-        $decided = $claims->decide($record, $request->user(), $input['decision'] === 'accept', $input['reason'] ?? null);
+            'reason' => ['required', 'string', 'max:500', 'regex:/\S/'],
+        ], [
+            'reason.required' => 'Give a reason for your decision.',
+            'reason.regex' => 'Give a reason for your decision.',
+        ]);
+        $decided = $claims->decide($record, $request->user(), $input['decision'] === 'accept', $input['reason']);
 
         return back()->with('success', 'Travel claim '.$decided->status.'.');
     }

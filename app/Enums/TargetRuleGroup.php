@@ -11,6 +11,7 @@ enum TargetRuleGroup: string
     case DailyTargets = 'daily-targets';
     case SaleEvent = 'sale-event';
     case Visits = 'visits';
+    case StandClassification = 'stand-classification';
     case Reporting = 'reporting';
     case Travel = 'travel';
     case Distances = 'distances';
@@ -24,6 +25,7 @@ enum TargetRuleGroup: string
             self::DailyTargets => 'Daily targets',
             self::SaleEvent => 'What counts as a sale',
             self::Visits => 'Repeat visits',
+            self::StandClassification => 'Stand classification',
             self::Reporting => 'Dashboard and reports',
             self::Travel => 'Kilometres and travel claims',
             self::Distances => 'Distances',
@@ -39,7 +41,8 @@ enum TargetRuleGroup: string
             self::DailyTargets => 'Allocation and visits have separate daily targets.',
             self::SaleEvent => 'A sale counts in the month the booking or retail happened.',
             self::Visits => 'Decides how repeat visits to the same customer count towards the daily target.',
-            self::Reporting => 'Review the Hot and Weak stand limits when you change the count basis.',
+            self::StandClassification => 'Review the Hot and Weak stand limits when you change the count basis. Starts on the first of a month.',
+            self::Reporting => 'Choose which Field Coverage Status figures appear on dashboards and reports.',
             self::Travel => 'Travel claims open once a rate per kilometre is saved. A claim keeps the rate from the trip date.',
             self::Distances => 'Used by showroom attendance and the mobile "Near me" filter.',
             self::FollowUps => 'A customer who asks for a call gets one task with their salesperson.',
@@ -85,13 +88,15 @@ enum TargetRuleGroup: string
                     'options' => ['monthly' => 'Once a month', 'daily' => 'Once a day', 'every' => 'Every visit']],
                 'visit_requires_location' => ['label' => 'A visit needs a recorded location to count', 'type' => 'boolean', 'blank' => 'No'],
             ],
+            self::StandClassification => [
+                'stand_count_basis' => ['label' => 'Categorise stands by', 'type' => 'choice', 'blank' => 'Auto count',
+                    'options' => ['autos' => 'Auto count', 'customers' => 'Customer count']],
+            ],
             self::Reporting => [
                 'coverage_figures' => ['label' => 'Field coverage figures to show', 'type' => 'choices', 'blank' => 'All figures',
                     'options' => ['allocated' => 'Allocated this month', 'allocated_today' => 'Allocated for the day',
                         'visited_today' => 'Visited today', 'still_to_visit' => 'Still to visit',
                         'covered' => 'Customers covered this month', 'sales' => 'Sales this month']],
-                'stand_count_basis' => ['label' => 'Categorise stands by', 'type' => 'choice', 'blank' => 'Auto count',
-                    'options' => ['autos' => 'Auto count', 'customers' => 'Customer count']],
             ],
             self::Travel => [
                 'km_method' => ['label' => 'Kilometre method', 'type' => 'choice', 'blank' => 'Off',
@@ -116,7 +121,7 @@ enum TargetRuleGroup: string
                     'help' => 'Entered in metres (e.g. 100–150 m; phone GPS normally has 15–30 m drift).',
                 ],
                 'near_me_radius_km' => ['label' => '"Near me" distance (km)', 'type' => 'decimal', 'blank' => 'Distance filter off'],
-                'visit_gps_enabled' => ['label' => 'Record location on visits and field work', 'type' => 'boolean', 'blank' => 'Off'],
+                'visit_gps_enabled' => ['label' => 'Record location on visits and test drives', 'type' => 'boolean', 'blank' => 'Off'],
             ],
             self::FollowUps => [
                 'follow_up_due_minutes' => ['label' => 'Follow up within (minutes)', 'type' => 'integer', 'blank' => 'By the end of the day'],

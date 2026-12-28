@@ -341,6 +341,7 @@ class FollowUpTask {
     required this.status,
     required this.escalated,
     required this.canEscalate,
+    this.requiresOutcome = false,
     this.leadName,
     this.dueAt,
     this.remarks,
@@ -354,6 +355,11 @@ class FollowUpTask {
     canEscalate:
         json['can_escalate'] as bool? ??
         (json['manager_id'] != null && json['escalated_at'] == null),
+    requiresOutcome:
+        json['requires_outcome'] == true ||
+        (json['automation_key'] as String? ?? '').startsWith(
+          'customer_request:',
+        ),
     leadName: (json['lead'] as Map?)?['name'] as String?,
     dueAt: DateTime.tryParse(json['due_at'] as String? ?? ''),
     remarks: json['remarks'] as String?,
@@ -364,6 +370,7 @@ class FollowUpTask {
   final String status;
   final bool escalated;
   final bool canEscalate;
+  final bool requiresOutcome;
   final String? leadName;
   final DateTime? dueAt;
   final String? remarks;
@@ -701,24 +708,34 @@ class WorkActivityRecord {
     this.lng,
     this.notes,
     this.claim,
+    this.claimVehicleTypes,
+    this.claimRequiredProof,
+    this.claimRatePerKm,
   });
 
-  factory WorkActivityRecord.fromJson(Map<String, dynamic> json) =>
-      WorkActivityRecord(
-        id: (json['id'] as num).toInt(),
-        typeLabel: json['type_label'] as String,
-        happenedAtIst: json['happened_at_ist'] as String? ?? '',
-        canClaim: json['can_claim'] == true,
-        transport: json['transport'] as String?,
-        customerName: (json['customer'] as Map?)?['name'] as String?,
-        kilometres: (json['kilometres'] as num?)?.toDouble(),
-        lat: (json['lat'] as num?)?.toDouble(),
-        lng: (json['lng'] as num?)?.toDouble(),
-        notes: json['notes'] as String?,
-        claim: json['claim'] == null
-            ? null
-            : TravelClaimRecord.fromJson(json['claim'] as Map<String, dynamic>),
-      );
+  factory WorkActivityRecord.fromJson(Map<String, dynamic> json) {
+    final policy = json['claim_policy'] as Map?;
+    return WorkActivityRecord(
+      id: (json['id'] as num).toInt(),
+      typeLabel: json['type_label'] as String,
+      happenedAtIst: json['happened_at_ist'] as String? ?? '',
+      canClaim: json['can_claim'] == true,
+      transport: json['transport'] as String?,
+      customerName: (json['customer'] as Map?)?['name'] as String?,
+      kilometres: (json['kilometres'] as num?)?.toDouble(),
+      lat: (json['lat'] as num?)?.toDouble(),
+      lng: (json['lng'] as num?)?.toDouble(),
+      notes: json['notes'] as String?,
+      claim: json['claim'] == null
+          ? null
+          : TravelClaimRecord.fromJson(json['claim'] as Map<String, dynamic>),
+      claimVehicleTypes: (policy?['vehicle_types'] as List<dynamic>?)
+          ?.cast<String>(),
+      claimRequiredProof: (policy?['required_proof'] as List<dynamic>?)
+          ?.cast<String>(),
+      claimRatePerKm: policy?['rate_per_km']?.toString(),
+    );
+  }
 
   final int id;
   final String typeLabel;
@@ -731,6 +748,9 @@ class WorkActivityRecord {
   final double? lng;
   final String? notes;
   final TravelClaimRecord? claim;
+  final List<String>? claimVehicleTypes;
+  final List<String>? claimRequiredProof;
+  final String? claimRatePerKm;
 }
 
 class ProofFile {

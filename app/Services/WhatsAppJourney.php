@@ -41,17 +41,24 @@ class WhatsAppJourney
         }
     }
 
-    /** Sent once, after the last automated message of a QR enquiry. */
+    /** Sent once, after the last automated message of a QR enquiry succeeds. */
     public function sendClosingMessage(Lead $lead): void
     {
         DB::transaction(function () use ($lead): void {
             $locked = Lead::lockForUpdate()->find($lead->id);
             if ($locked === null || ! in_array($locked->source, ['qr', 'general_qr'], true)
                 || ! app(ChatbotFlowService::class)->whatsappEnabled()
-                || ! $this->isFinished($locked) || self::closingText($locked->language) === null
-                || $locked->messageLogs()->where('direction', 'out')->where('status', 'queued')
-                    ->where('payload_redacted->logical_template', TemplateRegistry::DECLINE_THANKS)->exists()) {
+                || ! $this->isFinished($locked) || self::closingText($locked->language) === null) {
                 return;
+            }
+            // When the customer declined, the preceding referral/decline thank-you must have succeeded before closing.
+            if ($this->declinedAny($locked)) {
+                $sentDeclineThanks = $this->attempts($locked, TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL)
+                    ->whereIn('status', ['sent', 'delivered', 'read'])
+                    ->exists();
+                if (! $sentDeclineThanks) {
+                    return;
+                }
             }
             $this->outbound->queueCustomerSession($locked, 'journey_closing', 'journey_closing:'.($this->activeRenewal($locked)?->id ?? 0));
         }, 3);

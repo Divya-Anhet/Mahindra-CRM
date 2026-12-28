@@ -43,6 +43,11 @@ class FollowUpTask extends Model
         return $this->belongsTo(User::class, 'manager_id');
     }
 
+    public function isCustomerRequest(): bool
+    {
+        return is_string($this->automation_key) && str_starts_with($this->automation_key, 'customer_request:');
+    }
+
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereIn('status', ['pending', 'delayed']);

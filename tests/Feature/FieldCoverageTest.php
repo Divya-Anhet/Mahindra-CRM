@@ -405,7 +405,11 @@ class FieldCoverageTest extends TestCase
         $this->authenticate($this->seller);
         $this->getJson('/api/v1/stands?category=hot')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.category', 'hot');
 
-        $this->rule(TargetRuleGroup::Reporting, ['stand_count_basis' => 'customers']);
+        // Counting rule changes start on the first of next month, leaving the current month on auto count.
+        $this->rule(TargetRuleGroup::StandClassification, ['stand_count_basis' => 'customers'], '2027-01');
+        $this->getJson('/api/v1/stands?category=hot')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.category', 'hot');
+
+        $this->travelTo(CarbonImmutable::parse('2027-01-01 00:05', 'Asia/Kolkata'));
         $this->getJson('/api/v1/stands?category=hot')->assertOk()->assertJsonCount(0, 'data');
         $this->getJson('/api/v1/stands?category=weak')->assertOk()->assertJsonPath('data.0.category', 'weak')->assertJsonPath('data.0.customer_count', 1);
         $this->customer(2, ['stand_id' => $stand->id]);
@@ -413,6 +417,68 @@ class FieldCoverageTest extends TestCase
         $this->getJson("/api/v1/stands/{$stand->id}")->assertOk()->assertJsonPath('data.category', 'hot');
         $this->actingAs($this->admin, 'web')->get('/admin/stands')->assertOk()->assertSee('Customers');
         $this->get('/admin/settings/stand-thresholds')->assertOk()->assertSee('customer count');
+    }
+
+    public function test_historical_monthly_allocation_excludes_future_allocations_and_preserves_past_ownership(): void
+    {
+        $second = $this->staff(StaffRole::Salesperson, '+919000000003');
+        $early = $this->customer(1);
+        $future = $this->customer(2);
+        $crossMonth = $this->customer(3);
+
+        // Dec 5: allocate $early and $crossMonth to seller 1.
+        $this->travelTo(CarbonImmutable::parse('2026-12-05 10:00', 'Asia/Kolkata'));
+        app(CustomerAllocations::class)->allocate([$early->id, $crossMonth->id], $this->seller, CarbonImmutable::parse('2026-12-05', 'Asia/Kolkata'), $this->admin);
+
+        // Dec 15: move $early from seller 1 to seller 2.
+        $this->travelTo(CarbonImmutable::parse('2026-12-15 11:00', 'Asia/Kolkata'));
+        app(CustomerAllocations::class)->allocate([$early->id], $second, CarbonImmutable::parse('2026-12-15', 'Asia/Kolkata'), $this->admin);
+
+        // Dec 20: allocate $future to seller 1.
+        $this->travelTo(CarbonImmutable::parse('2026-12-20 11:00', 'Asia/Kolkata'));
+        app(CustomerAllocations::class)->allocate([$future->id], $this->seller, CarbonImmutable::parse('2026-12-20', 'Asia/Kolkata'), $this->admin);
+
+        // Jan 5: move $crossMonth from seller 1 to seller 2.
+        $this->travelTo(CarbonImmutable::parse('2027-01-05 10:00', 'Asia/Kolkata'));
+        app(CustomerAllocations::class)->allocate([$crossMonth->id], $second, CarbonImmutable::parse('2027-01-05', 'Asia/Kolkata'), $this->admin);
+
+        $coverage = app(FieldCoverage::class);
+        $allocatedFor = function (User $person, string $date) use ($coverage): int {
+            $figures = $coverage->for(collect([$person]), CarbonImmutable::parse($date, 'Asia/Kolkata'))[$person->id];
+
+            return collect($figures)->firstWhere('key', 'allocated')['value'];
+        };
+
+        // Reviewing Dec 10 excludes the Dec 20 future allocation and keeps $early under seller 1 (before Dec 15 move).
+        $this->assertSame(2, $allocatedFor($this->seller, '2026-12-10'));
+        $this->assertSame(0, $allocatedFor($second, '2026-12-10'));
+
+        // Reviewing Dec 15 reflects the same-month move of $early to seller 2 while still excluding Dec 20.
+        $this->assertSame(1, $allocatedFor($this->seller, '2026-12-15'));
+        $this->assertSame(1, $allocatedFor($second, '2026-12-15'));
+
+        // Reviewing Dec 31 includes Dec 20 and preserves $crossMonth under seller 1 despite the Jan 5 move.
+        $this->assertSame(2, $allocatedFor($this->seller, '2026-12-31'));
+        $this->assertSame(1, $allocatedFor($second, '2026-12-31'));
+
+        // Reviewing Jan 5 counts only Jan allocations.
+        $this->assertSame(0, $allocatedFor($this->seller, '2027-01-05'));
+        $this->assertSame(1, $allocatedFor($second, '2027-01-05'));
+    }
+
+    public function test_historical_field_coverage_preserves_visibility_configured_on_that_date(): void
+    {
+        // Dec 23 had default blank (all figures); on Dec 24 admin restricts visibility to visited_today only.
+        $this->rule(TargetRuleGroup::Reporting, ['coverage_figures' => ['visited_today']]);
+
+        $coverage = app(FieldCoverage::class);
+        $dec23Keys = collect($coverage->for(collect([$this->seller]), CarbonImmutable::parse('2026-12-23', 'Asia/Kolkata'))[$this->seller->id])
+            ->pluck('key')->all();
+        $dec24Keys = collect($coverage->for(collect([$this->seller]), CarbonImmutable::parse('2026-12-24', 'Asia/Kolkata'))[$this->seller->id])
+            ->pluck('key')->all();
+
+        $this->assertSame(['allocated', 'allocated_today', 'visited_today', 'still_to_visit', 'covered', 'bookings', 'retails'], $dec23Keys);
+        $this->assertSame(['visited_today'], $dec24Keys);
     }
 
     /** @return array{value: int, target: int|null} */
