@@ -29,6 +29,7 @@ use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
 use App\Http\Controllers\Master\TravelClaimController;
 use App\Http\Controllers\Master\VehicleModelController;
+use App\Http\Controllers\Master\WhatsAppTemplateController;
 use App\Http\Controllers\PublicAssistanceController;
 use App\Http\Controllers\PublicQrLeadController;
 use App\Http\Controllers\PublicReferralController;
@@ -80,7 +81,14 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
-        Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
+        Route::get('settings/message-templates', [WhatsAppTemplateController::class, 'index'])->name('settings.message-templates');
+        Route::post('settings/message-templates/sync', [WhatsAppTemplateController::class, 'sync'])->name('settings.message-templates.sync');
+        Route::post('settings/message-templates', [WhatsAppTemplateController::class, 'store'])->name('settings.message-templates.store');
+        Route::post('settings/message-templates/assign', [WhatsAppTemplateController::class, 'assign'])->name('settings.message-templates.assign');
+        Route::patch('settings/message-templates/{templateId}', [WhatsAppTemplateController::class, 'update'])
+            ->where('templateId', '[A-Za-z0-9_-]+')->name('settings.message-templates.update');
+        Route::delete('settings/message-templates/{templateId}', [WhatsAppTemplateController::class, 'destroy'])
+            ->where('templateId', '[A-Za-z0-9_-]+')->name('settings.message-templates.destroy');
         Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
         Route::post('customers/allocate', [CustomerController::class, 'allocate'])->name('customers.allocate');
         Route::patch('customers/{customer}', [CustomerController::class, 'update'])->whereNumber('customer')->name('customers.update');
