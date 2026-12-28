@@ -23,16 +23,18 @@ class TargetRuleRequest extends FormRequest
     public function rules(): array
     {
         $group = $this->group();
-        $nextMonth = CarbonImmutable::today((string) config('udo.display_timezone', 'Asia/Kolkata'))
-            ->startOfMonth()
-            ->addMonth()
-            ->format('Y-m');
+        $today = CarbonImmutable::today((string) config('udo.display_timezone', 'Asia/Kolkata'));
+        $nextMonth = $today->startOfMonth()->addMonth()->format('Y-m');
+
+        $startsOnRule = match (true) {
+            $group->startsMonthly() => ['bail', 'required', 'date_format:Y-m', 'after_or_equal:'.$nextMonth],
+            $group->startsOnDate() => ['bail', 'required', 'date_format:Y-m-d', 'after_or_equal:'.$today->toDateString()],
+            default => ['prohibited'],
+        };
 
         return [
             ...$group->rules(),
-            'starts_on' => $group->startsMonthly()
-                ? ['bail', 'required', 'date_format:Y-m', 'after_or_equal:'.$nextMonth]
-                : ['prohibited'],
+            'starts_on' => $startsOnRule,
             'salesperson_id' => $group->allowsOverrides()
                 ? ['nullable', 'integer', Rule::exists('users', 'id')->where('role', StaffRole::Salesperson->value)]
                 : ['prohibited'],
@@ -42,7 +44,9 @@ class TargetRuleRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'starts_on.after_or_equal' => 'Monthly rules can start from next month onwards so a month in progress never changes.',
+            'starts_on.after_or_equal' => $this->group()->startsMonthly()
+                ? 'Monthly rules can start from next month onwards so a month in progress never changes.'
+                : 'Start date must be today or a future date so past trip rules stay unchanged.',
             'required_with' => 'Choose :attribute before saving a rate per kilometre.',
             'salesperson_id.prohibited' => 'This rule applies to everyone.',
         ];
@@ -51,7 +55,7 @@ class TargetRuleRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'starts_on' => 'start month',
+            'starts_on' => $this->group()->startsMonthly() ? 'start month' : 'start date',
             'salesperson_id' => 'salesperson',
             ...array_map(fn (array $field): string => mb_strtolower($field['label']), $this->group()->fields()),
         ];
@@ -66,9 +70,11 @@ class TargetRuleRequest extends FormRequest
     {
         $timezone = (string) config('udo.display_timezone', 'Asia/Kolkata');
 
-        return $this->group()->startsMonthly()
-            ? CarbonImmutable::createFromFormat('!Y-m', $this->validated('starts_on'), $timezone)
-            : CarbonImmutable::today($timezone);
+        return match (true) {
+            $this->group()->startsMonthly() => CarbonImmutable::createFromFormat('!Y-m', $this->validated('starts_on'), $timezone),
+            $this->group()->startsOnDate() => CarbonImmutable::createFromFormat('!Y-m-d', $this->validated('starts_on'), $timezone),
+            default => CarbonImmutable::today($timezone),
+        };
     }
 
     public function salesperson(): ?User

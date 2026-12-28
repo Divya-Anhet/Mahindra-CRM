@@ -56,7 +56,7 @@ These requirements come from the final version 1.0 document of 24 December 2026,
 
 Choices and operational controls requiring dealership confirmation:
 
-- Every monthly rule change—including first-time configuration—starts on the 1st of a following month in `Asia/Kolkata`, so a month already in progress never changes. Reporting choices, distances (including the admin-controlled `visit_gps_enabled` toggle, off by default) and the follow-up due time apply immediately.
+- Every monthly target/limit/counting rule change—including first-time configuration—starts on the 1st of a following month in `Asia/Kolkata`, so a month already in progress never changes. Per explicit user confirmation (28 Dec 2026), **Kilometres and travel claims** (`TargetRuleGroup::Travel`) supports a custom start date (`type="date"`, defaulting to today for immediate activation or any future date, while rejecting past dates so historical trips keep their trip-date rate). Reporting choices, distances (including the admin-controlled `visit_gps_enabled` toggle, off by default) and the follow-up due time apply immediately.
 - Individual overrides apply to the three individual-target groups (`Allocation`, `MonthlySales`, `DailyTargets`); org-wide counting, reporting, travel and distance rules apply to everyone.
 - Follow-up requests use `follow_up_due_minutes` in Targets & rules (defaulting to end of day IST when blank) and fall back to the active backup sales assignee (`website_sales_assignee_id`) if a lead/customer has no active salesperson.
 - A booking counts once, on the date the lead was first marked Booked; historical bookings and retails stay with the salesperson responsible at the time (`HistoricalSalesAttribution`, `udo:audit-sales-attribution`).

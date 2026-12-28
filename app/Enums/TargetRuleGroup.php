@@ -52,7 +52,13 @@ enum TargetRuleGroup: string
     /** Limits, targets and counting rules start on the first of a month. */
     public function startsMonthly(): bool
     {
-        return ! in_array($this, [self::Reporting, self::Distances, self::FollowUps], true);
+        return ! in_array($this, [self::Reporting, self::Travel, self::Distances, self::FollowUps], true);
+    }
+
+    /** Travel rules can start immediately (today) or on any chosen future date. */
+    public function startsOnDate(): bool
+    {
+        return $this === self::Travel;
     }
 
     public function allowsOverrides(): bool

@@ -131,18 +131,48 @@ class TargetRulesTest extends TestCase
         $this->getJson(self::URL)->assertForbidden();
     }
 
-    public function test_travel_claims_need_complete_rules_and_distances_apply_immediately(): void
+    public function test_travel_claims_support_today_or_future_start_dates_and_distances_apply_immediately(): void
     {
         $this->authenticate($this->staff());
-        $this->patchJson(self::URL.'/travel', ['claim_rate_per_km' => '3.5', 'starts_on' => '2027-01'])
+        $this->getJson(self::URL)->assertOk()
+            ->assertJsonPath('data.groups.travel.earliest_start', '2026-12-24');
+
+        // Past dates and month-only strings are rejected so historical trip rates stay unchanged.
+        $this->patchJson(self::URL.'/travel', [
+            'claim_rate_per_km' => '3.5', 'km_method' => 'entered', 'claim_work_types' => ['field_work'],
+            'claim_vehicle_types' => 'Two-wheeler', 'claim_approver' => 'manager', 'starts_on' => '2026-12-23',
+        ])->assertUnprocessable()->assertJsonValidationErrors('starts_on');
+
+        $this->patchJson(self::URL.'/travel', [
+            'claim_rate_per_km' => '3.5', 'km_method' => 'entered', 'claim_work_types' => ['field_work'],
+            'claim_vehicle_types' => 'Two-wheeler', 'claim_approver' => 'manager', 'starts_on' => '2027-01',
+        ])->assertUnprocessable()->assertJsonValidationErrors('starts_on');
+
+        // Incomplete travel rules are still rejected.
+        $this->patchJson(self::URL.'/travel', ['claim_rate_per_km' => '3.5', 'starts_on' => '2026-12-24'])
             ->assertUnprocessable()->assertJsonValidationErrors(['km_method', 'claim_work_types', 'claim_vehicle_types', 'claim_approver']);
+
+        // Starting today (2026-12-24) applies immediately.
         $this->patchJson(self::URL.'/travel', [
             'claim_rate_per_km' => '3.5', 'km_method' => 'entered', 'claim_work_types' => ['test_drive', 'field_work'],
-            'claim_vehicle_types' => 'Two-wheeler, Car', 'claim_approver' => 'manager', 'starts_on' => '2027-01',
+            'claim_vehicle_types' => 'Two-wheeler, Car', 'claim_approver' => 'manager', 'starts_on' => '2026-12-24',
         ])->assertOk()
-            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.scheduled.0', ['starts_on' => '2027-01-01', 'value' => '3.50'])
-            ->assertJsonPath('data.groups.travel.values.claim_work_types.scheduled.0', ['starts_on' => '2027-01-01', 'value' => ['field_work', 'test_drive']])
-            ->assertJsonPath('data.groups.travel.values.claim_vehicle_types.scheduled.0', ['starts_on' => '2027-01-01', 'value' => ['Two-wheeler', 'Car']]);
+            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.value', '3.50')
+            ->assertJsonPath('data.groups.travel.values.claim_work_types.value', ['field_work', 'test_drive'])
+            ->assertJsonPath('data.groups.travel.values.claim_vehicle_types.value', ['Two-wheeler', 'Car']);
+
+        // Scheduling a custom future date preserves today's active rate and takes effect on that exact date.
+        $this->patchJson(self::URL.'/travel', [
+            'claim_rate_per_km' => '4.25', 'km_method' => 'entered', 'claim_work_types' => ['test_drive', 'field_work'],
+            'claim_vehicle_types' => 'Two-wheeler, Car', 'claim_approver' => 'manager', 'starts_on' => '2027-01-15',
+        ])->assertOk()
+            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.value', '3.50')
+            ->assertJsonPath('data.groups.travel.values.claim_rate_per_km.scheduled.0', ['starts_on' => '2027-01-15', 'value' => '4.25']);
+
+        $rules = app(TargetRules::class);
+        $this->assertSame('3.50', $rules->value('claim_rate_per_km', on: CarbonImmutable::parse('2027-01-14', 'Asia/Kolkata')));
+        $this->assertSame('4.25', $rules->value('claim_rate_per_km', on: CarbonImmutable::parse('2027-01-15', 'Asia/Kolkata')));
+        $this->assertNull($rules->value('claim_rate_per_km', on: CarbonImmutable::parse('2026-12-23', 'Asia/Kolkata')));
 
         foreach ([150, 200] as $metres) {
             $this->patchJson(self::URL.'/distances', ['attendance_radius_metres' => $metres])->assertOk()
@@ -198,6 +228,19 @@ class TargetRulesTest extends TestCase
         $this->from($page)->followingRedirects()
             ->patch("$page/daily-targets", ['group' => 'daily-targets', 'daily_visit_target' => 0, 'starts_on' => '2027-01'])
             ->assertOk()->assertSee('daily_visit_target-error')->assertSee('Review the highlighted fields.');
+
+        $this->get($page)->assertOk()
+            ->assertSee('id="travel-starts-on" name="starts_on" type="date"', false);
+        $this->from($page)->patch("$page/travel", [
+            'group' => 'travel',
+            'km_method' => 'entered',
+            'claim_rate_per_km' => '6.00',
+            'claim_work_types' => ['field_work'],
+            'claim_vehicle_types' => 'Two-wheeler',
+            'claim_approver' => 'admin',
+            'starts_on' => '2026-12-24',
+        ])->assertRedirect($page)->assertSessionHasNoErrors();
+        $this->assertSame('6.00', app(TargetRules::class)->value('claim_rate_per_km'));
     }
 
     private function staff(StaffRole $role = StaffRole::Admin, string $mobile = '+919000000001'): User
