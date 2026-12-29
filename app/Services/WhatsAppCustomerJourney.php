@@ -235,6 +235,10 @@ class WhatsAppCustomerJourney
             $this->notifications->feedbackAlert($lead, $drive);
         }
 
+        if ($hasRating) {
+            app(WhatsAppJourney::class)->queueFeedbackClosing($lead, $drive);
+        }
+
         return 'test_drive_feedback_recorded';
     }
 

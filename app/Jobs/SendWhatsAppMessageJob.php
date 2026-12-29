@@ -144,6 +144,11 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $blockedReason = $customerSession
             ? $outbound->customerReplyBlockReason($lead)
             : $outbound->canSendToLead($lead);
+        $sessionConsentId = data_get($log->payload_redacted, 'consent_id');
+        if ($customerSession && $blockedReason === null && $sessionConsentId !== null
+            && (int) $lead->consents()->whereNull('withdrawn_at')->max('id') !== (int) $sessionConsentId) {
+            $blockedReason = 'consent_withdrawn';
+        }
         $recipientHash = data_get($log->payload_redacted, 'recipient_hash');
         if ($customerSession && $blockedReason === null && $recipientHash !== null
             && $recipientHash !== MobileNumber::hashForSuppression($lead->wa_number)) {
@@ -459,7 +464,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $this->recordFailure($log);
     }
 
-    /** The thank-you after a "no" or the final finance question is the last automated message, so the closing message follows it only once sent. */
+    /** A referral sent after the final answer can complete the enquiry. */
     private function closeJourney(MessageLog $log): void
     {
         $log->refresh();
@@ -468,10 +473,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         }
 
         $logical = data_get($log->payload_redacted, 'logical_template');
-        $isDeclineThanks = $logical === TemplateRegistry::DECLINE_THANKS;
-        $isSentFinalQuestion = in_array($logical, [TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question'], true);
-
-        if ($isDeclineThanks || $isSentFinalQuestion) {
+        if (in_array($logical, [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL], true)) {
             app(WhatsAppJourney::class)->sendClosingMessage($log->lead);
         }
     }

@@ -43,7 +43,7 @@ class WhatsAppJourney
         }
     }
 
-    /** Sent once, after the last automated message of a QR enquiry succeeds. */
+    /** Sent once the QR enquiry is complete and any required referral has been sent. */
     public function sendClosingMessage(Lead $lead): void
     {
         DB::transaction(function () use ($lead): void {
@@ -66,6 +66,22 @@ class WhatsAppJourney
         }, 3);
     }
 
+    public function queueFeedbackClosing(Lead $lead, TestDrive $drive): void
+    {
+        if (! in_array($lead->source, ['qr', 'general_qr'], true)
+            || ! app(ChatbotFlowService::class)->whatsappEnabled()
+            || self::closingText($lead->language) === null) {
+            return;
+        }
+
+        $consentId = $lead->consents()->whereNull('withdrawn_at')->max('id');
+        if ($consentId !== null) {
+            $this->outbound->queueCustomerSession(
+                $lead, 'journey_closing', "feedback_closing:{$consentId}:{$drive->id}", consentId: $consentId,
+            );
+        }
+    }
+
     /** Tamil uses the built-in Tamil closing message unless an admin saves custom wording in settings. */
     public static function closingText(?string $language): ?string
     {
@@ -79,23 +95,25 @@ class WhatsAppJourney
     public function closingMessageSent(Lead $lead): bool
     {
         $key = 'journey_closing:'.($this->activeRenewal($lead)?->id ?? 0);
+        $consentId = $lead->consents()->whereNull('withdrawn_at')->max('id');
 
-        return $lead->messageLogs()->where('direction', 'out')->where('transition_key', $key)
+        return $lead->messageLogs()->where('direction', 'out')->where('template_name', 'journey_closing')
+            ->where(fn ($logs) => $logs->where('transition_key', $key)
+                ->when($consentId !== null, fn ($logs) => $logs->orWhere('transition_key', 'like', "feedback_closing:{$consentId}:%")))
             ->whereIn('status', ['sent', 'delivered', 'read'])->exists();
     }
 
     private function isFinished(Lead $lead): bool
     {
-        if ($this->decision($lead, 'finance_assistance') !== null
-            || $this->decision($lead, 'purchase_interest') === false
-            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false)) {
-            return true;
+        if ($this->decision($lead, 'test_drive_response') === true
+            || in_array($lead->status, [LeadStatus::TestDriveRequested, LeadStatus::TestDriveScheduled, LeadStatus::TestDriveCompleted, LeadStatus::NoShow], true)) {
+            return false;
         }
 
-        $financePrompt = $this->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question');
-
-        return $financePrompt !== null
-            && in_array($financePrompt->status, ['sent', 'delivered', 'read'], true);
+        // In the documented journey a declined test drive can still be followed by a finance question.
+        return $this->decision($lead, 'finance_assistance') !== null
+            || $this->decision($lead, 'purchase_interest') === false
+            || (! config('udo.whatsapp_documented_journey') && $this->decision($lead, 'test_drive_response') === false);
     }
 
     public function createFollowUp(Lead $lead, string $purpose): WhatsAppFollowUpTask
@@ -242,8 +260,7 @@ class WhatsAppJourney
     private function offerReferral(Lead $lead): void
     {
         $purposes = [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL];
-        if ($lead->messageLogs()->where('direction', 'out')->whereIn('payload_redacted->logical_template', $purposes)
-            ->blocksRedispatch()->exists()) {
+        if ($this->attempts($lead, ...$purposes)->blocksRedispatch()->exists()) {
             return;
         }
 
@@ -449,7 +466,10 @@ class WhatsAppJourney
             return 'ignored';
         }
 
-        return $this->recordFeedback($lead, $drive, (int) $reply[1], isset($reply[2]) ? trim($reply[2]) : null, $receivedAt, $providerMessageId);
+        $result = $this->recordFeedback($lead, $drive, (int) $reply[1], isset($reply[2]) ? trim($reply[2]) : null, $receivedAt, $providerMessageId);
+        $this->queueFeedbackClosing($lead, $drive);
+
+        return $result;
     }
 
     public function feedbackSelection(Lead $lead, string $type, array $payload, ?CarbonImmutable $receivedAt, ?string $replyTo, string $providerMessageId): ?string
@@ -476,6 +496,7 @@ class WhatsAppJourney
 
         $result = $this->recordFeedback($lead, $drive, (int) $selection[2], null, $receivedAt, $providerMessageId);
         $this->outbound->queueFeedbackSession($lead, $drive, TemplateRegistry::TEST_DRIVE_FEEDBACK_THANKS);
+        $this->queueFeedbackClosing($lead, $drive);
 
         return $result;
     }
@@ -516,6 +537,8 @@ class WhatsAppJourney
         if (app(TestDriveFeedback::class)->isNegative($comment)) {
             $this->notifications->lowTestDriveRating($lead, $drive, false);
         }
+
+        $this->queueFeedbackClosing($lead, $drive);
 
         return 'test_drive_feedback_comment_recorded';
     }

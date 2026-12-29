@@ -478,7 +478,7 @@ class WhatsAppAndTestDriveTest extends TestCase
     #[TestWith(['hi', false])]
     public function test_attended_drive_feedback_uses_a_localized_rating_list_and_optional_comment(string $locale, bool $openWindow): void
     {
-        config(['udo.whatsapp_documented_journey' => true, 'udo.whatsapp_feedback_alert_below' => 3]);
+        config(['udo.whatsapp_documented_journey' => true, 'udo.whatsapp_feedback_alert_below' => 3, 'udo.chatbot.enabled' => true]);
         $admin = $this->staff(StaffRole::Admin, '+919333333301');
         $seller = $this->staff(StaffRole::Salesperson, '+919333333302');
         $stand = AutoStand::create(['name' => 'Town Hall', 'locality' => 'Central', 'auto_count' => 18, 'active' => true]);
@@ -530,6 +530,9 @@ class WhatsAppAndTestDriveTest extends TestCase
         $rating = ['type' => 'interactive', 'interactive' => ['list_reply' => ['id' => $rows[1]['id']]]];
         $webhook(['id' => 'wrong-rating-context', 'context' => ['id' => 'other-prompt'], ...$rating]);
         $this->assertNull($drive->fresh()->feedback_rating);
+        $closing = $lead->messageLogs()->where('template_name', 'journey_closing');
+        $this->assertFalse($closing->exists());
+        $webhook(['id' => 'correct-rating-context', 'context' => ['id' => $session->provider_id], ...$rating]);
         $webhook(['id' => 'correct-rating-context', 'context' => ['id' => $session->provider_id], ...$rating]);
         $webhook(['id' => 'already-rated', 'context' => ['id' => $session->provider_id], ...$rating]);
         $this->assertSame(2, $drive->fresh()->feedback_rating);
@@ -544,6 +547,12 @@ class WhatsAppAndTestDriveTest extends TestCase
         $webhook(['id' => 'optional-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Long wait']]);
         $webhook(['id' => 'second-comment', 'type' => 'text', 'context' => ['id' => $thanks->provider_id], 'text' => ['body' => 'Another comment']]);
         $this->assertSame('Long wait', $drive->fresh()->feedback_text);
+        if (($copy = WhatsAppJourney::closingText($locale)) !== null) {
+            $this->assertSame('sent', $closing->sole()->status);
+            $this->assertCount(1, collect($gateway->sent())->where('payload.body', $copy));
+        } else {
+            $this->assertFalse($closing->exists());
+        }
     }
 
     public static function promptReplyTypes(): array
@@ -1307,11 +1316,17 @@ class WhatsAppAndTestDriveTest extends TestCase
         }
         $this->assertSame(LeadStatus::TestDriveScheduled, $lead->fresh()->status);
         $journey->retryOutstandingOffers($lead->fresh());
-        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons', 'text'], array_column($gateway->sent(), 'method'));
+        $this->assertSame($alreadyAnswered ? ['interactive_list', 'template'] : [$offer['method'], 'template', 'reply_buttons'], array_column($gateway->sent(), 'method'));
         $this->assertSame('udo_test_drive_confirmation', $gateway->sent()[1]['payload']['template_name']);
         if (! $alreadyAnswered) {
             $this->assertSame('finance_assistance:yes', $gateway->sent()[2]['payload']['buttons'][0]['id']);
-            $this->assertSame('Thank you for contacting Mahindra. Please type Hi in the text box.', $gateway->sent()[3]['payload']['body']);
+            $this->assertFalse($journey->closingMessageSent($lead));
+            $finance = $journey->latestAttempt($lead, TemplateRegistry::FINANCE_ASSISTANCE);
+            $this->assertSame('finance_assistance_recorded', $handler->handle('drive-finance', $lead->wa_number, 'interactive', [
+                'button_id' => 'finance_assistance:yes', 'reply_to' => $finance->provider_id,
+            ]));
+            $this->assertCount(3, $gateway->sent());
+            $this->assertFalse($journey->closingMessageSent($lead));
         }
     }
 

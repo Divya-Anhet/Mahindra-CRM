@@ -460,6 +460,9 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
             $this->assertStringContainsString('ignored', $worker->getOutput());
             $this->assertSame(1, $drive->fresh()->feedback_rating);
             $this->assertNull($drive->fresh()->customer_rating);
+            $closing = $lead->messageLogs()->where('template_name', 'journey_closing')->sole();
+            $this->assertSame('sent', $closing->status);
+            $this->assertNotNull($closing->provider_id);
             $this->assertDatabaseCount('staff_notifications', 1);
             $this->assertDatabaseHas('staff_notifications', ['user_id' => $admin->id, 'type' => 'low_test_drive_rating', 'test_drive_id' => $drive->id]);
         } finally {
