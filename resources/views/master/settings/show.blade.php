@@ -61,5 +61,9 @@
         <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.targets.show') }}">Open Targets &amp; rules</a></div>
     </section>
 
-    <p class="module-section"><a href="{{ route('admin.settings.message-templates') }}">Message template mapping</a></p>
+    <section class="card narrow module-section" aria-labelledby="message-templates-link-title">
+        <h2 id="message-templates-link-title">Message template mapping</h2>
+        <p class="muted">Create, preview, edit, sync and assign English and Tamil WhatsApp templates with Meta.</p>
+        <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.message-templates') }}">Open Message template mapping</a></div>
+    </section>
 @endsection
