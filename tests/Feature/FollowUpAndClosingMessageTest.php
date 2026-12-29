@@ -215,11 +215,11 @@ class FollowUpAndClosingMessageTest extends TestCase
         $this->assertSame([self::CLOSING], $this->bodies()->all());
     }
 
-    public function test_tamil_customers_get_default_english_or_custom_wording_and_opted_out_or_manual_leads_get_none(): void
+    public function test_tamil_customers_get_default_tamil_or_custom_wording_and_opted_out_or_manual_leads_get_none(): void
     {
         $tamilDefault = $this->lead('+919876500002', 'ta');
         $this->decline($tamilDefault);
-        $this->assertSame(self::CLOSING, $this->bodies()->last());
+        $this->assertSame(WhatsAppJourney::DEFAULT_CLOSING_TEXT_TA, $this->bodies()->last());
 
         $this->actingAs($this->staff(), 'web')->patch('/admin/settings', ['closing_message_ta' => 'சோதனை செய்தி'])->assertSessionHasNoErrors();
         $this->assertSame('சோதனை செய்தி', AppSetting::singleton()->closing_message_ta);

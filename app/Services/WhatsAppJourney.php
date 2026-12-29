@@ -21,7 +21,9 @@ class WhatsAppJourney
 {
     private const RETRYABLE_FEEDBACK_ERRORS = ['130429', '131000', '131016', '131047', 'provider_failed'];
 
-    private const DEFAULT_CLOSING_TEXT = 'Thank you for contacting Mahindra. Please type Hi in the text box.';
+    public const DEFAULT_CLOSING_TEXT = 'Thank you for contacting Mahindra. Please type Hi in the text box.';
+
+    public const DEFAULT_CLOSING_TEXT_TA = 'Mahindra-வைத் தொடர்பு கொண்டதற்கு நன்றி. தயவுசெய்து உரை பெட்டியில் Hi என டைப் செய்யவும்.';
 
     public function __construct(
         private readonly OutboundMessageService $outbound,
@@ -64,12 +66,12 @@ class WhatsAppJourney
         }, 3);
     }
 
-    /** Tamil uses the same closing message as English unless an admin saves custom wording in settings. */
+    /** Tamil uses the built-in Tamil closing message unless an admin saves custom wording in settings. */
     public static function closingText(?string $language): ?string
     {
         return match (UdoLanguage::base($language)) {
             'en' => self::DEFAULT_CLOSING_TEXT,
-            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : self::DEFAULT_CLOSING_TEXT,
+            'ta' => filled($tamil = AppSetting::singleton()->closing_message_ta) ? trim($tamil) : self::DEFAULT_CLOSING_TEXT_TA,
             default => null,
         };
     }
