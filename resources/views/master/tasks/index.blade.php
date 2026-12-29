@@ -10,7 +10,7 @@
         </div>
     </div>
 
-    <div class="kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-block-end: var(--s4);" aria-label="Task summary">
+    <div class="kpi-grid kpi-grid--tasks" aria-label="Task summary">
         <div class="kpi-card kpi-card--amber">
             <span class="kpi-icon"><x-ui.icon name="tune" /></span>
             <div class="kpi-body">
