@@ -62,7 +62,7 @@ class TestDriveFeedback
     {
         $drives = (clone $driveBase)
             ->withFeedback()
-            ->with(['lead:id,name', 'showroom:id,name'])
+            ->with('lead:id,name')
             ->orderByDesc('id')
             ->get();
 

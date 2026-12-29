@@ -186,79 +186,25 @@
             @endif
         </section>
 
-        <section class="card ratings-card" aria-labelledby="ratings-heading">
-            <div class="ratings-card__head">
-                <div>
-                    <h2 id="ratings-heading">Customer Ratings and Feedback</h2>
-                    <p class="muted ratings-card__subtitle">Post-test-drive customer satisfaction and comments</p>
-                </div>
-                @if($ratings['recent']->isNotEmpty() && $ratings['count'])
-                    @php
-                        $avgRounded = (int) round((float) $ratings['average']);
-                        $avgTone = $ratings['average'] >= 4 ? 'high' : ($ratings['average'] >= 3 ? 'mid' : 'low');
-                    @endphp
-                    <div class="ratings-summary ratings-summary--{{ $avgTone }}">
-                        <span class="ratings-stars" aria-hidden="true">
-                            @for($star = 1; $star <= 5; $star++)
-                                <span @class(['ratings-star', 'ratings-star--filled' => $star <= $avgRounded])>&#9733;</span>
-                            @endfor
-                        </span>
-                        <span class="ratings-summary__text">{{ number_format($ratings['average'], 1) }} / 5 from {{ $ratings['count'] }} ratings</span>
-                    </div>
-                @endif
-            </div>
-
+        <section class="card" aria-labelledby="ratings-heading" style="margin-block: var(--s4);">
+            <h2 id="ratings-heading">Customer Ratings and Feedback</h2>
             @if($ratings['recent']->isNotEmpty())
-                <div class="ratings-list" role="list">
+                @if($ratings['count'])
+                    <p>{{ number_format($ratings['average'], 1) }} / 5 from {{ $ratings['count'] }} ratings</p>
+                @endif
+                <ul>
                     @foreach($ratings['recent'] as $item)
-                        @php
-                            $drive = $item['drive'];
-                            $score = $item['rating'];
-                            $tone = $score === null ? 'neutral' : ($score >= 4 ? 'high' : ($score === 3 ? 'mid' : 'low'));
-                            $initial = mb_strtoupper(mb_substr(trim((string) $drive->lead->name), 0, 1)) ?: '?';
-                        @endphp
-                        <article class="rating-item rating-item--{{ $tone }}" role="listitem">
-                            <div class="rating-item__top">
-                                <div class="rating-item__customer">
-                                    <span class="rating-item__avatar" aria-hidden="true">{{ $initial }}</span>
-                                    <div class="rating-item__identity">
-                                        <a class="rating-item__name" href="{{ route('admin.leads.show', $drive->lead) }}">{{ $drive->lead->name }}</a>
-                                        @if($drive->showroom?->name)
-                                            <span class="rating-item__sub muted">{{ $drive->showroom->name }}</span>
-                                        @endif
-                                    </div>
-                                </div>
-                                <div class="rating-item__score rating-item__score--{{ $tone }}">
-                                    @if($score !== null)
-                                        <span class="rating-item__stars" aria-hidden="true">
-                                            @for($star = 1; $star <= 5; $star++)
-                                                <span @class(['ratings-star', 'ratings-star--filled' => $star <= $score])>&#9733;</span>
-                                            @endfor
-                                        </span>
-                                        <span class="rating-item__value">{{ $score }} / 5</span>
-                                    @else
-                                        <span class="rating-item__value">Feedback</span>
-                                    @endif
-                                </div>
-                            </div>
-
+                        @php $drive = $item['drive']; @endphp
+                        <li>
+                            <a href="{{ route('admin.leads.show', $drive->lead) }}">{{ $drive->lead->name }}</a>
+                            · {{ $item['rating'] !== null ? $item['rating'].' / 5' : 'Feedback' }}
                             @if($item['comment'])
-                                <p class="rating-item__comment">&ldquo;{{ $item['comment'] }}&rdquo;</p>
+                                {{ $item['comment'] }}
                             @endif
-
-                            <div class="rating-item__meta">
-                                <span class="rating-item__time">
-                                    <svg class="rating-item__clock" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                                        <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4" />
-                                        <path d="M8 4.6V8l2.3 1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-                                    </svg>
-                                    <span>{{ $item['timestamp_known'] ? \App\Support\DisplayTime::format($item['feedback_at']) : 'Recorded time unavailable' }}@if(! $item['timestamp_known'] && $item['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($item['recorded_at']) }}@endif</span>
-                                </span>
-                                <a class="rating-item__link" href="{{ route('admin.leads.show', $drive->lead) }}">View lead &rarr;</a>
-                            </div>
-                        </article>
+                            · <small>{{ $item['timestamp_known'] ? \App\Support\DisplayTime::format($item['feedback_at']) : 'Recorded time unavailable' }}@if(! $item['timestamp_known'] && $item['recorded_at'] !== null) · Processed {{ \App\Support\DisplayTime::format($item['recorded_at']) }}@endif</small>
+                        </li>
                     @endforeach
-                </div>
+                </ul>
             @else
                 <x-ui.empty-state>No feedback in this period.</x-ui.empty-state>
             @endif
