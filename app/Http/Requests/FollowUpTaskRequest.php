@@ -27,26 +27,11 @@ class FollowUpTaskRequest extends FormRequest
             ];
         }
 
-        $task = $this->route('task');
-        $requiresOutcome = $task instanceof FollowUpTask
-            && $task->isCustomerRequest()
-            && $this->input('status') === 'completed';
-
         return [
             'status' => ['required', Rule::in(FollowUpTask::STATUSES)],
             'due_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
-            'remarks' => $requiresOutcome
-                ? ['required', 'string', 'max:2000', 'regex:/\S/']
-                : ['nullable', 'required_if:status,pending,delayed', 'required_if:escalate,1', 'string', 'max:2000'],
+            'remarks' => ['nullable', 'required_if:status,pending,delayed', 'required_if:escalate,1', 'string', 'max:2000'],
             'escalate' => ['sometimes', 'boolean'],
-        ];
-    }
-
-    public function messages(): array
-    {
-        return [
-            'remarks.required' => 'Record the follow-up outcome before closing this task.',
-            'remarks.regex' => 'Record the follow-up outcome before closing this task.',
         ];
     }
 }

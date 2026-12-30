@@ -255,15 +255,19 @@ class LeadCaptureService
                 ...$lead->only(['source', 'stand_id', 'salesperson_id', 'exchange_follow_up']),
                 ...($source === 'website' ? ['phone_contact_requested' => true] : []),
             ], action: 'lead.captured');
-            app(OperationsNotifications::class)->leadCaptured($lead);
             if (in_array($source, ['website', 'whatsapp'], true)) {
-                app(FollowUpTasks::class)->requestFromCustomer($lead);
+                $task = app(FollowUpTasks::class)->requestFromCustomer($lead);
+                if ($task === null) {
+                    throw new ConflictHttpException('A sales callback could not be arranged.');
+                }
             } else {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::NewLead);
             }
             if ($lead->exchange_follow_up) {
                 app(FollowUpTasks::class)->assignForEvent($lead, FollowUpTrigger::Exchange);
             }
+
+            app(OperationsNotifications::class)->leadCaptured($lead);
 
             return $lead;
         };

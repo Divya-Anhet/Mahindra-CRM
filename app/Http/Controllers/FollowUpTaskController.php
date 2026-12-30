@@ -80,8 +80,7 @@ class FollowUpTaskController extends Controller
             ->whereHas('lead', $leadScope)
             ->when($from, fn ($query) => $query->where('created_at', '>=', $from))
             ->when($until, fn ($query) => $query->where('created_at', '<', $until))
-            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
-            ->when($isManager, fn ($query) => $query->whereHas('lead.salesperson', fn ($seller) => $seller->where('manager_id', $user->id)))
+            ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));
 
         match ($filters['status'] ?? null) {

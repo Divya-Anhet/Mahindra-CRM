@@ -160,7 +160,7 @@
                                     @foreach($lead->followUpTasks as $task)
                                         <li>
                                             {{ $task->subject }} — {{ ucfirst($task->status) }}
-                                            (Due {{ \App\Support\DisplayTime::format($task->due_at) }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
+                                            ({{ $task->due_at ? 'Due '.\App\Support\DisplayTime::format($task->due_at) : 'No due date' }} · {{ $task->salesperson?->name ?? 'Unassigned' }})
                                         </li>
                                     @endforeach
                                     @foreach($lead->whatsappFollowUpTasks as $waTask)

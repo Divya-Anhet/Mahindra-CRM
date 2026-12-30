@@ -8,9 +8,11 @@ use App\Enums\StaffRole;
 use App\Models\AuditLog;
 use App\Models\FollowUpTask;
 use App\Models\Lead;
+use App\Models\Suppression;
 use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\WhatsAppFollowUpTask;
+use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -97,11 +99,13 @@ class FollowUpTasks
     }
 
     /** A customer who asks again while a request is open keeps the same task. */
-    public function requestFromCustomer(Lead $lead, ?User $fallbackAssignee = null): ?FollowUpTask
+    public function requestFromCustomer(Lead $lead, ?User $fallbackAssignee = null, ?string $salesCallbackKey = null): ?FollowUpTask
     {
-        return DB::transaction(function () use ($lead, $fallbackAssignee): ?FollowUpTask {
+        return DB::transaction(function () use ($lead, $fallbackAssignee, $salesCallbackKey): ?FollowUpTask {
             $locked = Lead::lockForUpdate()->findOrFail($lead->id);
-            if ($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost) {
+            if ($locked->anonymized_at !== null || $locked->status === LeadStatus::Lost
+                || ($locked->wa_number !== null && Suppression::active()
+                    ->where('number_hash', MobileNumber::hashForSuppression($locked->wa_number))->exists())) {
                 return null;
             }
 
@@ -109,26 +113,64 @@ class FollowUpTasks
             if ($assignee === null) {
                 return null;
             }
-            $open = $locked->followUpTasks()->open()->where('automation_key', 'like', 'customer_request:%')->first();
-            if ($open !== null) {
-                return $open;
+            $task = $locked->followUpTasks()->open()->customerRequests()->lockForUpdate()->first();
+            if ($task === null) {
+                $minutes = app(TargetRules::class)->value('follow_up_due_minutes');
+                $task = $locked->followUpTasks()->create([
+                    'automation_key' => 'customer_request:'.Str::ulid(),
+                    'salesperson_id' => $assignee->id,
+                    'manager_id' => $this->resolveManagerId($assignee),
+                    'subject' => 'Customer asked for a follow-up',
+                    'status' => 'pending',
+                    'due_at' => $minutes === null
+                        ? CarbonImmutable::now((string) config('udo.display_timezone', 'Asia/Kolkata'))->endOfDay()->utc()
+                        : now('UTC')->addMinutes((int) $minutes),
+                ]);
+                AuditLog::record(null, $task, null, $this->state($task), action: 'follow_up.customer_requested');
+            } else {
+                $this->reassignCustomerRequest($task, $assignee, notify: $salesCallbackKey === null);
             }
 
-            $minutes = app(TargetRules::class)->value('follow_up_due_minutes');
-            $task = $locked->followUpTasks()->create([
-                'automation_key' => 'customer_request:'.Str::ulid(),
-                'salesperson_id' => $assignee->id,
-                'manager_id' => $this->resolveManagerId($assignee),
-                'subject' => 'Customer asked for a follow-up',
-                'status' => 'pending',
-                'due_at' => $minutes === null
-                    ? CarbonImmutable::now((string) config('udo.display_timezone', 'Asia/Kolkata'))->endOfDay()->utc()
-                    : now('UTC')->addMinutes((int) $minutes),
-            ]);
-            AuditLog::record(null, $task, null, $this->state($task), action: 'follow_up.customer_requested');
+            if ($salesCallbackKey !== null) {
+                $this->notifications->salesCallback($locked, $assignee, $salesCallbackKey);
+            }
 
             return $task;
         }, 3);
+    }
+
+    /** Called inside the allocation transaction while the lead row is locked. */
+    public function reassignOpenCustomerRequests(Lead $lead, User $salesperson, User $actor): void
+    {
+        if ($lead->status === LeadStatus::Lost) {
+            return;
+        }
+
+        $tasks = $lead->followUpTasks()->open()->customerRequests()->where('salesperson_id', '!=', $salesperson->id)
+            ->orderBy('id')->lockForUpdate()->get();
+        foreach ($tasks as $task) {
+            $this->reassignCustomerRequest($task, $salesperson, $actor);
+        }
+    }
+
+    private function reassignCustomerRequest(FollowUpTask $task, User $salesperson, ?User $actor = null, bool $notify = true): void
+    {
+        if ($task->salesperson_id === $salesperson->id) {
+            return;
+        }
+
+        $before = $this->state($task);
+        $task->update([
+            'salesperson_id' => $salesperson->id,
+            'manager_id' => $this->resolveManagerId($salesperson),
+            'reminded_at' => null,
+            'escalated_at' => null,
+            'escalation_trigger' => null,
+        ]);
+        AuditLog::record($actor, $task, $before, $this->state($task), action: 'follow_up.reassigned');
+        if ($notify) {
+            $this->notifications->followUp($task, $salesperson->id, 'task_assigned', 'Follow-up task reassigned', (string) Str::ulid());
+        }
     }
 
     private function resolveCustomerRequestAssignee(Lead $lead, ?User $fallbackAssignee): ?User
@@ -137,7 +179,10 @@ class FollowUpTasks
             ? null
             : User::where('active', true)->where('role', StaffRole::Salesperson)->find($id);
 
-        return $activeSalesperson($lead->customer()->whereNull('anonymized_at')->value('salesperson_id'))
+        // Read the current owner even when the caller's transaction already has a MySQL snapshot.
+        $customer = $lead->customer()->whereNull('anonymized_at')->sharedLock()->first(['salesperson_id']);
+
+        return $activeSalesperson($customer?->salesperson_id)
             ?? $activeSalesperson($lead->salesperson_id)
             ?? ($fallbackAssignee !== null ? $activeSalesperson($fallbackAssignee->id) : null)
             ?? app(ChatbotFlowService::class)->salesAssignee();
@@ -197,10 +242,13 @@ class FollowUpTasks
             $locked = FollowUpTask::visibleTo($actor)->lockForUpdate()->findOrFail($task->id);
             abort_if($locked->lead->anonymized_at !== null, 409);
             $remarks = isset($input['remarks']) ? trim((string) $input['remarks']) : '';
-            if ($locked->isCustomerRequest() && $input['status'] === 'completed' && $remarks === '') {
-                throw ValidationException::withMessages([
-                    'remarks' => 'Record the follow-up outcome before closing this task.',
-                ]);
+            if ($locked->isCustomerRequest() && ($input['status'] === 'completed' || $locked->status === 'completed')) {
+                abort_unless($locked->canRecordCustomerOutcome($actor), 403);
+                if ($input['status'] === 'completed' && $remarks === '') {
+                    throw ValidationException::withMessages([
+                        'remarks' => 'Record the follow-up outcome before closing this task.',
+                    ]);
+                }
             }
             $before = $this->state($locked);
             $locked->status = $input['status'];

@@ -27,9 +27,20 @@ class PublicAssistanceController extends Controller
 
     public function store(PublicSalesEnquiryRequest $request, ChatbotFlowService $chatbot): RedirectResponse
     {
-        $chatbot->captureWebsiteSalesEnquiry($request->validated());
+        $result = $chatbot->captureWebsiteSalesEnquiry($request->validated());
+        $scheduled = $result['outcome'] !== 'unavailable';
 
-        return redirect()->route('public.assistance')->with('sales_enquiry_received', true);
+        return redirect()->route('public.assistance')->with(
+            $scheduled ? 'sales_enquiry_received' : 'sales_enquiry_unavailable',
+            $this->salesResponse($chatbot, $scheduled),
+        );
+    }
+
+    private function salesResponse(ChatbotFlowService $chatbot, bool $scheduled): string
+    {
+        return $scheduled
+            ? ($chatbot->salesNotice() ?? 'Thank you. Your sales enquiry has been received.')
+            : 'We could not arrange a sales callback from this request.';
     }
 
     public function storeServiceCallback(PublicSalesEnquiryRequest $request, ChatbotFlowService $chatbot): RedirectResponse
@@ -74,7 +85,7 @@ class PublicAssistanceController extends Controller
                     'contact' => $state['sales']['contact'] !== null
                         ? ['label' => 'Call Mahindra Sales', 'value' => $state['sales']['contact'], 'href' => 'tel:'.$state['sales']['contact']]
                         : null,
-                    'notice' => $state['sales']['notice'],
+                    'notice' => null,
                 ],
             ]);
         }
@@ -105,11 +116,11 @@ class PublicAssistanceController extends Controller
         $formInput = $request->validate(app(PublicSalesEnquiryRequest::class)->rules());
 
         if ($input['action'] === 'submit_sales_enquiry') {
-            $chatbot->captureWebsiteSalesEnquiry($formInput);
+            $result = $chatbot->captureWebsiteSalesEnquiry($formInput);
 
             return response()->json([
                 'data' => [
-                    'messages' => [$state['sales']['notice'] ?? 'Thank you. Your sales enquiry has been received.'],
+                    'messages' => [$this->salesResponse($chatbot, $result['outcome'] !== 'unavailable')],
                     'options' => $state['options'],
                     'form' => null,
                     'contact' => null,

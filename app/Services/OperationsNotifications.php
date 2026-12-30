@@ -142,9 +142,10 @@ class OperationsNotifications
         }
     }
 
-    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject): void
+    public function followUp(FollowUpTask $task, int $recipient, string $type, string $subject, ?string $occurrence = null): void
     {
-        $this->write($recipient, $type, $subject, "{$type}:{$task->id}", $task->lead_id, $task->test_drive_id);
+        $key = "{$type}:{$task->id}".($occurrence === null ? '' : ':'.$occurrence);
+        $this->write($recipient, $type, $subject, $key, $task->lead_id, $task->test_drive_id);
     }
 
     public function salesCallback(Lead $lead, User $recipient, string $key): void

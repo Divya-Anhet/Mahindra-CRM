@@ -13,7 +13,9 @@
         </div>
 
         @if(session('sales_enquiry_received'))
-            <x-ui.feedback type="success">{{ $state['sales']['notice'] ?? 'Thank you. Your sales enquiry has been received.' }}</x-ui.feedback>
+            <x-ui.feedback type="success">{{ session('sales_enquiry_received') }}</x-ui.feedback>
+        @elseif(session('sales_enquiry_unavailable'))
+            <x-ui.feedback type="error">{{ session('sales_enquiry_unavailable') }}</x-ui.feedback>
         @endif
         @if(session('service_callback_received'))
             <x-ui.feedback type="success">{{ $state['service']['notice'] ?? 'Thank you. Your service callback request has been received.' }}</x-ui.feedback>
@@ -54,7 +56,6 @@
                             <input type="hidden" name="submission_key" value="{{ old('submission_key', $submissionKey) }}">
                             <x-ui.input name="name" label="Your name" autocomplete="name" maxlength="150" required />
                             <x-ui.input name="wa_number" label="Mobile number" type="tel" autocomplete="tel" maxlength="25" required />
-                            <p>{{ config('udo.website_sales_notice') }}</p>
                             <label class="checkbox-row">
                                 <input type="checkbox" name="phone_contact_requested" value="1" required @checked(old('phone_contact_requested'))>
                                 I would like Mahindra Sales to call me.

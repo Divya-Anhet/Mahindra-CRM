@@ -122,7 +122,7 @@ class DashboardController extends Controller
         $pendingWhatsAppTasks = WhatsAppFollowUpTask::query()->where('status', 'pending')
             ->whereDoesntHave('followUpTask')
             ->whereHas('lead', $taskLeadScope)
-            ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->visibleTo($actor)
             ->when($salespersonId, fn ($query) => $query->where('assigned_staff_id', $salespersonId))
             ->when($rangeStartUtc, fn ($query) => $query->where('created_at', '>=', $rangeStartUtc))
             ->when($rangeEndUtc, fn ($query) => $query->where('created_at', '<', $rangeEndUtc))

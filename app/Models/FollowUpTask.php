@@ -48,6 +48,16 @@ class FollowUpTask extends Model
         return is_string($this->automation_key) && str_starts_with($this->automation_key, 'customer_request:');
     }
 
+    public function canRecordCustomerOutcome(User $actor): bool
+    {
+        return $actor->role === StaffRole::Salesperson && $actor->active && $this->salesperson_id === $actor->id;
+    }
+
+    public function scopeCustomerRequests(Builder $query): Builder
+    {
+        return $query->where('automation_key', 'like', 'customer_request:%');
+    }
+
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereIn('status', ['pending', 'delayed']);

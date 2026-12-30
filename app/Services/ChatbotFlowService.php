@@ -195,18 +195,23 @@ class ChatbotFlowService
         $number = MobileNumber::normalizeDriver($input['wa_number'] ?? null);
         if ($number !== null) {
             if (Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()) {
-                return ['outcome' => 'acknowledged', 'lead_id' => null];
+                return ['outcome' => 'unavailable', 'lead_id' => null];
             }
 
             $existingLead = Lead::where('wa_number', $number)->whereNull('anonymized_at')->first();
             if ($existingLead !== null) {
-                $recipient = $this->salesRecipient($existingLead);
-                $task = app(FollowUpTasks::class)->requestFromCustomer($existingLead, $recipient);
-                if ($task?->wasRecentlyCreated && $recipient !== null) {
-                    app(OperationsNotifications::class)->salesCallback($existingLead, $recipient, 'website:task:'.$task->id);
-                }
+                return DB::transaction(function () use ($existingLead, $fallbackAssignee): array {
+                    $task = app(FollowUpTasks::class)->requestFromCustomer($existingLead, $fallbackAssignee);
+                    if ($task === null) {
+                        return ['outcome' => 'unavailable', 'lead_id' => null];
+                    }
 
-                return ['outcome' => 'acknowledged', 'lead_id' => null];
+                    if ($task->wasRecentlyCreated) {
+                        $this->notifications->salesCallback($task->lead, $task->salesperson, 'website:task:'.$task->id);
+                    }
+
+                    return ['outcome' => 'acknowledged', 'lead_id' => null];
+                }, 3);
             }
         }
 
@@ -226,7 +231,7 @@ class ChatbotFlowService
 
             return ['outcome' => 'captured', 'lead_id' => $lead->id];
         } catch (ConflictHttpException) {
-            return ['outcome' => 'acknowledged', 'lead_id' => null];
+            return ['outcome' => 'unavailable', 'lead_id' => null];
         }
     }
 

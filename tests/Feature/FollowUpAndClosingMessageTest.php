@@ -79,7 +79,7 @@ class FollowUpAndClosingMessageTest extends TestCase
             ->assertJsonValidationErrors('remarks');
         $this->actingAs($this->staff(), 'web')
             ->patch("/admin/tasks/{$task->id}", ['status' => 'completed'])
-            ->assertSessionHasErrors('remarks');
+            ->assertForbidden();
 
         app(FollowUpTasks::class)->update($task, $this->seller, ['status' => 'completed', 'remarks' => 'Called the customer']);
         app(TargetRules::class)->save(TargetRuleGroup::FollowUps, ['follow_up_due_minutes' => 30], CarbonImmutable::today('Asia/Kolkata'), null, $this->staff());

@@ -10,6 +10,7 @@ use App\Models\AppSetting;
 use App\Models\AutoStand;
 use App\Models\CatalogAsset;
 use App\Models\ConsentText;
+use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\Purchase;
 use App\Models\Showroom;
@@ -18,6 +19,8 @@ use App\Models\User;
 use App\Models\VehicleModel;
 use App\Models\Visit;
 use App\Services\ConsentWithdrawalService;
+use App\Services\CustomerAllocations;
+use App\Services\FollowUpTasks;
 use App\Services\InboundMessageHandler;
 use App\Services\OutboundMessageService;
 use App\Services\PurchaseService;
@@ -513,6 +516,63 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
             $this->assertSame(1, Purchase::where('lead_id', $lead->id)->count());
             $this->assertSame(1, $lead->messageLogs()->where('payload_redacted->logical_template', TemplateRegistry::PURCHASE_UPDATE)->count());
             $this->assertSame(0, $lead->messageLogs()->where('payload_redacted->logical_template', 'vehicle_purchased')->count());
+        } finally {
+            $worker->stop();
+        }
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_callback_requests_and_customer_allocation_keep_one_task_with_the_current_owner(bool $allocateFirst): void
+    {
+        $former = User::create(['name' => 'Former owner', 'mobile' => '+919000000080', 'role' => StaffRole::Salesperson, 'active' => true]);
+        $current = User::create(['name' => 'Current owner', 'mobile' => '+919000000081', 'role' => StaffRole::Salesperson, 'active' => true]);
+        $admin = User::create(['name' => 'Allocator', 'mobile' => '+919000000083', 'role' => StaffRole::Admin, 'active' => true]);
+        $lead = $this->lead();
+        $lead->update(['salesperson_id' => $former->id]);
+        $customer = Customer::updateOrCreate(['mobile' => $lead->wa_number], [
+            'lead_id' => $lead->id, 'name' => $lead->name, 'source' => 'import', 'salesperson_id' => $former->id,
+        ]);
+
+        $allocation = <<<PHP
+        app(App\Services\CustomerAllocations::class)->allocate(
+            [{$customer->id}], App\Models\User::findOrFail({$current->id}),
+            Carbon\CarbonImmutable::today('Asia/Kolkata'), App\Models\User::findOrFail({$admin->id}),
+        );
+        PHP;
+        $request = <<<PHP
+        \$task = app(App\Services\FollowUpTasks::class)->requestFromCustomer(App\Models\Lead::findOrFail({$lead->id}));
+        echo 'task:'.\$task->id;
+        PHP;
+        $worker = $this->worker($allocateFirst ? $request : $allocation);
+
+        try {
+            DB::transaction(function () use ($lead, $customer, $current, $admin, $worker, $allocateFirst): void {
+                Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
+                if ($allocateFirst) {
+                    app(CustomerAllocations::class)->allocate([$customer->id], $current, CarbonImmutable::today('Asia/Kolkata'), $admin);
+                }
+                $this->startWorker($worker);
+                $waiting = false;
+                for ($attempt = 0; $attempt < 100 && ! $waiting; $attempt++) {
+                    $waiting = collect(DB::select('SHOW PROCESSLIST'))->contains(
+                        fn (object $process): bool => str_contains(strtolower($process->Info ?? ''), 'from `leads`')
+                            && str_contains(strtolower($process->Info ?? ''), 'for update'),
+                    );
+                    if (! $waiting) {
+                        usleep(20_000);
+                    }
+                }
+                $this->assertTrue($waiting, 'The second connection must contend for the locked lead row.');
+                $first = app(FollowUpTasks::class)->requestFromCustomer($lead);
+                $this->assertSame($first->id, app(FollowUpTasks::class)->requestFromCustomer($lead)->id);
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $task = $lead->followUpTasks()->open()->sole();
+            $this->assertSame($current->id, $task->salesperson_id);
+            if ($allocateFirst) {
+                $this->assertStringContainsString('task:'.$task->id, $worker->getOutput());
+            }
         } finally {
             $worker->stop();
         }
