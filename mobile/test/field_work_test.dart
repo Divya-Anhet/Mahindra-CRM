@@ -313,6 +313,25 @@ void main() {
     expect(api.customerQueries.last.near, (lat: 11.0, lng: 77.0));
   });
 
+  for (final mode in ['Two-wheeler', 'Four-wheeler']) {
+    testWidgets('records a customer visit using $mode', (tester) async {
+      final api = _FieldApi();
+      await pump(tester, CustomersScreen(api: api, token: 't'));
+      await tap(tester, 'Example Customer');
+      await tap(tester, 'Record visit');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('Two-wheeler'), findsOneWidget);
+      expect(find.text('Four-wheeler'), findsOneWidget);
+      expect(find.text('Car'), findsNothing);
+      await tap(tester, mode);
+      await tap(tester, 'Save');
+      expect(api.visits.single['transport'], mode);
+      expect(api.visits.single['lat'], 11.0);
+      expect(api.visits.single['lng'], 77.0);
+    });
+  }
+
   testWidgets('records a visit and warns when location is unavailable', (
     tester,
   ) async {
@@ -321,6 +340,13 @@ void main() {
     await pump(tester, CustomersScreen(api: api, token: 't'));
     await tap(tester, 'Example Customer');
     await tap(tester, 'Record visit');
+    final transport = find.byType(DropdownButtonFormField<String>);
+    await tester.tap(transport);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Two-wheeler');
+    await tester.tap(transport);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Not specified');
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Notes (optional)'),
       'Met at the stand',
@@ -330,6 +356,7 @@ void main() {
     expect(api.visits, isEmpty);
     await tap(tester, 'Save without location');
     expect(api.visits.single['notes'], 'Met at the stand');
+    expect(api.visits.single.containsKey('transport'), isFalse);
     expect(find.textContaining('Location not recorded'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
