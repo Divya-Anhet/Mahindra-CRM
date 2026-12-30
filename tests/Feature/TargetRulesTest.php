@@ -243,6 +243,30 @@ class TargetRulesTest extends TestCase
         $this->assertSame('6.00', app(TargetRules::class)->value('claim_rate_per_km'));
     }
 
+    public function test_monthly_groups_show_date_pickers_and_require_the_first_day_of_a_future_month(): void
+    {
+        $page = '/admin/settings/targets';
+        $this->actingAs($this->staff(), 'web');
+
+        $response = $this->get($page)->assertOk()->assertDontSee('type="month"', false);
+        foreach (['allocation', 'monthly-sales', 'daily-targets', 'sale-event', 'visits', 'stand-classification'] as $group) {
+            $response->assertSee('id="'.$group.'-starts-on" name="starts_on" type="date"', false);
+        }
+
+        $input = ['group' => 'allocation', 'monthly_allocation_limit' => 17];
+        $this->from($page)->patch("$page/allocation", $input + ['starts_on' => '2027-01-15'])
+            ->assertRedirect($page)->assertSessionHasErrors(['starts_on' => 'Choose the first day of a future month.']);
+        $this->assertDatabaseCount('target_rules', 0);
+        $this->get($page)->assertOk()->assertSee('id="allocation-starts-on-error"', false);
+
+        $this->from($page)->patch("$page/allocation", $input + ['starts_on' => '2027-02-01'])
+            ->assertRedirect($page)->assertSessionHasNoErrors();
+
+        $rules = app(TargetRules::class);
+        $this->assertNull($rules->value('monthly_allocation_limit', on: CarbonImmutable::parse('2027-01-31', 'Asia/Kolkata')));
+        $this->assertSame(17, $rules->value('monthly_allocation_limit', on: CarbonImmutable::parse('2027-02-01', 'Asia/Kolkata')));
+    }
+
     private function staff(StaffRole $role = StaffRole::Admin, string $mobile = '+919000000001'): User
     {
         return User::create(['name' => 'Test Staff', 'mobile' => $mobile, 'role' => $role, 'active' => true]);

@@ -1304,7 +1304,7 @@ paths:
         - name: group
           in: path
           required: true
-          schema: {type: string, enum: [allocation, monthly-sales, daily-targets, sale-event, visits, reporting, travel, distances, follow-ups]}
+          schema: {type: string, enum: [allocation, monthly-sales, daily-targets, sale-event, visits, stand-classification, reporting, travel, distances, follow-ups]}
       requestBody:
         required: true
         content:
@@ -1314,7 +1314,10 @@ paths:
               description: Fields of the selected group. A null value clears a setting.
               additionalProperties: true
               properties:
-                starts_on: {type: string, example: "2027-01", description: "Start month. Required for every group except reporting, distances and follow-ups."}
+                starts_on:
+                  type: string
+                  example: "2027-01-01"
+                  description: "Start date in Asia/Kolkata. Monthly groups require the first day of a future month and also accept the legacy YYYY-MM format. Travel requires a full date from today onward. Omit for reporting, distances and follow-ups."
                 salesperson_id: {type: integer, nullable: true, description: "Individual target. Allowed for allocation, monthly-sales and daily-targets."}
       responses:
         '200':

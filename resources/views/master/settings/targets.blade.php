@@ -159,25 +159,27 @@
                                 @endswitch
                             @endforeach
 
-                            @if($group->startsMonthly())
+                            @if($group->startsMonthly() || $group->startsOnDate())
+                                @php
+                                    $startId = $group->value.'-starts-on';
+                                    $startError = $submitted && $errors->has('starts_on');
+                                    $earliest = $entry['earliest']->toDateString();
+                                    $selectedDate = $submitted ? old('starts_on') : $earliest;
+                                @endphp
                                 <div class="field">
-                                    <label for="{{ $group->value }}-starts-on">Starts from</label>
-                                    <input id="{{ $group->value }}-starts-on" name="starts_on" type="month" required
-                                        min="{{ $entry['earliest']->format('Y-m') }}"
-                                        value="{{ $submitted ? old('starts_on') : $entry['earliest']->format('Y-m') }}"
-                                        aria-describedby="{{ $group->value }}-starts-on-help">
-                                    <small id="{{ $group->value }}-starts-on-help">Starts on the first of the month.</small>
-                                    @if($submitted) <x-ui.field-error name="starts_on" :id="$group->value.'-starts-on'" /> @endif
-                                </div>
-                            @elseif($group->startsOnDate())
-                                <div class="field">
-                                    <label for="{{ $group->value }}-starts-on">Starts from</label>
-                                    <input id="{{ $group->value }}-starts-on" name="starts_on" type="date" required
-                                        min="{{ $entry['earliest']->toDateString() }}"
-                                        value="{{ $submitted ? old('starts_on') : $entry['earliest']->toDateString() }}"
-                                        aria-describedby="{{ $group->value }}-starts-on-help">
-                                    <small id="{{ $group->value }}-starts-on-help">Defaults to today (applies immediately), or pick a future date. Past trips keep their trip-date rate.</small>
-                                    @if($submitted) <x-ui.field-error name="starts_on" :id="$group->value.'-starts-on'" /> @endif
+                                    <label for="{{ $startId }}">Starts from</label>
+                                    <input id="{{ $startId }}" name="starts_on" type="date" required
+                                        min="{{ $earliest }}"
+                                        value="{{ is_string($selectedDate) ? $selectedDate : '' }}"
+                                        aria-describedby="{{ $startId }}-help{{ $startError ? ' '.$startId.'-error' : '' }}" @if($startError) aria-invalid="true" @endif>
+                                    <small id="{{ $startId }}-help">
+                                        @if($group->startsMonthly())
+                                            Choose the first day of a future month (IST).
+                                        @else
+                                            Defaults to today (applies immediately), or pick a future date. Past trips keep their trip-date rate.
+                                        @endif
+                                    </small>
+                                    @if($startError) <x-ui.field-error name="starts_on" :id="$startId" /> @endif
                                 </div>
                             @endif
                         </div>

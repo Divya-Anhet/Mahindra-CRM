@@ -28,6 +28,8 @@ These requirements come from the final version 1.0 document of 24 December 2026,
 
 - **R07 mobile customer visit transport:** The optional Record visit dropdown offers Two-wheeler and Four-wheeler. Leaving it unset or clearing it omits transport from the visit submission. Flutter coverage checks both selections, clearing the selection, and the existing GPS and save-without-location paths. [Record visit widget tests](../mobile/test/field_work_test.dart)
 
+- **R11 effective-date picker:** Monthly rule groups use a calendar date picker and require the first day of a future month in IST. The API accepts full dates and legacy month-only input for those groups. Travel rules accept any date from today onward. [Target rules feature tests](../tests/Feature/TargetRulesTest.php)
+
 **Final v1.0 completion metrics (denominator: 13 tracked rows `R01`–`R11`, including `R03-FC` and `R07-KM`):**
 - **Software implementation completion:** **100.0% (13 / 13)**.
 - **Physical Android handset acceptance suite (`PT-01`–`PT-12` on `mahindra-udo-demo-6e60ac2.apk` vs EC2 `b0775b9`, 28 Dec 2026):** **100.0% (12 / 12 PASS)** — all positive and negative geofence/GPS/mock-location/map-link/visit-GPS/allocation-visibility/Booking-Retail/override checks verified on physical handset + EC2 MySQL/audit/error logs (zero personal coordinates committed).
