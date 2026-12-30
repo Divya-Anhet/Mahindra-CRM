@@ -75,10 +75,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        if (ModalRoute.isCurrentOf(context) == true) {
-          _poll?.cancel();
-          Navigator.of(context).pop(error.message);
-        }
+        _poll?.cancel();
+        popRouteIfCurrent(context, error.message);
         return;
       }
       setState(() {
@@ -122,10 +120,14 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
       await widget.api.updateLeadLocation(widget.token, _lead.id, updated);
       if (mounted) unawaited(_refresh());
     } on UdoApiException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(context.tr(error.message))));
+      if (!mounted) return;
+      if (error.status == 401) {
+        _poll?.cancel();
+        popRouteIfCurrent(context, error.message);
+        return;
       }
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.tr(error.message))));
     }
   }
 
@@ -183,8 +185,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                       isLeadContactBlocked(_lead)) {
                     return;
                   }
-                  final updated = await Navigator.of(context).push<LeadRecord>(
-                    MaterialPageRoute(
+                  final result = await Navigator.of(context).push<Object>(
+                    MaterialPageRoute<Object>(
                       builder: (_) => ManualLeadScreen(
                         api: widget.api,
                         token: widget.token,
@@ -194,15 +196,27 @@ class _LeadDetailScreenState extends State<LeadDetailScreen> {
                       ),
                     ),
                   );
-                  if (mounted && updated != null) {
-                    setState(() => _lead = updated);
+                  if (!context.mounted) return;
+                  if (result is String) {
+                    _poll?.cancel();
+                    popRouteIfCurrent(context, result);
+                    return;
+                  }
+                  if (result is LeadRecord) {
+                    setState(() => _lead = result);
                   }
                 } on UdoApiException catch (error) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(context.tr(error.message))),
-                    );
+                  if (!context.mounted) return;
+                  if (error.status == 401) {
+                    if (ModalRoute.isCurrentOf(context) == true) {
+                      _poll?.cancel();
+                      Navigator.of(context).pop(error.message);
+                    }
+                    return;
                   }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(context.tr(error.message))),
+                  );
                 }
               },
             ),

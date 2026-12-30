@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\LeadClassification;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -230,5 +231,69 @@ class HistoricalSalesAttribution
         }
 
         return $ambiguous;
+    }
+
+    /**
+     * Build the canonical query of qualifying active-booking audit rows as of $untilUtc.
+     *
+     * A lead qualifies in [$fromUtc, $untilUtc) iff:
+     * 1. Its latest lead.classification audit before $untilUtc (or overall when $untilUtc is null)
+     *    is Booked ('B') or Retail ('R'), excluding bookings reversed before the reporting cutoff.
+     * 2. The start of that uninterrupted B/R run — the earliest 'B' audit row strictly after the most recent
+     *    non-B/R classification row before the cutoff — falls inside [$fromUtc, $untilUtc).
+     */
+    public function qualifyingBookingQuery(?CarbonImmutable $fromUtc = null, ?CarbonImmutable $untilUtc = null): QueryBuilder
+    {
+        $latestIds = DB::table('audit_logs')
+            ->where('record_type', 'leads')
+            ->where('action', 'lead.classification')
+            ->when($untilUtc !== null, fn (QueryBuilder $q) => $q->where('created_at', '<', $untilUtc->format('Y-m-d H:i:s')))
+            ->groupBy('record_id')
+            ->selectRaw('record_id, MAX(id) as latest_id');
+
+        $query = DB::table('audit_logs as latest_cls')
+            ->joinSub($latestIds, 'latest_cls_ids', fn ($join) => $join->on('latest_cls.id', '=', 'latest_cls_ids.latest_id'))
+            ->join('audit_logs as booking_evt', function ($join): void {
+                $join->on('booking_evt.record_id', '=', 'latest_cls.record_id')
+                    ->whereRaw("booking_evt.id = (
+                        SELECT MIN(b.id)
+                        FROM audit_logs AS b
+                        WHERE b.record_type = ?
+                          AND b.action = ?
+                          AND b.record_id = latest_cls.record_id
+                          AND b.id <= latest_cls.id
+                          AND b.id > COALESCE((
+                              SELECT MAX(nb.id)
+                              FROM audit_logs AS nb
+                              WHERE nb.record_type = ?
+                                AND nb.action = ?
+                                AND nb.record_id = latest_cls.record_id
+                                AND nb.id < latest_cls.id
+                                AND JSON_UNQUOTE(JSON_EXTRACT(nb.after_json, '$.classification')) NOT IN (?, ?)
+                          ), 0)
+                          AND JSON_UNQUOTE(JSON_EXTRACT(b.after_json, '$.classification')) = ?
+                    )", [
+                        'leads',
+                        'lead.classification',
+                        'leads',
+                        'lead.classification',
+                        LeadClassification::Booked->value,
+                        LeadClassification::Retail->value,
+                        LeadClassification::Booked->value,
+                    ]);
+            })
+            ->whereIn(DB::raw("JSON_UNQUOTE(JSON_EXTRACT(latest_cls.after_json, '$.classification'))"), [
+                LeadClassification::Booked->value,
+                LeadClassification::Retail->value,
+            ]);
+
+        if ($fromUtc !== null) {
+            $query->where('booking_evt.created_at', '>=', $fromUtc->format('Y-m-d H:i:s'));
+        }
+        if ($untilUtc !== null) {
+            $query->where('booking_evt.created_at', '<', $untilUtc->format('Y-m-d H:i:s'));
+        }
+
+        return $query;
     }
 }

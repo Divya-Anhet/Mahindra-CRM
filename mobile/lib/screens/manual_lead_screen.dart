@@ -151,9 +151,14 @@ class _ManualLeadScreenState extends State<ManualLeadScreen> {
         'driver_vehicle_details': _details,
         if (widget.lead != null) 'phone_follow_up_status': _followUp,
       }, leadId: widget.lead?.id);
-      if (mounted) Navigator.of(context).pop(lead);
+      if (mounted) popRouteIfCurrent(context, lead);
     } on UdoApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (!mounted) return;
+      if (error.status == 401) {
+        popRouteIfCurrent(context, error.message);
+      } else {
+        setState(() => _error = error.message);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

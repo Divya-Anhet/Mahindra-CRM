@@ -15,7 +15,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class CustomerController extends Controller
@@ -39,16 +38,16 @@ class CustomerController extends Controller
     public function allocate(CustomerAllocationRequest $request, CustomerAllocations $allocations): RedirectResponse
     {
         $ids = array_map('intval', $request->validated('customer_ids') ?? []);
-        if ($ids === []) {
-            $ids = $this->filtered($request->user(), $this->filters($request))->whereNull('salesperson_id')
-                ->orderBy('name')->orderBy('id')->limit((int) $request->validated('next_count'))->pluck('id')->all();
-        }
-        if ($ids === []) {
-            throw ValidationException::withMessages(['next_count' => 'No unallocated customers match these filters.']);
-        }
-
         $salesperson = User::findOrFail($request->validated('to_salesperson_id'));
-        $result = $allocations->allocate($ids, $salesperson, $request->allocatedFor(), $request->user());
+        $result = $ids === []
+            ? $allocations->allocateNextUnallocated(
+                $this->filtered($request->user(), $this->filters($request)),
+                (int) $request->validated('next_count'),
+                $salesperson,
+                $request->allocatedFor(),
+                $request->user(),
+            )
+            : $allocations->allocate($ids, $salesperson, $request->allocatedFor(), $request->user());
         $message = "{$result['allocated']} ".str('customer')->plural($result['allocated'])." allocated to {$salesperson->name}.";
 
         return back()->with('success', trim($message.' '.$result['warning']));

@@ -23,7 +23,6 @@ class UdoApi {
   static const _timeout = Duration(seconds: 15);
   static const _uploadTimeout = Duration(seconds: 90);
   static const _localHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
-  static const _stagingAccess = String.fromEnvironment('UDO_STAGING_ACCESS');
   static const otpSignInEnabled =
       String.fromEnvironment('UDO_AUTH_MODE') == 'otp';
 
@@ -616,9 +615,6 @@ class UdoApi {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
 
-      if (kDebugMode && uri.scheme == 'https' && _stagingAccess.isNotEmpty) {
-        request.headers.set('X-UDO-Staging-Access', _stagingAccess);
-      }
       if (token != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
@@ -692,6 +688,27 @@ class UdoApi {
     request.add(utf8.encode('--$boundary--\r\n'));
   }
 
+  String? _safeServerMessage(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty || trimmed.length > 220) {
+      return null;
+    }
+    final lower = trimmed.toLowerCase();
+    const technicalTokens = [
+      'sqlstate',
+      'stack trace',
+      'exception',
+      '<!doctype',
+      '<html',
+      'vendor/',
+      '.php',
+    ];
+    if (technicalTokens.any(lower.contains)) {
+      return null;
+    }
+    return trimmed;
+  }
+
   String _resolveErrorMessage(int statusCode, String responseBody) {
     String? serverMessage;
     try {
@@ -704,21 +721,33 @@ class UdoApi {
             serverMessage = first.first as String;
           }
         }
-        serverMessage ??= decoded['message'] as String?;
+        final message = decoded['message'];
+        if (message is String) serverMessage ??= message;
       }
     } on FormatException {
       // Ignore non-JSON error bodies and fall back to status messages.
     }
 
+    final safeMessage = _safeServerMessage(serverMessage);
+
     return switch (statusCode) {
       HttpStatus.unauthorized => 'Please sign in again to continue.',
       HttpStatus.unprocessableEntity =>
-        serverMessage ?? 'Check the submitted details and try again.',
-      HttpStatus.tooManyRequests => 'Too many attempts. Try again in a minute.',
-      HttpStatus.serviceUnavailable => 'Sign-in is pending configuration.',
-      HttpStatus.forbidden => 'This account cannot access this action.',
-      HttpStatus.notFound => 'The requested record could not be found.',
-      _ => serverMessage ?? 'The request could not be completed.',
+        safeMessage ?? 'Check the submitted details and try again.',
+      HttpStatus.tooManyRequests =>
+        safeMessage ?? 'Too many attempts. Try again in a minute.',
+      HttpStatus.serviceUnavailable =>
+        const {
+              'Staff sign-in is pending configuration.',
+              'Travel claims are temporarily closed.',
+            }.contains(safeMessage)
+            ? safeMessage!
+            : 'The service is temporarily unavailable. Try again later.',
+      HttpStatus.forbidden =>
+        safeMessage ?? 'This account cannot access this action.',
+      HttpStatus.notFound =>
+        safeMessage ?? 'The requested record could not be found.',
+      _ => 'The request could not be completed.',
     };
   }
 }

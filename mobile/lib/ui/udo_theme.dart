@@ -137,3 +137,13 @@ abstract final class UdoTheme {
     );
   }
 }
+
+/// Pops this route only while it is still the active top non-root route.
+/// Prevents late async completions or simultaneous 401 responses from popping
+/// the root sign-in route after `StaffScreen._handleSignedOut` runs `popUntil`.
+void popRouteIfCurrent<T>(BuildContext context, [T? result]) {
+  final route = ModalRoute.of(context);
+  if (route != null && route.isActive && route.isCurrent && !route.isFirst) {
+    Navigator.of(context).pop<T>(result);
+  }
+}

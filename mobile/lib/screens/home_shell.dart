@@ -127,8 +127,11 @@ class _HomeShellState extends State<HomeShell> {
       if (mounted && count != _unreadNotifications) {
         setState(() => _unreadNotifications = count);
       }
-    } on UdoApiException {
-      // The inbox exposes errors if the badge refresh is temporarily unavailable.
+    } on UdoApiException catch (error) {
+      if (mounted && error.status == 401) {
+        widget.onSignedOut(error.message);
+      }
+      // The inbox exposes non-auth errors if the badge refresh is temporarily unavailable.
     } finally {
       _loadingUnread = false;
     }
@@ -180,8 +183,8 @@ class _HomeShellState extends State<HomeShell> {
           ? null
           : await widget.api.startOrGetVisit(widget.session.token, standId);
       if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
+      final result = await Navigator.of(context).push<Object>(
+        MaterialPageRoute<Object>(
           builder: (_) => QrDisplayScreen(
             api: widget.api,
             session: widget.session,
@@ -189,10 +192,13 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
       );
-      if (mounted) {
-        _loadDashboard(silent: true);
-        _loadVisits();
+      if (!mounted) return;
+      if (result is String) {
+        widget.onSignedOut(result);
+        return;
       }
+      _loadDashboard(silent: true);
+      _loadVisits();
     } on UdoApiException catch (error) {
       if (mounted) _showDashboardActionError(error);
     } finally {
@@ -201,8 +207,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _addManualLead() async {
-    final lead = await Navigator.of(context).push<LeadRecord>(
-      MaterialPageRoute(
+    final result = await Navigator.of(context).push<Object>(
+      MaterialPageRoute<Object>(
         builder: (_) => ManualLeadScreen(
           api: widget.api,
           token: widget.session.token,
@@ -211,7 +217,12 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
     );
-    if (!mounted || lead == null) return;
+    if (!mounted || result == null) return;
+    if (result is String) {
+      widget.onSignedOut(result);
+      return;
+    }
+    if (result is! LeadRecord) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(context.tr('Lead saved.'))));
     _showLeads();
@@ -226,8 +237,8 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final stand = await widget.api.fetchStand(widget.session.token, standId);
       if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
+      final result = await Navigator.of(context).push<Object>(
+        MaterialPageRoute<Object>(
           builder: (_) => StandDetailScreen(
             api: widget.api,
             session: widget.session,
@@ -235,7 +246,12 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
       );
-      if (mounted) _loadVisits();
+      if (!mounted) return;
+      if (result is String) {
+        widget.onSignedOut(result);
+        return;
+      }
+      _loadVisits();
     } on UdoApiException catch (error) {
       if (mounted) _showDashboardActionError(error);
     } finally {
@@ -272,13 +288,17 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _browseStands() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final result = await Navigator.of(context).push<Object>(
+      MaterialPageRoute<Object>(
         builder: (_) =>
             StandDiscoveryScreen(api: widget.api, session: widget.session),
       ),
     );
     if (!mounted) return;
+    if (result is String) {
+      widget.onSignedOut(result);
+      return;
+    }
     _loadDashboard(silent: true);
     _loadVisits();
   }

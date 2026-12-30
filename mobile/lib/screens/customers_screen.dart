@@ -73,7 +73,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       );
     } on UdoApiException catch (error) {
       if (mounted && error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       }
       rethrow;
     }
@@ -144,7 +144,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     );
     if (!mounted) return;
     if (expired != null) {
-      Navigator.of(context).pop(expired);
+      popRouteIfCurrent(context, expired);
     } else {
       _reload(page: _page);
     }
@@ -356,7 +356,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       return await widget.api.fetchCustomer(widget.token, widget.customerId);
     } on UdoApiException catch (error) {
       if (mounted && error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       }
       rethrow;
     }
@@ -381,7 +381,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
     if (!mounted) return;
     if (result is String) {
-      Navigator.of(context).pop(result);
+      popRouteIfCurrent(context, result);
     } else if (result == true) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(context.tr('Visit saved.'))));

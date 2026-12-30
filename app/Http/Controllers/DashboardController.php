@@ -128,7 +128,7 @@ class DashboardController extends Controller
             ->when($rangeEndUtc, fn ($query) => $query->where('created_at', '<', $rangeEndUtc))
             ->count();
 
-        $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc);
+        $ratings = app(TestDriveFeedback::class)->dashboardRatings($driveBase, $rangeStartUtc, $rangeEndUtc);
 
         $bookingCount = $countMetric('vehicle_bookings');
         $confirmedDriveCount = $reports->testDriveEvents(

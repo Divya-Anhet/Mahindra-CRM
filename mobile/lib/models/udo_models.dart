@@ -708,6 +708,7 @@ class WorkActivityRecord {
     this.lng,
     this.notes,
     this.claim,
+    this.claimBlocker,
     this.claimVehicleTypes,
     this.claimRequiredProof,
     this.claimRatePerKm,
@@ -729,6 +730,7 @@ class WorkActivityRecord {
       claim: json['claim'] == null
           ? null
           : TravelClaimRecord.fromJson(json['claim'] as Map<String, dynamic>),
+      claimBlocker: json['claim_blocker'] as String?,
       claimVehicleTypes: (policy?['vehicle_types'] as List<dynamic>?)
           ?.cast<String>(),
       claimRequiredProof: (policy?['required_proof'] as List<dynamic>?)
@@ -748,6 +750,7 @@ class WorkActivityRecord {
   final double? lng;
   final String? notes;
   final TravelClaimRecord? claim;
+  final String? claimBlocker;
   final List<String>? claimVehicleTypes;
   final List<String>? claimRequiredProof;
   final String? claimRatePerKm;

@@ -15,6 +15,31 @@ use Illuminate\Support\Collection;
 
 class TestDriveFeedback
 {
+    /**
+     * Evaluate low-rating alert eligibility using one unified precedence across both WhatsApp journeys:
+     * prefer the inclusive client-change key (`low_rating_threshold`, <=) when configured, falling back
+     * to the legacy strict-below key (`whatsapp_feedback_alert_below`, <). Returns false when unconfigured.
+     */
+    public function isLowRating(?int $rating, bool $preferStrictBelow = true): bool
+    {
+        if ($rating === null || $rating < 1 || $rating > 5) {
+            return false;
+        }
+
+        $maxLow = filter_var(config('udo.low_rating_threshold'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 5],
+        ]);
+        if ($maxLow !== false) {
+            return $rating <= $maxLow;
+        }
+
+        $below = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 5],
+        ]);
+
+        return $below !== false && $rating < $below;
+    }
+
     public function isNegative(?string $feedback): bool
     {
         if (! filled($feedback)) {
@@ -58,7 +83,7 @@ class TestDriveFeedback
      *
      * @return array{count: int, average: ?float, recent: Collection<int, array<string, mixed>>}
      */
-    public function dashboardRatings(Builder $driveBase, ?CarbonImmutable $rangeStartUtc): array
+    public function dashboardRatings(Builder $driveBase, ?CarbonImmutable $rangeStartUtc, ?CarbonImmutable $rangeEndUtc = null): array
     {
         $drives = (clone $driveBase)
             ->withFeedback()
@@ -68,12 +93,21 @@ class TestDriveFeedback
 
         $resolved = $this->forDrives($drives);
 
-        $filtered = collect($resolved)->filter(function (array $entry) use ($rangeStartUtc): bool {
-            if ($rangeStartUtc === null) {
+        $filtered = collect($resolved)->filter(function (array $entry) use ($rangeStartUtc, $rangeEndUtc): bool {
+            if ($rangeStartUtc === null && $rangeEndUtc === null) {
                 return true;
             }
+            if (! $entry['timestamp_known'] || $entry['feedback_at'] === null) {
+                return false;
+            }
+            if ($rangeStartUtc !== null && $entry['feedback_at']->lt($rangeStartUtc)) {
+                return false;
+            }
+            if ($rangeEndUtc !== null && $entry['feedback_at']->gte($rangeEndUtc)) {
+                return false;
+            }
 
-            return $entry['timestamp_known'] && $entry['feedback_at']?->gte($rangeStartUtc) === true;
+            return true;
         })->sort(function (array $left, array $right): int {
             $leftTs = $left['feedback_at']?->timestamp ?? -1;
             $rightTs = $right['feedback_at']?->timestamp ?? -1;

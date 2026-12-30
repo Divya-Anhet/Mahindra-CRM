@@ -69,7 +69,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       } else {
         setState(() => _loadError = error.message);
       }
@@ -130,11 +130,11 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
           'type': _type,
         });
       }
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) popRouteIfCurrent(context, true);
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       } else {
         setState(() => _error = error.message);
       }
@@ -173,6 +173,19 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
   }
 
   List<Widget> _fields(BuildContext context, FieldSetup setup) {
+    final visitTransportOptions = <String>{
+      for (final mode
+          in (setup.vehicleTypes.isNotEmpty
+              ? setup.vehicleTypes
+              : const ['Two-wheeler', 'Four-wheeler']))
+        if (mode.trim().isNotEmpty) mode.trim(),
+    }.toList(growable: false);
+    final selectedVisitTransport =
+        (_visitTransport != null &&
+            visitTransportOptions.contains(_visitTransport))
+        ? _visitTransport!
+        : '';
+
     return [
       if (_isVisit)
         Text(
@@ -201,7 +214,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
       const SizedBox(height: UdoTheme.space4),
       if (_isVisit)
         DropdownButtonFormField<String>(
-          initialValue: _visitTransport ?? '',
+          initialValue: selectedVisitTransport,
           isExpanded: true,
           decoration: InputDecoration(
             labelText: context.tr('Mode of transport (optional)'),
@@ -211,7 +224,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
               value: '',
               child: Text(context.tr('Not specified')),
             ),
-            for (final mode in ['Two-wheeler', 'Four-wheeler'])
+            for (final mode in visitTransportOptions)
               DropdownMenuItem(value: mode, child: Text(context.tr(mode))),
           ],
           onChanged: _saving

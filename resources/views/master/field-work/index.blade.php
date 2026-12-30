@@ -57,7 +57,7 @@
                 <tbody>
                     @forelse($activities as $activity)
                         @php
-                            $kilometres = $fieldWork->kilometres($activity);
+                            $kilometres = $activityKm[$activity->id] ?? null;
                         @endphp
                         <tr>
                             <td data-label="Time (IST)">{{ \App\Support\DisplayTime::format($activity->happened_at) }}</td>

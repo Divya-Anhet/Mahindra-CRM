@@ -296,20 +296,47 @@ class OutboundMessageService
         );
     }
 
-    public function queueModelMenu(Lead $lead): ?MessageLog
+    public function queueModelMenu(Lead $lead, int $page = 1, ?string $navigationReplyId = null): ?MessageLog
     {
         if (! $this->hasOpenCustomerWindow($lead)) {
             return null;
         }
 
-        return $this->queueSend(
-            lead: $lead,
-            logicalName: TemplateRegistry::FIRST_CONTACT,
-            transitionKey: "vehicle_menu:{$lead->id}",
-            placeholders: [],
-            allowSession: true,
-            templateOverride: ['name' => TemplateRegistry::FIRST_CONTACT_SESSION, 'language' => $lead->language],
-        );
+        $page = max(1, $page);
+        $rawKey = $page === 1 ? "vehicle_menu:{$lead->id}" : "vehicle_menu:{$lead->id}:p{$page}";
+        if ($navigationReplyId !== null) {
+            $rawKey .= ':'.hash('sha256', $navigationReplyId);
+        }
+
+        // Allow safe recovery after a definitive failure (never after accepted/queued or uncertain outcomes).
+        return DB::transaction(function () use ($lead, $rawKey, $page): ?MessageLog {
+            $locked = Lead::lockForUpdate()->find($lead->id);
+            if ($locked === null) {
+                return null;
+            }
+            $renewal = $locked->consents()->where('channel', 'staging_reenrollment')->whereNull('withdrawn_at')->max('id');
+            $effectiveKey = $renewal !== null ? "renewed:{$renewal}:".hash('sha256', $rawKey) : $rawKey;
+            $existing = MessageLog::where('lead_id', $locked->id)
+                ->where('template_name', TemplateRegistry::FIRST_CONTACT_SESSION)
+                ->where('transition_key', $effectiveKey)
+                ->lockForUpdate()
+                ->first();
+            if ($existing !== null
+                && $existing->status === 'failed'
+                && $existing->provider_id === null
+                && $existing->error_code !== MessageLog::OUTCOME_UNKNOWN) {
+                $existing->update(['transition_key' => null]);
+            }
+
+            return $this->queueSend(
+                lead: $locked,
+                logicalName: TemplateRegistry::FIRST_CONTACT,
+                transitionKey: $rawKey,
+                placeholders: $page > 1 ? ['menu_page' => $page] : [],
+                allowSession: true,
+                templateOverride: ['name' => TemplateRegistry::FIRST_CONTACT_SESSION, 'language' => $locked->language],
+            );
+        }, 3);
     }
 
     public function resumeMissingCatalogues(): void

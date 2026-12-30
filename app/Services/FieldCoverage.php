@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Enums\LeadClassification;
 use App\Models\CustomerAllocation;
 use App\Models\CustomerVisit;
 use App\Models\User;
@@ -39,21 +38,24 @@ class FieldCoverage
         $needsLocation = $this->rules->value('visit_requires_location', on: $month) === true;
         $saleEvent = $this->rules->value('sale_event', on: $month);
 
-        $allocated = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($month, $date, true)
-            ->toBase()->select('salesperson_id', 'source')->selectRaw('COUNT(DISTINCT customer_id) as total')
-            ->groupBy('salesperson_id', 'source')->get()->groupBy('salesperson_id');
+        $allocatedOnly = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($month, $date, false)
+            ->toBase()->select('salesperson_id')->selectRaw('COUNT(DISTINCT customer_id) as total')
+            ->groupBy('salesperson_id')->pluck('total', 'salesperson_id');
+        $allocatedWithEnquiries = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($month, $date, true)
+            ->toBase()->select('salesperson_id')->selectRaw('COUNT(DISTINCT customer_id) as total')
+            ->groupBy('salesperson_id')->pluck('total', 'salesperson_id');
         $dueToday = CustomerAllocation::whereIn('salesperson_id', $ids)->heldFor($date, $date, false)
             ->toBase()->get(['salesperson_id', 'customer_id'])->groupBy('salesperson_id');
         $visits = CustomerVisit::whereIn('salesperson_id', $ids)
             ->where('visited_at', '>=', $month->utc())->where('visited_at', '<', $until)
-            ->get(['salesperson_id', 'customer_id', 'visited_at', 'lat'])->groupBy('salesperson_id');
+            ->get(['salesperson_id', 'customer_id', 'visited_at', 'lat', 'lng'])->groupBy('salesperson_id');
         $bookings = $saleEvent === 'retail' ? collect() : $this->bookings($ids, $month->utc(), $until);
         $retails = $saleEvent === 'booking' ? collect() : $this->retails($ids, $month->utc(), $until);
 
         $result = [];
         foreach ($ids as $id) {
             $made = $visits->get($id, collect());
-            $counted = $needsLocation ? $made->whereNotNull('lat') : $made;
+            $counted = $needsLocation ? $made->whereNotNull('lat')->whereNotNull('lng') : $made;
             [$today, $earlier] = $counted->partition(fn (CustomerVisit $visit): bool => $visit->visited_at->gte($dayStart));
             $visitedToday = match ($repeatRule) {
                 'daily' => $today->unique('customer_id')->count(),
@@ -61,12 +63,12 @@ class FieldCoverage
                 default => $today->count(),
             };
             $countsEnquiries = $this->rules->value('allocation_counts_own_enquiries', $id, $month) === true;
-            $seenToday = $made->filter(fn (CustomerVisit $visit): bool => $visit->visited_at->gte($dayStart))->pluck('customer_id');
+            $seenToday = $today->pluck('customer_id');
             $salesTarget = $this->rules->value('monthly_sales_target', $id, $month);
 
             $figures = [
                 'allocated' => [$this->figure('allocated', 'Allocated this month',
-                    (int) $allocated->get($id, collect())->where(fn ($row): bool => $countsEnquiries || $row->source === CustomerAllocation::ALLOCATED)->sum('total'),
+                    (int) ($countsEnquiries ? $allocatedWithEnquiries->get($id, 0) : $allocatedOnly->get($id, 0)),
                     $this->rules->value('monthly_allocation_limit', $id, $month))],
                 'allocated_today' => [$this->figure('allocated_today', 'Allocated for the day',
                     $dueToday->get($id, collect())->unique('customer_id')->count(),
@@ -93,7 +95,7 @@ class FieldCoverage
     }
 
     /**
-     * Counts each lead once, in the month it was first booked, under the salesperson responsible at booking time.
+     * Counts each lead's active booking run once, in the month it started, under the salesperson responsible at booking time.
      *
      * @param  array<int, int>  $ids
      */
@@ -103,23 +105,13 @@ class FieldCoverage
             return collect();
         }
 
-        $firstIds = DB::table('audit_logs')
-            ->where('record_type', 'leads')
-            ->where('action', 'lead.classification')
-            ->where('after_json->classification', LeadClassification::Booked->value)
-            ->groupBy('record_id')
-            ->selectRaw('MIN(id) as first_id');
-
-        $rows = DB::table('audit_logs')
-            ->joinSub($firstIds, 'first_bookings', fn ($join) => $join->on('audit_logs.id', '=', 'first_bookings.first_id'))
-            ->join('leads', 'leads.id', '=', 'audit_logs.record_id')
-            ->where('audit_logs.created_at', '>=', $from)
-            ->where('audit_logs.created_at', '<', $until)
+        $rows = $this->attribution->qualifyingBookingQuery($from, $until)
+            ->join('leads', 'leads.id', '=', 'booking_evt.record_id')
             ->get([
                 'leads.id as lead_id',
                 'leads.salesperson_id as current_salesperson_id',
-                'audit_logs.created_at as event_at',
-                'audit_logs.after_json',
+                'booking_evt.created_at as event_at',
+                'booking_evt.after_json',
             ])
             ->map(function (object $row): object {
                 $after = json_decode((string) $row->after_json, true);

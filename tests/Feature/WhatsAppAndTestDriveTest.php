@@ -1105,6 +1105,7 @@ class WhatsAppAndTestDriveTest extends TestCase
 
     public function test_cloud_welcome_waits_for_approval_and_resumes_without_another_scan(): void
     {
+        VehicleModel::create(['code' => 'UDO', 'display_name' => 'Mahindra UDO', 'active' => true, 'sort_order' => 1]);
         config([
             'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10001',
             'udo.whatsapp_phone_number_id' => '10002', 'udo.whatsapp_graph_version' => 'v24.0',
@@ -1170,6 +1171,7 @@ class WhatsAppAndTestDriveTest extends TestCase
 
     public function test_chatbot_hi_precedes_pending_qr_first_contact_and_does_not_consume_the_vehicle_menu(): void
     {
+        VehicleModel::create(['code' => 'UDO', 'display_name' => 'Mahindra UDO', 'active' => true, 'sort_order' => 1]);
         config([
             'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10001',
             'udo.whatsapp_phone_number_id' => '10002', 'udo.whatsapp_graph_version' => 'v24.0',
@@ -1197,6 +1199,7 @@ class WhatsAppAndTestDriveTest extends TestCase
 
     public function test_cloud_inbound_text_queues_the_udo_menu_while_template_approval_is_pending(): void
     {
+        VehicleModel::create(['code' => 'UDO', 'display_name' => 'Mahindra UDO', 'active' => true, 'sort_order' => 1]);
         config([
             'udo.whatsapp_driver' => 'cloud', 'udo.whatsapp_waba_id' => '10001',
             'udo.whatsapp_phone_number_id' => '10002', 'udo.whatsapp_graph_version' => 'v24.0',

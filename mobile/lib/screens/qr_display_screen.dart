@@ -72,6 +72,10 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
       if (reissued) _scrollTo(_scanKey);
     } on UdoApiException catch (error) {
       if (!mounted) return;
+      if (error.status == 401) {
+        popRouteIfCurrent(context, error.message);
+        return;
+      }
       setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -119,6 +123,10 @@ class _QrDisplayScreenState extends State<QrDisplayScreen> {
       setState(() => _revoked = true);
     } on UdoApiException catch (error) {
       if (!mounted) return;
+      if (error.status == 401) {
+        popRouteIfCurrent(context, error.message);
+        return;
+      }
       setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _loading = false);

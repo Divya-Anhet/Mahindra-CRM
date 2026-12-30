@@ -67,9 +67,22 @@ class ReportingController extends Controller
 
     public function funnel(OperationsReportRequest $request, OperationsReport $reports)
     {
-        return $request->routeIs('api.*')
-            ? response()->json(['data' => $this->funnelCounts($reports, $this->scopedFilters($request, $request->validated()))])
-            : $this->analytics($request, $reports);
+        if (! $request->routeIs('api.*')) {
+            return $this->analytics($request, $reports);
+        }
+
+        $filters = $this->scopedFilters($request, $request->validated());
+        $funnelLeads = $reports->leads(Arr::except($filters, ['status', 'reached_status', 'source', 'query', 'test_drive_stage']));
+
+        return response()->json([
+            'data' => $this->funnelCounts($reports, $filters),
+            'reached_stages' => $reports->funnelStages($funnelLeads),
+            'meta' => [
+                'total_leads' => (clone $funnelLeads)->count(),
+                'data_semantics' => 'current_status',
+                'reached_stages_semantics' => 'distinct_leads_reached',
+            ],
+        ]);
     }
 
     public function performance(OperationsReportRequest $request, OperationsReport $reports)

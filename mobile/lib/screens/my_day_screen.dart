@@ -65,13 +65,14 @@ class _MyDayScreenState extends State<MyDayScreen> {
 
   void _handle(UdoApiException error, ValueChanged<String> show) {
     if (error.status == 401) {
-      Navigator.of(context).pop(error.message);
+      popRouteIfCurrent(context, error.message);
     } else {
       show(error.message);
     }
   }
 
   Future<void> _markAttendance() async {
+    if (_marking) return;
     setState(() {
       _marking = true;
       _attendanceError = null;
@@ -127,7 +128,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
         .push<Object>(MaterialPageRoute(builder: (_) => screen));
     if (!mounted) return;
     if (result is String) {
-      Navigator.of(context).pop(result);
+      popRouteIfCurrent(context, result);
     } else if (result == true) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(context.tr(saved))));
@@ -333,6 +334,16 @@ class _MyDayScreenState extends State<MyDayScreen> {
               Text('Travel claim ₹${claim.amount}: ${claim.statusLabel}'),
               if (claim.decisionReason != null) Text(claim.decisionReason!),
             ],
+            if (!activity.canClaim &&
+                activity.claimBlocker != null &&
+                activity.claimBlocker!.trim().isNotEmpty &&
+                (claim == null || claim.status == 'rejected')) ...[
+              const SizedBox(height: UdoTheme.space2),
+              Text(
+                context.tr(activity.claimBlocker!),
+                style: const TextStyle(color: UdoTheme.muted),
+              ),
+            ],
             if (activity.canClaim ||
                 (activity.lat != null && activity.lng != null))
               Wrap(
@@ -428,6 +439,7 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
   }
 
   Future<void> _submit() async {
+    if (_sending) return;
     final vehicle = _vehicle;
     if (vehicle == null) {
       setState(() => _error = 'Choose the vehicle type.');
@@ -444,11 +456,11 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
         vehicleType: vehicle,
         proofs: _proofs,
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) popRouteIfCurrent(context, true);
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       } else {
         setState(() => _error = error.message);
       }

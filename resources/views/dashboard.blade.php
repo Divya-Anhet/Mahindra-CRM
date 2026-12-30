@@ -337,7 +337,9 @@
             <section class="card" aria-labelledby="stands-bar-heading">
                 <div class="section-head">
                     <h2 id="stands-bar-heading">Leads by Auto Stand</h2>
-                    <a href="{{ route('admin.stands.index') }}">View All &rarr;</a>
+                    @can('manage-master-data')
+                        <a href="{{ route('admin.stands.index') }}">View All &rarr;</a>
+                    @endcan
                 </div>
                 @php $maxStandLeads = max(1, (int) ($topStands->max('leads_count') ?? 1)); @endphp
                 <div class="stand-bars">

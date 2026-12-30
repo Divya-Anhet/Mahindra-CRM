@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
+import '../ui/udo_theme.dart';
 import '../ui/udo_time.dart';
 import 'lead_detail_screen.dart';
 import 'whatsapp_follow_up_screen.dart';
@@ -60,7 +61,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
         return;
       }
       setState(() => _error = error.message);
@@ -94,7 +95,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         );
         if (!mounted) return;
         if (expired != null) {
-          Navigator.of(context).pop(expired);
+          popRouteIfCurrent(context, expired);
           return;
         }
       }
@@ -102,7 +103,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
         return;
       }
       setState(() => _error = error.message);

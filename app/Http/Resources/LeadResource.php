@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Models\AuditLog;
 use App\Models\Consent;
 use App\Models\Suppression;
 use App\Services\TestDriveFeedback;
@@ -21,14 +22,14 @@ class LeadResource extends JsonResource
         $consentGrantedAt = $consent?->granted_at;
         $latestDrive = $this->whenLoaded('latestTestDrive', fn () => $this->latestTestDrive);
         $latestOutbound = $this->whenLoaded('latestOutboundMessage', fn () => $this->latestOutboundMessage);
-        $isAssignedSalespersonDetail = $request->routeIs('api.v1.leads.show')
-            && $user?->role === StaffRole::Salesperson
-            && $this->salesperson_id === $user->id;
+        $checkContactPermission = $user?->role === StaffRole::Salesperson
+            && $this->salesperson_id === $user->id
+            && ($request->routeIs('api.v1.leads.show') || config('udo.lead_number_visibility') === 'full');
 
         return [
             'id' => $this->id,
             'name' => $this->name,
-            'wa_number' => $isAssignedSalespersonDetail
+            'wa_number' => $checkContactPermission
                 ? $this->salespersonContactNumber($consent)
                 : $this->resource->visibleWhatsAppNumber($user),
             'language' => $this->language,
@@ -92,14 +93,23 @@ class LeadResource extends JsonResource
     private function salespersonContactNumber(?Consent $consent): ?string
     {
         $number = $this->wa_number;
-        $phoneOnly = in_array($this->source, ['manual', 'website'], true);
-
         if ($number === null || $this->anonymized_at !== null || $this->status === LeadStatus::Lost
-            || $consent?->withdrawn_at !== null || (! $phoneOnly && $consent?->granted_at === null)
+            || $consent?->withdrawn_at !== null
             || Suppression::active()->where('number_hash', MobileNumber::hashForSuppression($number))->exists()) {
             return MobileNumber::mask($number);
         }
 
-        return $number;
+        if ($consent?->granted_at !== null || in_array($this->source, ['manual', 'website'], true)) {
+            return $number;
+        }
+
+        $phoneFollowUp = $this->phone_follow_up_status !== null && match ($this->source) {
+            'whatsapp' => $this->followUpTasks()->customerRequests()->where('salesperson_id', $this->salesperson_id)->exists(),
+            'referral' => AuditLog::where('record_type', 'leads')->where('record_id', $this->id)
+                ->where('action', 'lead.captured')->where('after_json->portal_capture', true)->exists(),
+            default => false,
+        };
+
+        return $phoneFollowUp ? $number : MobileNumber::mask($number);
     }
 }

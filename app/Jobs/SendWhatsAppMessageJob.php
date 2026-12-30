@@ -9,6 +9,7 @@ use App\Models\Lead;
 use App\Models\MessageLog;
 use App\Models\TestDrive;
 use App\Models\TestDriveSlot;
+use App\Models\VehicleModel;
 use App\Models\WhatsAppCampaign;
 use App\Services\ChatbotFlowService;
 use App\Services\LeadStateMachine;
@@ -735,15 +736,40 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         if ($log->template_name === TemplateRegistry::FIRST_CONTACT_SESSION) {
             $intro = isset($placeholders['referrer_name']) ? str_replace(':name', $placeholders['referrer_name'], $text(':name referred you to Mahindra UDO.'))."\n" : '';
+            if (! $useSession) {
+                return ['session_list', WhatsAppSendResult::permanentFailure('window_closed', 'The WhatsApp conversation window closed before the welcome could be sent.')];
+            }
 
-            return ['session_list', $useSession
-                ? $gateway->sendInteractiveList(
-                    $lead->wa_number,
-                    $intro.$text('Thank you for choosing CAI Mahindra. Which vehicle do you like?'),
-                    $text('Choose a vehicle'),
-                    [['title' => $text('Vehicles'), 'rows' => [['id' => 'model_select:UDO', 'title' => 'Mahindra UDO']]]],
-                )
-                : WhatsAppSendResult::permanentFailure('window_closed', 'The WhatsApp conversation window closed before the welcome could be sent.')];
+            $models = VehicleModel::where('active', true)->orderBy('sort_order')->orderBy('id')->get(['id', 'code', 'display_name']);
+            $rows = [];
+            if ($models->isEmpty()) {
+                return ['session_list', WhatsAppSendResult::permanentFailure('no_active_vehicle_models', 'No active vehicle models are configured.')];
+            } elseif ($models->count() <= 10) {
+                foreach ($models as $model) {
+                    $rows[] = ['id' => 'model_select:'.$model->code, 'title' => mb_substr($model->display_name, 0, 24)];
+                }
+            } else {
+                // Respect Meta's 10-row interactive list cap by paginating 9 active models per page plus a navigation row.
+                $pageSize = 9;
+                $totalPages = (int) ceil($models->count() / $pageSize);
+                $page = max(1, min($totalPages, (int) ($placeholders['menu_page'] ?? 1)));
+                $slice = $models->slice(($page - 1) * $pageSize, $pageSize);
+                foreach ($slice as $model) {
+                    $rows[] = ['id' => 'model_select:'.$model->code, 'title' => mb_substr($model->display_name, 0, 24)];
+                }
+                $nextPage = $page < $totalPages ? $page + 1 : 1;
+                $rows[] = [
+                    'id' => 'model_menu_page:'.$nextPage,
+                    'title' => mb_substr($page < $totalPages ? $text('More vehicles') : $text('Back to first vehicles'), 0, 24),
+                ];
+            }
+
+            return ['session_list', $gateway->sendInteractiveList(
+                $lead->wa_number,
+                $intro.$text('Thank you for choosing CAI Mahindra. Which vehicle do you like?'),
+                $text('Choose a vehicle'),
+                [['title' => $text('Vehicles'), 'rows' => $rows]],
+            )];
         }
 
         if ($useSession && $logicalName === TemplateRegistry::CATALOG && $asset !== null) {

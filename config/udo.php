@@ -71,7 +71,6 @@ return [
     'hsts_max_age' => (int) env('UDO_HSTS_MAX_AGE', 15552000),
     'qr_expiry_mode' => env('UDO_QR_EXPIRY_MODE', 'end_of_day_ist'),
     'qr_expiry_hours' => is_numeric(env('UDO_QR_EXPIRY_HOURS')) ? (int) env('UDO_QR_EXPIRY_HOURS') : null,
-    'visit_gps_enabled' => (bool) env('UDO_VISIT_GPS_ENABLED', false),
     'visit_observed_count_enabled' => (bool) env('UDO_VISIT_OBSERVED_COUNT_ENABLED', false),
     'lead_number_visibility' => env('UDO_LEAD_NUMBER_VISIBILITY', 'masked'),
     'whatsapp_driver' => env('UDO_WHATSAPP_DRIVER', 'fake'),

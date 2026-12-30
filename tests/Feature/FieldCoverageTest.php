@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Services\CustomerAllocations;
 use App\Services\FieldCoverage;
 use App\Services\HistoricalSalesAttribution;
+use App\Services\OperationsReport;
 use App\Services\PurchaseService;
 use App\Services\TargetRules;
 use Carbon\CarbonImmutable;
@@ -76,11 +77,13 @@ class FieldCoverageTest extends TestCase
         app(CustomerAllocations::class)->allocate($customers->pluck('id')->all(), $this->seller, CarbonImmutable::today('Asia/Kolkata'), $this->admin);
         $this->visit($customers[0], '2026-12-24 10:00', 11.0);
         $this->visit($customers[1], '2026-12-24 10:30');
+        $this->visit($customers[2], '2026-12-24 10:45', 11.0);
+        CustomerVisit::where('customer_id', $customers[2]->id)->update(['lng' => null]);
 
         $this->assertSame(['value' => 4, 'target' => 200], $this->figure('allocated'));
         $this->assertSame(['value' => 4, 'target' => 5], $this->figure('allocated_today'));
         $this->assertSame(['value' => 1, 'target' => 10], $this->figure('visited_today'));
-        $this->assertSame(2, $this->figure('still_to_visit')['value']);
+        $this->assertSame(3, $this->figure('still_to_visit')['value']);
         $this->assertSame(1, $this->figure('covered')['value']);
     }
 
@@ -150,6 +153,19 @@ class FieldCoverageTest extends TestCase
         $ambiguous = app(HistoricalSalesAttribution::class)->ambiguousRecords();
         $this->assertCount(1, $ambiguous);
         $this->assertSame($ambiguousLead->id, $ambiguous[0]['lead_id']);
+        $retailBefore->purchase()->update(['salesperson_id' => null]);
+        $performance = app(OperationsReport::class)->performance([])->get()->keyBy('id');
+        $this->assertEquals(1, $performance[$this->seller->id]->purchased_count);
+        $this->assertEquals(1, $performance[$second->id]->purchased_count);
+        $stand = AutoStand::create(['name' => 'Coverage', 'locality' => 'Town', 'auto_count' => 5, 'active' => true]);
+        $retailBefore->update(['stand_id' => $stand->id]);
+        $retailAfter->update(['stand_id' => $stand->id]);
+        $ambiguousLead->update(['stand_id' => $stand->id]);
+        $reports = app(OperationsReport::class);
+        $this->assertEquals(1, $reports->standPerformance(['salesperson_id' => $this->seller->id])->findOrFail($stand->id)->purchased_count);
+        $this->assertEquals(1, $reports->standPerformance(['team_salesperson_ids' => [$second->id]])->findOrFail($stand->id)->purchased_count);
+        $this->assertEquals(0, $reports->standPerformance(['team_salesperson_ids' => []])->findOrFail($stand->id)->purchased_count);
+        $this->assertEquals(3, $reports->standPerformance([])->findOrFail($stand->id)->purchased_count);
         $this->artisan('udo:audit-sales-attribution')->assertExitCode(1);
     }
 

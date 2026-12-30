@@ -36,6 +36,8 @@ class FakeUdoApi extends UdoApi {
   List<StaffNotification> notifications = const [];
   final readNotices = <int>{};
   Future<void>? pendingNotificationRefresh;
+  Future<int>? pendingUnreadCount;
+  Future<void>? pendingTaskSave;
   bool duplicatePlateResult = false;
   final standRequests = <({String? query, String? category, int page})>[];
   Future<PaginatedResult<AutoStand>> Function(String?, String?, int)?
@@ -102,9 +104,12 @@ class FakeUdoApi extends UdoApi {
   }
 
   @override
-  Future<int> fetchUnreadNotificationCount(String token) async => notifications
-      .where((item) => !item.isRead && !readNotices.contains(item.id))
-      .length;
+  Future<int> fetchUnreadNotificationCount(String token) async {
+    if (pendingUnreadCount case final pending?) return pending;
+    return notifications
+        .where((item) => !item.isRead && !readNotices.contains(item.id))
+        .length;
+  }
 
   @override
   Future<PaginatedResult<StaffNotification>> fetchNotifications(
@@ -291,6 +296,7 @@ class FakeUdoApi extends UdoApi {
     Map<String, dynamic> input,
   ) async {
     if (taskSaveError case final error?) throw error;
+    await pendingTaskSave;
     submittedTask = input;
   }
 
@@ -634,6 +640,41 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     expect(api.submittedTask, isNull);
   });
+
+  testWidgets(
+    'two expired requests dismiss the open task editor and clear the stored session',
+    (tester) async {
+      final unread = Completer<int>();
+      final save = Completer<void>();
+      final api = FakeUdoApi()
+        ..pendingUnreadCount = unread.future
+        ..pendingTaskSave = save.future;
+      await _signInAsTestStaff(tester, api);
+      await tester.drag(find.byType(ListView).first, const Offset(0, -440));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tasks'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Call demo driver'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), 'Customer called.');
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pump();
+      const revoked = UdoApiException('Session expired.', 401);
+      unread.completeError(revoked);
+      save.completeError(revoked);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(find.text('Call demo driver'), findsNothing);
+      expect(api.submittedTask, isNull);
+      expect(
+        await const FlutterSecureStorage().read(
+          key: 'udo.session:https://staff.example.test',
+        ),
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'formats India midnight for API timestamps with different offsets',

@@ -15,9 +15,29 @@ class WorkActivity extends Model
 
     protected $fillable = ['salesperson_id', 'type', 'transport', 'customer_id', 'customer_visit_id', 'happened_at', 'lat', 'lng', 'km_entered', 'notes', 'submission_key'];
 
+    private bool $kilometresPreloaded = false;
+
+    private ?float $preloadedKilometres = null;
+
     protected function casts(): array
     {
         return ['happened_at' => 'datetime', 'lat' => 'float', 'lng' => 'float', 'km_entered' => 'float'];
+    }
+
+    public function setPreloadedKilometres(?float $kilometres): void
+    {
+        $this->kilometresPreloaded = true;
+        $this->preloadedKilometres = $kilometres;
+    }
+
+    public function hasPreloadedKilometres(): bool
+    {
+        return $this->kilometresPreloaded;
+    }
+
+    public function preloadedKilometres(): ?float
+    {
+        return $this->preloadedKilometres;
     }
 
     public function salesperson(): BelongsTo

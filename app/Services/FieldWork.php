@@ -10,6 +10,7 @@ use App\Models\CustomerVisit;
 use App\Models\User;
 use App\Models\WorkActivity;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -119,19 +120,26 @@ class FieldWork
      */
     public function kilometres(WorkActivity $activity): ?float
     {
+        if ($activity->hasPreloadedKilometres()) {
+            return $activity->preloadedKilometres();
+        }
+
         $day = CarbonImmutable::instance($activity->happened_at)->setTimezone($this->timezone());
         $method = $this->rules->value('km_method', on: $day);
         if ($method === 'entered') {
             return $activity->km_entered;
         }
-        if ($method !== 'estimated' || $activity->lat === null) {
+        if ($method !== 'estimated' || $activity->lat === null || $activity->lng === null) {
             return null;
         }
 
         $start = $day->startOfDay()->utc();
         $attendance = Attendance::where('salesperson_id', $activity->salesperson_id)
-            ->where('work_date', $day->toDateString())->where('marked_at', '<=', $activity->happened_at)->first();
-        $previous = WorkActivity::where('salesperson_id', $activity->salesperson_id)->whereNotNull('lat')
+            ->where('work_date', $day->toDateString())
+            ->whereNotNull('lat')->whereNotNull('lng')
+            ->where('marked_at', '<=', $activity->happened_at)->first();
+        $previous = WorkActivity::where('salesperson_id', $activity->salesperson_id)
+            ->whereNotNull('lat')->whereNotNull('lng')
             ->where('happened_at', '>=', $start)
             ->where(fn ($query) => $query->where('happened_at', '<', $activity->happened_at)
                 ->orWhere(fn ($tie) => $tie->where('happened_at', $activity->happened_at)->where('id', '<', $activity->id)))
@@ -143,6 +151,131 @@ class FieldWork
         };
 
         return $from === null ? null : round(self::metresBetween($from->lat, $from->lng, $activity->lat, $activity->lng) / 1000, 2);
+    }
+
+    /**
+     * Preload kilometres onto a collection of WorkActivity models to eliminate N+1 queries
+     * across both resource serialization and travel-claim blocker evaluation.
+     *
+     * @param  Collection<int, WorkActivity>  $activities
+     * @return array<int, float|null>
+     */
+    public function preloadKilometres(Collection $activities): array
+    {
+        $resolved = $this->kilometresFor($activities);
+        foreach ($activities as $activity) {
+            if ($activity instanceof WorkActivity) {
+                $activity->setPreloadedKilometres($resolved[$activity->id] ?? null);
+            }
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * Batched kilometres per activity using at most 2 bulk queries (avoids N+1 queries on field-work lists and API collections).
+     *
+     * @param  Collection<int, WorkActivity>  $activities
+     * @return array<int, float|null>
+     */
+    public function kilometresFor(Collection $activities): array
+    {
+        if ($activities->isEmpty()) {
+            return [];
+        }
+
+        $timezone = $this->timezone();
+        $results = [];
+        $estimatedGroups = [];
+        $peopleByDay = [];
+
+        $grouped = $activities->groupBy(fn (WorkActivity $activity): string => $activity->salesperson_id.'|'.CarbonImmutable::instance($activity->happened_at)->setTimezone($timezone)->toDateString());
+
+        foreach ($grouped as $key => $group) {
+            [$personIdStr, $dateStr] = explode('|', $key, 2);
+            $personId = (int) $personIdStr;
+            $day = CarbonImmutable::createFromFormat('!Y-m-d', $dateStr, $timezone);
+            $method = $this->rules->value('km_method', on: $day);
+
+            if ($method === 'entered') {
+                foreach ($group as $activity) {
+                    $results[$activity->id] = $activity->km_entered;
+                }
+
+                continue;
+            }
+            if ($method !== 'estimated') {
+                foreach ($group as $activity) {
+                    $results[$activity->id] = null;
+                }
+
+                continue;
+            }
+
+            $estimatedGroups[$key] = $group;
+            $peopleByDay[$dateStr][] = $personId;
+        }
+
+        if ($estimatedGroups === []) {
+            return $results;
+        }
+
+        $attendances = Attendance::where(function ($query) use ($peopleByDay): void {
+            foreach ($peopleByDay as $date => $people) {
+                $query->orWhere(fn ($rows) => $rows->where('work_date', $date)->whereIn('salesperson_id', $people));
+            }
+        })
+            ->whereNotNull('lat')->whereNotNull('lng')
+            ->get(['salesperson_id', 'work_date', 'marked_at', 'lat', 'lng'])
+            ->keyBy(fn (Attendance $attendance): string => $attendance->salesperson_id.'|'.$attendance->work_date->toDateString());
+
+        $allDayActivities = WorkActivity::where(function ($query) use ($peopleByDay, $timezone): void {
+            foreach ($peopleByDay as $date => $people) {
+                $day = CarbonImmutable::parse($date, $timezone);
+                $query->orWhere(fn ($rows) => $rows->whereIn('salesperson_id', $people)
+                    ->where('happened_at', '>=', $day->utc())->where('happened_at', '<', $day->addDay()->utc()));
+            }
+        })
+            ->whereNotNull('lat')->whereNotNull('lng')
+            ->orderBy('happened_at')->orderBy('id')
+            ->get(['id', 'salesperson_id', 'happened_at', 'lat', 'lng'])
+            ->groupBy(fn (WorkActivity $activity): string => $activity->salesperson_id.'|'.CarbonImmutable::instance($activity->happened_at)->setTimezone($timezone)->toDateString());
+
+        foreach ($estimatedGroups as $key => $group) {
+            $points = collect();
+            if (($attendance = $attendances->get($key)) !== null) {
+                $points->push([
+                    'kind' => 'attendance', 'id' => 0,
+                    'at' => $attendance->marked_at->getTimestamp(),
+                    'lat' => (float) $attendance->lat, 'lng' => (float) $attendance->lng,
+                ]);
+            }
+            foreach ($allDayActivities->get($key, collect()) as $dayActivity) {
+                $points->push([
+                    'kind' => 'activity', 'id' => $dayActivity->id,
+                    'at' => $dayActivity->happened_at->getTimestamp(),
+                    'lat' => (float) $dayActivity->lat, 'lng' => (float) $dayActivity->lng,
+                ]);
+            }
+            $ordered = $points->sort(fn (array $a, array $b): int => [$a['at'], $a['id']] <=> [$b['at'], $b['id']])->values();
+            $byActivityId = [];
+            for ($i = 0; $i < $ordered->count(); $i++) {
+                if ($ordered[$i]['kind'] !== 'activity') {
+                    continue;
+                }
+                $byActivityId[$ordered[$i]['id']] = $i === 0
+                    ? null
+                    : round(self::metresBetween($ordered[$i - 1]['lat'], $ordered[$i - 1]['lng'], $ordered[$i]['lat'], $ordered[$i]['lng']) / 1000, 2);
+            }
+
+            foreach ($group as $activity) {
+                $results[$activity->id] = ($activity->lat === null || $activity->lng === null)
+                    ? null
+                    : ($byActivityId[$activity->id] ?? null);
+            }
+        }
+
+        return $results;
     }
 
     /**
@@ -200,7 +333,7 @@ class FieldWork
 
             $points = collect();
             $attendance = $attendanceByPerson->get($id);
-            if ($attendance !== null) {
+            if ($attendance !== null && $attendance->lat !== null && $attendance->lng !== null) {
                 $points->push([
                     'at' => $attendance->marked_at->getTimestamp(),
                     'tie' => 0,

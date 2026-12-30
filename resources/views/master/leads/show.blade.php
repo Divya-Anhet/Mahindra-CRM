@@ -3,8 +3,8 @@
 @section('title', $lead->name)
 
 @section('content')
-    <a class="back-link" href="{{ auth()->user()->can('view-all-leads-reports') ? route('admin.leads.index') : route('admin.test-drives.index') }}">
-        <x-ui.icon name="left" /> {{ auth()->user()->can('view-all-leads-reports') ? 'Back to leads' : 'Back to test drives' }}
+    <a class="back-link" href="{{ auth()->user()->can('view-team-leads-reports') ? route('admin.leads.index') : route('admin.test-drives.index') }}">
+        <x-ui.icon name="left" /> {{ auth()->user()->can('view-team-leads-reports') ? 'Back to leads' : 'Back to test drives' }}
     </a>
     <div class="page-heading">
         <div>

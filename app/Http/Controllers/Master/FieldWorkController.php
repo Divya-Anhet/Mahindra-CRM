@@ -28,6 +28,10 @@ class FieldWorkController extends Controller
         $people = isset($filters['salesperson_id']) ? $salespeople->where('id', (int) $filters['salesperson_id'])->values() : $salespeople;
 
         $dailyKm = collect($fieldWork->dailyKilometresFor($people->modelKeys(), $date));
+        $activities = WorkActivity::whereIn('salesperson_id', $people->modelKeys())
+            ->where('happened_at', '>=', $date->utc())->where('happened_at', '<', $date->addDay()->utc())
+            ->with(['salesperson:id,name', 'customer:id,name', 'claim'])->orderBy('happened_at')->orderBy('id')->paginate(50)->withQueryString();
+        $activityKm = $fieldWork->preloadKilometres($activities->getCollection());
 
         return view('master.field-work.index', [
             'date' => $date,
@@ -36,9 +40,8 @@ class FieldWorkController extends Controller
             'people' => $people,
             'attendance' => Attendance::whereIn('salesperson_id', $people->modelKeys())->where('work_date', $date->toDateString())->with('showroom:id,name')->get()->keyBy('salesperson_id'),
             'dailyKm' => $dailyKm,
-            'activities' => WorkActivity::whereIn('salesperson_id', $people->modelKeys())
-                ->where('happened_at', '>=', $date->utc())->where('happened_at', '<', $date->addDay()->utc())
-                ->with(['salesperson:id,name', 'customer:id,name', 'claim'])->orderBy('happened_at')->orderBy('id')->paginate(50)->withQueryString(),
+            'activities' => $activities,
+            'activityKm' => $activityKm,
             'fieldWork' => $fieldWork,
         ]);
     }

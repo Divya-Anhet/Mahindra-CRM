@@ -12,6 +12,9 @@
         @endif
         @unless(config('udo.warm_category_enabled'))
             <x-ui.feedback type="notice">Warm stand classification is disabled pending client approval.</x-ui.feedback>
+            @if($thresholds->weak_max !== null && $thresholds->hot_min !== null && $thresholds->hot_min > $thresholds->weak_max + 1)
+                <x-ui.feedback type="notice">Counts from {{ $thresholds->weak_max + 1 }} to {{ $thresholds->hot_min - 1 }} currently have no category while Warm classification is disabled.</x-ui.feedback>
+            @endif
         @else
             @if($thresholds->weak_max !== null && $thresholds->hot_min !== null && $thresholds->hot_min > $thresholds->weak_max + 1 && $thresholds->warm_max !== $thresholds->hot_min - 1)
                 @php

@@ -4,6 +4,7 @@ import '../ui/language.dart';
 
 import '../api/udo_api.dart';
 import '../ui/udo_notice.dart';
+import '../ui/udo_theme.dart';
 import 'lead_detail_screen.dart';
 
 class WhatsAppFollowUpScreen extends StatefulWidget {
@@ -44,7 +45,7 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       } else {
         setState(() => _error = error.message);
       }
@@ -84,7 +85,7 @@ class _WhatsAppFollowUpScreenState extends State<WhatsAppFollowUpScreen> {
         ),
       ),
     );
-    if (mounted && expired != null) Navigator.of(context).pop(expired);
+    if (mounted && expired != null) popRouteIfCurrent(context, expired);
   });
 
   @override

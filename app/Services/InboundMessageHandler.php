@@ -190,7 +190,7 @@ class InboundMessageHandler
                 // and advances the lead from new to whatsapp_sent.
                 if (in_array($lockedLead->status, [LeadStatus::New, LeadStatus::WhatsappSent], true)
                     && in_array($type, ['button', 'interactive'], true)
-                    && ($input === 'open_udo_menu' || str_starts_with($input, 'model_select:'))) {
+                    && ($input === 'open_udo_menu' || str_starts_with($input, 'model_select:') || str_starts_with($input, 'model_menu_page:'))) {
                     $prompts = $journey ?? app(WhatsAppJourney::class);
                     $welcome = $prompts->latestAttempt($lockedLead, TemplateRegistry::FIRST_CONTACT, TemplateRegistry::FIRST_CONTACT_REFERRAL);
                     if ($welcome === null || ! $prompts->belongsToActiveBookingConsent($lockedLead, $welcome)
@@ -202,6 +202,11 @@ class InboundMessageHandler
                 if ($lockedLead->status === LeadStatus::WhatsappSent) {
                     if ($input === 'open_udo_menu') {
                         $this->outbound->queueModelMenu($lockedLead);
+
+                        return 'vehicle_menu_requested';
+                    }
+                    if ($type === 'interactive' && preg_match('/\Amodel_menu_page:([1-9][0-9]*)\z/', $input, $pageMatch) === 1) {
+                        $this->outbound->queueModelMenu($lockedLead, (int) $pageMatch[1], $providerMessageId);
 
                         return 'vehicle_menu_requested';
                     }

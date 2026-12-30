@@ -7,10 +7,12 @@ use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
 use App\Models\AutoStand;
 use App\Models\Lead;
+use App\Models\Purchase;
 use App\Models\TestDrive;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class OperationsReport
@@ -82,11 +84,20 @@ class OperationsReport
     {
         return match ($metric) {
             'vehicle_bookings' => $leads->where(function (Builder $query) use ($filters): void {
-                $query->whereHas('statusHistory', fn (Builder $history) => $this->within($history->where('action', 'lead.classification')
-                    ->where('after_json->classification', LeadClassification::Booked->value), 'created_at', $filters));
+                $fromUtc = isset($filters['from'])
+                    ? CarbonImmutable::parse($filters['from'], 'Asia/Kolkata')->startOfDay()->utc()
+                    : null;
+                $untilUtc = isset($filters['to'])
+                    ? CarbonImmutable::parse($filters['to'], 'Asia/Kolkata')->addDay()->startOfDay()->utc()
+                    : null;
+                $qualifyingLeadIds = app(HistoricalSalesAttribution::class)
+                    ->qualifyingBookingQuery($fromUtc, $untilUtc)
+                    ->select('booking_evt.record_id');
+
+                $query->whereIn('leads.id', $qualifyingLeadIds);
 
                 // A legacy Booked classification without history has no known booking date.
-                if (! isset($filters['from']) && ! isset($filters['to'])) {
+                if ($fromUtc === null && $untilUtc === null) {
                     $query->orWhere('classification', LeadClassification::Booked);
                 }
             }),
@@ -127,6 +138,17 @@ class OperationsReport
         $bookings = $this->bookedAppointmentCount($filters)
             ->whereHas('lead', fn (Builder $lead) => $this->forStand($lead, $filters)->whereColumn('salesperson_id', 'users.id'));
 
+        $purchases = $this->purchaseEvents($filters);
+        $historicalOwners = $this->legacyPurchaseOwners($purchases);
+        $purchases->where(function (Builder $owners) use ($historicalOwners): void {
+            $owners->whereColumn('purchases.salesperson_id', 'users.id');
+            foreach ($historicalOwners as $ownerId => $events) {
+                $owners->orWhere(fn (Builder $legacy) => $legacy->whereNull('purchases.salesperson_id')
+                    ->where('users.id', $ownerId)->whereIntegerInRaw('purchases.lead_id', $events->pluck('lead_id')));
+            }
+        });
+        $purchases->selectRaw('COUNT(DISTINCT purchases.lead_id)');
+
         return User::select(['id', 'name', 'active'])->where('role', StaffRole::Salesperson)
             ->when(isset($filters['team_salesperson_ids']), fn (Builder $query) => $query->whereIn('id', $filters['team_salesperson_ids'] ?: [-1]))
             ->when($filters['salesperson_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
@@ -136,15 +158,46 @@ class OperationsReport
                 'leads as referred_count' => fn (Builder $query) => $this->within($this->forStand($query, $filters)->where('source', 'referral'), 'created_at', $filters),
                 'leads as attended_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('testDrives',
                     fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
-                'leads as purchased_count' => fn (Builder $query) => $this->forStand($query, $filters)->whereHas('purchase',
-                    fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
-            ])->addSelect(['booked_count' => $bookings]);
+            ])->addSelect(['booked_count' => $bookings, 'purchased_count' => $purchases]);
+    }
+
+    private function purchaseEvents(array $filters): Builder
+    {
+        $purchases = Purchase::query()
+            ->join('leads', 'leads.id', '=', 'purchases.lead_id')
+            ->when(isset($filters['stand_id']), fn (Builder $query) => $query->where('leads.stand_id', $filters['stand_id']))
+            ->when(isset($filters['classification']), fn (Builder $query) => $query->where('leads.classification', $filters['classification']));
+
+        return $this->within($purchases, 'verified_at', $filters);
+    }
+
+    private function legacyPurchaseOwners(Builder $purchases): Collection
+    {
+        $legacy = (clone $purchases)->whereNull('purchases.salesperson_id')->toBase()->get([
+            'purchases.lead_id', 'leads.salesperson_id as current_salesperson_id',
+            'purchases.verified_at as event_at', 'purchases.salesperson_id as explicit_salesperson_id',
+        ]);
+
+        return app(HistoricalSalesAttribution::class)->resolve($legacy)
+            ->where('ambiguous', false)->whereNotNull('salesperson_id')->groupBy('salesperson_id');
     }
 
     public function standPerformance(array $filters): Builder
     {
         $bookings = $this->bookedAppointmentCount($filters)
             ->whereHas('lead', fn (Builder $lead) => $this->forStaff($lead, $filters)->whereColumn('stand_id', 'auto_stands.id'));
+
+        $purchases = $this->purchaseEvents($filters);
+        $ownerIds = $filters['team_salesperson_ids'] ?? null;
+        if (isset($filters['salesperson_id'])) {
+            $ownerIds = $ownerIds === null ? [$filters['salesperson_id']] : array_intersect($ownerIds, [$filters['salesperson_id']]);
+        }
+        if ($ownerIds !== null) {
+            $legacyIds = $this->legacyPurchaseOwners($purchases)->only($ownerIds)->collapse()->pluck('lead_id');
+            $purchases->where(fn (Builder $owners) => $owners->whereIn('purchases.salesperson_id', $ownerIds)
+                ->orWhere(fn (Builder $legacy) => $legacy->whereNull('purchases.salesperson_id')->whereIntegerInRaw('purchases.lead_id', $legacyIds)));
+        }
+        $purchases->whereColumn('leads.stand_id', 'auto_stands.id')->selectRaw('COUNT(DISTINCT purchases.lead_id)');
 
         return AutoStand::select(['id', 'name', 'locality', 'active'])
             ->when($filters['stand_id'] ?? null, fn (Builder $query, $id) => $query->whereKey($id))
@@ -154,9 +207,7 @@ class OperationsReport
                 'leads as referred_count' => fn (Builder $query) => $this->within($this->forStaff($query, $filters)->where('source', 'referral'), 'created_at', $filters),
                 'leads as attended_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('testDrives',
                     fn (Builder $drive) => $this->within($drive->where('attendance', 'attended'), 'attended_at', $filters)),
-                'leads as purchased_count' => fn (Builder $query) => $this->forStaff($query, $filters)->whereHas('purchase',
-                    fn (Builder $purchase) => $this->within($purchase, 'verified_at', $filters)),
-            ])->addSelect(['booked_count' => $bookings]);
+            ])->addSelect(['booked_count' => $bookings, 'purchased_count' => $purchases]);
     }
 
     private function bookedAppointmentCount(array $filters): Builder

@@ -226,8 +226,7 @@ class WhatsAppCustomerJourney
             'feedback_at' => $submittedAt->toIso8601String(),
         ], action: 'test_drive.customer_feedback');
 
-        $threshold = (int) config('udo.low_rating_threshold');
-        if ($negative || ($rating !== null && $threshold >= 1 && $threshold <= 5 && $rating <= $threshold)) {
+        if ($negative || app(TestDriveFeedback::class)->isLowRating($rating, preferStrictBelow: false)) {
             $this->notifications->feedbackAlert($lead, $drive);
         }
 

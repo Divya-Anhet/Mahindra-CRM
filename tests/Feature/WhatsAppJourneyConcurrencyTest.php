@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Contracts\WhatsAppGateway;
 use App\Enums\LeadStatus;
 use App\Enums\StaffRole;
+use App\Enums\TargetRuleGroup;
 use App\Jobs\SendWhatsAppMessageJob;
 use App\Models\AppSetting;
 use App\Models\AutoStand;
@@ -26,6 +27,7 @@ use App\Services\OutboundMessageService;
 use App\Services\PurchaseService;
 use App\Services\QrTokenService;
 use App\Services\StaffOtp;
+use App\Services\TargetRules;
 use App\Services\TemplateRegistry;
 use App\Services\WhatsApp\DeliveryStatuses;
 use Carbon\CarbonImmutable;
@@ -555,7 +557,7 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
                 $this->startWorker($worker);
                 $waiting = false;
                 for ($attempt = 0; $attempt < 100 && ! $waiting; $attempt++) {
-                    $waiting = collect(DB::select('SHOW PROCESSLIST'))->contains(
+                    $waiting = collect(DB::select('SHOW FULL PROCESSLIST'))->contains(
                         fn (object $process): bool => str_contains(strtolower($process->Info ?? ''), 'from `leads`')
                             && str_contains(strtolower($process->Info ?? ''), 'for update'),
                     );
@@ -573,6 +575,130 @@ class WhatsAppJourneyConcurrencyTest extends TestCase
             if ($allocateFirst) {
                 $this->assertStringContainsString('task:'.$task->id, $worker->getOutput());
             }
+        } finally {
+            $worker->stop();
+        }
+    }
+
+    public function test_concurrent_next_unallocated_allocations_claim_disjoint_customers_without_stealing(): void
+    {
+        $sellerA = User::create(['name' => 'Seller Batch A', 'mobile' => '+919000000090', 'role' => StaffRole::Salesperson, 'active' => true]);
+        $sellerB = User::create(['name' => 'Seller Batch B', 'mobile' => '+919000000091', 'role' => StaffRole::Salesperson, 'active' => true]);
+        $admin = User::create(['name' => 'Batch Allocator', 'mobile' => '+919000000092', 'role' => StaffRole::Admin, 'active' => true]);
+        $ids = [];
+        for ($i = 1; $i <= 6; $i++) {
+            $ids[] = Customer::create([
+                'name' => sprintf('Pool Customer %02d', $i),
+                'mobile' => sprintf('+9198765900%02d', $i),
+                'source' => 'import',
+            ])->id;
+        }
+
+        $workerCode = <<<PHP
+        \$res = app(App\Services\CustomerAllocations::class)->allocateNextUnallocated(
+            App\Models\Customer::query()->whereNull('anonymized_at'),
+            3,
+            App\Models\User::findOrFail({$sellerB->id}),
+            Carbon\CarbonImmutable::today('Asia/Kolkata'),
+            App\Models\User::findOrFail({$admin->id}),
+        );
+        echo 'allocated:'.\$res['allocated'];
+        PHP;
+        $worker = $this->worker($workerCode);
+
+        try {
+            DB::transaction(function () use ($ids, $sellerA, $admin, $worker): void {
+                Customer::whereKey($ids[0])->lockForUpdate()->firstOrFail();
+                $this->startWorker($worker);
+                $waiting = false;
+                for ($attempt = 0; $attempt < 100 && ! $waiting; $attempt++) {
+                    $waiting = collect(DB::select('SHOW FULL PROCESSLIST'))->contains(
+                        fn (object $process): bool => str_contains(strtolower($process->Info ?? ''), 'from `customers`')
+                            && str_contains(strtolower($process->Info ?? ''), 'for update'),
+                    );
+                    if (! $waiting) {
+                        usleep(20_000);
+                    }
+                }
+                $this->assertTrue($waiting, 'The second connection must contend for the locked unallocated customer row.');
+                app(CustomerAllocations::class)->allocateNextUnallocated(
+                    Customer::query()->whereNull('anonymized_at'),
+                    3,
+                    $sellerA,
+                    CarbonImmutable::today('Asia/Kolkata'),
+                    $admin,
+                );
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $this->assertStringContainsString('allocated:3', $worker->getOutput());
+            $this->assertSame(3, Customer::where('salesperson_id', $sellerA->id)->count());
+            $this->assertSame(3, Customer::where('salesperson_id', $sellerB->id)->count());
+            $this->assertSame(0, Customer::whereNull('salesperson_id')->count());
+        } finally {
+            $worker->stop();
+        }
+    }
+
+    public function test_two_admins_cannot_exceed_the_same_salespersons_monthly_limit(): void
+    {
+        $seller = User::create(['name' => 'Recipient', 'mobile' => '+919000000090', 'role' => StaffRole::Salesperson, 'active' => true]);
+        $first = User::create(['name' => 'Allocator A', 'mobile' => '+919000000091', 'role' => StaffRole::Admin, 'active' => true]);
+        $second = User::create(['name' => 'Allocator B', 'mobile' => '+919000000092', 'role' => StaffRole::Admin, 'active' => true]);
+        $day = CarbonImmutable::today('Asia/Kolkata')->addMonthNoOverflow()->startOfMonth();
+        app(TargetRules::class)->save(TargetRuleGroup::Allocation, [
+            'monthly_allocation_limit' => 1, 'allocation_limit_action' => 'block',
+        ], $day, $seller, $first);
+        foreach (['+919876590001', '+919876590002'] as $mobile) {
+            Customer::create(['name' => 'Pool customer', 'mobile' => $mobile, 'source' => 'import']);
+        }
+        $worker = $this->worker(<<<PHP
+        try {
+            app(App\Services\CustomerAllocations::class)->allocateNextUnallocated(App\Models\Customer::query(), 1,
+                App\Models\User::findOrFail({$seller->id}), Carbon\CarbonImmutable::parse('{$day->toDateString()}', 'Asia/Kolkata'),
+                App\Models\User::findOrFail({$second->id}));
+        } catch (Illuminate\Validation\ValidationException \$error) {
+            echo \$error->errors()['customer_ids'][0] ?? '';
+        }
+        PHP);
+        try {
+            DB::transaction(function () use ($seller, $first, $day, $worker): void {
+                User::whereKey($seller->id)->lockForUpdate()->firstOrFail();
+                $this->startWorker($worker);
+                app(CustomerAllocations::class)->allocateNextUnallocated(Customer::query(), 1, $seller, $day, $first);
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $this->assertStringContainsString('The limit is 1.', $worker->getOutput());
+            $this->assertSame(1, Customer::where('salesperson_id', $seller->id)->count());
+            $this->assertSame(1, Customer::whereNull('salesperson_id')->count());
+        } finally {
+            $worker->stop();
+        }
+    }
+
+    public function test_concurrent_menu_retries_replace_a_failed_attempt_once(): void
+    {
+        Queue::fake();
+        $lead = $this->lead();
+        $this->grantConsent($lead);
+        $lead->messageLogs()->create(['direction' => 'in', 'message_type' => 'text', 'provider_id' => 'menu-window', 'status' => 'received', 'sent_at' => now('UTC'), 'payload_redacted' => []]);
+        $failed = $lead->messageLogs()->create(['direction' => 'out', 'message_type' => 'session_list', 'template_name' => TemplateRegistry::FIRST_CONTACT_SESSION, 'status' => 'failed',
+            'error_code' => 'no_active_vehicle_models', 'transition_key' => "vehicle_menu:{$lead->id}", 'payload_redacted' => []]);
+        $worker = $this->worker(<<<PHP
+        Illuminate\Support\Facades\Queue::fake();
+        echo 'menu:'.app(App\Services\OutboundMessageService::class)->queueModelMenu(App\Models\Lead::findOrFail({$lead->id}))->id;
+        PHP);
+        try {
+            $replacement = DB::transaction(function () use ($lead, $worker) {
+                Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
+                $this->startWorker($worker);
+
+                return app(OutboundMessageService::class)->queueModelMenu($lead);
+            });
+            $this->assertSame(0, $worker->wait(), $worker->getErrorOutput());
+            $this->assertStringContainsString('menu:'.$replacement->id, $worker->getOutput());
+            $this->assertNull($failed->fresh()->transition_key);
+            $this->assertSame(1, $lead->messageLogs()->where('direction', 'out')->where('status', 'queued')->count());
+            Queue::assertPushed(SendWhatsAppMessageJob::class, 1);
         } finally {
             $worker->stop();
         }

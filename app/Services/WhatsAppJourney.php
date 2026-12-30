@@ -566,11 +566,9 @@ class WhatsAppJourney
             'has_feedback' => $text !== null,
             'feedback_at' => $submittedAt->toIso8601String(),
         ], action: 'test_drive.feedback');
-        $threshold = filter_var(config('udo.whatsapp_feedback_alert_below'), FILTER_VALIDATE_INT, [
-            'options' => ['min_range' => 1, 'max_range' => 5],
-        ]);
-        $lowRating = $threshold !== false && $rating < $threshold;
-        if ($lowRating || app(TestDriveFeedback::class)->isNegative($text)) {
+        $feedback = app(TestDriveFeedback::class);
+        $lowRating = $feedback->isLowRating($rating, preferStrictBelow: true);
+        if ($lowRating || $feedback->isNegative($text)) {
             $this->notifications->lowTestDriveRating($lead, $drive, $lowRating);
         }
 

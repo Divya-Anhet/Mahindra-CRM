@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/screens/customers_screen.dart';
+import 'package:cai_mahindra_udo/screens/manual_lead_screen.dart';
 import 'package:cai_mahindra_udo/screens/my_day_screen.dart';
 import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
+import 'package:cai_mahindra_udo/screens/stand_discovery_screen.dart';
 import 'package:cai_mahindra_udo/screens/tasks_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
@@ -314,29 +318,52 @@ void main() {
   });
 
   for (final mode in ['Two-wheeler', 'Four-wheeler']) {
-    testWidgets('records a customer visit using $mode', (tester) async {
+    testWidgets(
+      'records a customer visit using default $mode when vehicle types are unconfigured',
+      (tester) async {
+        final api = _FieldApi();
+        api.setup['vehicle_types'] = <String>[];
+        await pump(tester, CustomersScreen(api: api, token: 't'));
+        await tap(tester, 'Example Customer');
+        await tap(tester, 'Record visit');
+        await tester.tap(find.byType(DropdownButtonFormField<String>));
+        await tester.pumpAndSettle();
+        expect(find.text('Two-wheeler'), findsOneWidget);
+        expect(find.text('Four-wheeler'), findsOneWidget);
+        await tap(tester, mode);
+        await tap(tester, 'Save');
+        expect(api.visits.single['transport'], mode);
+        expect(api.visits.single['lat'], 11.0);
+        expect(api.visits.single['lng'], 77.0);
+      },
+    );
+  }
+
+  testWidgets(
+    'DEF-10: customer visit transport dropdown uses admin-configured vehicle types',
+    (tester) async {
       final api = _FieldApi();
+      api.setup['vehicle_types'] = ['Car', 'Auto'];
       await pump(tester, CustomersScreen(api: api, token: 't'));
       await tap(tester, 'Example Customer');
       await tap(tester, 'Record visit');
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
-      expect(find.text('Two-wheeler'), findsOneWidget);
-      expect(find.text('Four-wheeler'), findsOneWidget);
-      expect(find.text('Car'), findsNothing);
-      await tap(tester, mode);
+      expect(find.text('Car'), findsOneWidget);
+      expect(find.text('Auto'), findsOneWidget);
+      expect(find.text('Two-wheeler'), findsNothing);
+      await tap(tester, 'Auto');
       await tap(tester, 'Save');
-      expect(api.visits.single['transport'], mode);
-      expect(api.visits.single['lat'], 11.0);
-      expect(api.visits.single['lng'], 77.0);
-    });
-  }
+      expect(api.visits.single['transport'], 'Auto');
+    },
+  );
 
   testWidgets('records a visit and warns when location is unavailable', (
     tester,
   ) async {
     position = null;
     final api = _FieldApi();
+    api.setup['vehicle_types'] = <String>[];
     await pump(tester, CustomersScreen(api: api, token: 't'));
     await tap(tester, 'Example Customer');
     await tap(tester, 'Record visit');
@@ -585,4 +612,208 @@ void main() {
     expect(api.lastTaskUpdate?['status'], 'completed');
     expect(api.lastTaskUpdate?['remarks'], 'Customer booked test drive');
   });
+
+  testWidgets(
+    'DEF-14: surfaces claim_blocker on MyDayScreen when claim button is hidden',
+    (tester) async {
+      final api = _FieldApi();
+      api.customActivities = [
+        {
+          'id': 11,
+          'type_label': 'Field work',
+          'happened_at_ist': '30 Dec 2026, 10:15 AM IST',
+          'can_claim': false,
+          'claim_blocker': 'No kilometres were entered for this trip.',
+        },
+      ];
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.text('No kilometres were entered for this trip.'),
+        findsOneWidget,
+      );
+      expect(find.text('Claim travel'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'DEF-11: StandDiscoveryScreen and ManualLeadScreen pop session expiry on 401',
+    (tester) async {
+      final api = _UnauthorizedFieldApi();
+      String? expiredMessage;
+      const session = StaffSession(
+        token: 'expired',
+        name: 'Field Staff',
+        mobile: '+919000000001',
+        role: 'salesperson',
+      );
+
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () async {
+                    final res = await Navigator.of(context).push<Object>(
+                      MaterialPageRoute<Object>(
+                        builder: (_) =>
+                            StandDiscoveryScreen(api: api, session: session),
+                      ),
+                    );
+                    if (res is String) expiredMessage = res;
+                  },
+                  child: const Text('Open stands'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    final res = await Navigator.of(context).push<Object>(
+                      MaterialPageRoute<Object>(
+                        builder: (_) => ManualLeadScreen(
+                          api: api,
+                          token: 'expired',
+                          stands: const [],
+                        ),
+                      ),
+                    );
+                    if (res is String) expiredMessage = res;
+                  },
+                  child: const Text('Open manual lead'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      await tap(tester, 'Open stands');
+      expect(expiredMessage, 'Please sign in again to continue.');
+
+      expiredMessage = null;
+      await tap(tester, 'Open manual lead');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Driver name'),
+        'Ramesh',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Mobile number'),
+        '9876543210',
+      );
+      await tester.ensureVisible(find.text('Save lead'));
+      await tester.pumpAndSettle();
+      await tap(tester, 'Save lead');
+      expect(expiredMessage, 'Please sign in again to continue.');
+    },
+  );
+
+  test('DEF-14: UdoApi preserves safe server messages on 403/503 and hides SQL traces', () async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      var call = 0;
+      server.listen((request) async {
+        call++;
+        if (call == 1) {
+          request.response
+            ..statusCode = HttpStatus.forbidden
+            ..headers.contentType = ContentType.json
+            ..write(
+              '{"message":"SQLSTATE[42S02]: Table not found in /var/www/vendor/laravel.php"}',
+            );
+        } else if (call == 2) {
+          request.response
+            ..statusCode = HttpStatus.forbidden
+            ..headers.contentType = ContentType.json
+            ..write(
+              '{"message":"You cannot update another salesperson\'s task."}',
+            );
+        } else if (call == 3) {
+          request.response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..headers.contentType = ContentType.json
+            ..write('{"message":"Travel claims are temporarily closed."}');
+        } else {
+          request.response
+            ..statusCode = call == 4 ? 401 : 500
+            ..headers.contentType = ContentType.json
+            ..write(
+              call == 4
+                  ? '{"message":{"reason":"expired"}}'
+                  : '{"message":"backend service on private-host failed"}',
+            );
+        }
+        await request.response.close();
+      });
+
+      final api = UdoApi('http://127.0.0.1:${server.port}');
+      await expectLater(
+        () => api.fetchStand('t', 1),
+        throwsA(
+          isA<UdoApiException>()
+              .having((e) => e.status, 'status', 403)
+              .having(
+                (e) => e.message,
+                'message',
+                'This account cannot access this action.',
+              ),
+        ),
+      );
+      await expectLater(
+        () => api.fetchStand('t', 1),
+        throwsA(
+          isA<UdoApiException>().having(
+            (e) => e.message,
+            'message',
+            "You cannot update another salesperson's task.",
+          ),
+        ),
+      );
+      await expectLater(
+        () => api.fetchStand('t', 1),
+        throwsA(
+          isA<UdoApiException>().having(
+            (e) => e.message,
+            'message',
+            'Travel claims are temporarily closed.',
+          ),
+        ),
+      );
+      for (final expected in [
+        'Please sign in again to continue.',
+        'The request could not be completed.',
+      ]) {
+        await expectLater(
+          api.fetchStand('t', 1),
+          throwsA(
+            isA<UdoApiException>().having(
+              (e) => e.message,
+              'message',
+              expected,
+            ),
+          ),
+        );
+      }
+    }, _RealHttpOverrides());
+  });
+}
+
+class _RealHttpOverrides extends HttpOverrides {}
+
+class _UnauthorizedFieldApi extends _FieldApi {
+  @override
+  Future<PaginatedResult<AutoStand>> fetchStands(
+    String token, {
+    String? query,
+    String? category,
+    int page = 1,
+  }) async =>
+      throw const UdoApiException('Please sign in again to continue.', 401);
+
+  @override
+  Future<LeadRecord> saveManualLead(
+    String token,
+    Map<String, dynamic> input, {
+    int? leadId,
+  }) async =>
+      throw const UdoApiException('Please sign in again to continue.', 401);
 }

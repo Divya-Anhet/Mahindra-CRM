@@ -31,10 +31,8 @@ class _TasksScreenState extends State<TasksScreen> {
         page: _page,
       );
     } on UdoApiException catch (error) {
-      if (mounted &&
-          error.status == 401 &&
-          ModalRoute.isCurrentOf(context) == true) {
-        Navigator.of(context).pop(error.message);
+      if (mounted && error.status == 401) {
+        popRouteIfCurrent(context, error.message);
       }
       rethrow;
     }
@@ -55,7 +53,7 @@ class _TasksScreenState extends State<TasksScreen> {
     );
     if (!mounted) return;
     if (updated is String) {
-      Navigator.of(context).pop(updated);
+      popRouteIfCurrent(context, updated);
     } else if (updated == true) {
       _reload(page: 1);
     }
@@ -238,11 +236,11 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
         if (_dueIst != null)
           'due_at': _dueIst!.toIso8601String().substring(0, 16),
       });
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) popRouteIfCurrent(context, true);
     } on UdoApiException catch (error) {
       if (!mounted) return;
       if (error.status == 401) {
-        Navigator.of(context).pop(error.message);
+        popRouteIfCurrent(context, error.message);
       } else {
         setState(() => _error = error.message);
       }

@@ -27,15 +27,33 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
   String _query = '';
   String? _category;
   int _page = 1;
+  bool _sessionExpired = false;
   late Future<PaginatedResult<AutoStand>> _result = _fetch();
 
+  void _notifySessionExpired(String message) {
+    if (_sessionExpired) return;
+    _sessionExpired = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        popRouteIfCurrent(context, message);
+      }
+    });
+  }
+
   Future<PaginatedResult<AutoStand>> _fetch() {
-    final request = widget.api.fetchStands(
-      widget.session.token,
-      query: _query,
-      category: _category,
-      page: _page,
-    );
+    final request = widget.api
+        .fetchStands(
+          widget.session.token,
+          query: _query,
+          category: _category,
+          page: _page,
+        )
+        .catchError((Object error, StackTrace stackTrace) {
+          if (error is UdoApiException && error.status == 401) {
+            _notifySessionExpired(error.message);
+          }
+          Error.throwWithStackTrace(error, stackTrace);
+        });
     // FutureBuilder renders the error, even if it arrived before the rebuild.
     request.ignore();
     return request;
@@ -59,8 +77,8 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
   }
 
   Future<void> _openStand(AutoStand stand) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final result = await Navigator.of(context).push<Object>(
+      MaterialPageRoute<Object>(
         builder: (_) => StandDetailScreen(
           api: widget.api,
           session: widget.session,
@@ -68,7 +86,12 @@ class _StandDiscoveryScreenState extends State<StandDiscoveryScreen> {
         ),
       ),
     );
-    if (mounted) _loadPage(_page);
+    if (!mounted) return;
+    if (result is String) {
+      popRouteIfCurrent(context, result);
+      return;
+    }
+    _loadPage(_page);
   }
 
   @override

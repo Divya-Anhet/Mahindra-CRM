@@ -144,7 +144,8 @@ class _StaffScreenState extends State<StaffScreen> {
   }
 
   Future<void> _handleSignedOut(String? reason) async {
-    if (_clearingSession) return;
+    if (!mounted || _clearingSession || _session == null) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
     setState(() {
       _clearingSession = true;
       _session = null;

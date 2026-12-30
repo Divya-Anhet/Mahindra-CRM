@@ -38,9 +38,20 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
   bool _locationEnabled = false;
   bool _working = false;
   bool _locating = false;
+  bool _sessionExpired = false;
   Map<String, double>? _location;
   LocationResult? _locationFailure;
   String? _error;
+
+  void _notifySessionExpired(String message) {
+    if (_sessionExpired) return;
+    _sessionExpired = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        popRouteIfCurrent(context, message);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -54,16 +65,24 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
       if (mounted && setup.locationEnabled != _locationEnabled) {
         setState(() => _locationEnabled = setup.locationEnabled);
       }
+    } on UdoApiException catch (error) {
+      if (error.status == 401) {
+        _notifySessionExpired(error.message);
+      }
     } catch (_) {
       // Keep location off if setup cannot be loaded.
     }
   }
 
   Future<PaginatedResult<VisitRecord>> _loadVisitHistory() {
-    final request = widget.api.fetchVisits(
-      widget.session.token,
-      standId: widget.stand.id,
-    );
+    final request = widget.api
+        .fetchVisits(widget.session.token, standId: widget.stand.id)
+        .catchError((Object error, StackTrace stackTrace) {
+          if (error is UdoApiException && error.status == 401) {
+            _notifySessionExpired(error.message);
+          }
+          Error.throwWithStackTrace(error, stackTrace);
+        });
     // Keep early errors available for FutureBuilder to render after a retry.
     request.ignore();
     return request;
@@ -109,8 +128,8 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
       if (!mounted) return;
 
       if (openQr) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(
+        final result = await Navigator.of(context).push<Object>(
+          MaterialPageRoute<Object>(
             builder: (_) => QrDisplayScreen(
               api: widget.api,
               session: widget.session,
@@ -119,7 +138,12 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
             ),
           ),
         );
-        if (mounted) _refreshVisitHistory();
+        if (!mounted) return;
+        if (result is String) {
+          popRouteIfCurrent(context, result);
+          return;
+        }
+        _refreshVisitHistory();
       } else {
         final started =
             visit.startedAtIst ?? formatIstTimestamp(context, visit.startedAt);
@@ -136,10 +160,15 @@ class _StandDetailScreenState extends State<StandDetailScreen> {
             ),
           ),
         );
-        Navigator.of(context).pop(true);
+        popRouteIfCurrent(context, true);
       }
     } on UdoApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (!mounted) return;
+      if (error.status == 401) {
+        popRouteIfCurrent(context, error.message);
+      } else {
+        setState(() => _error = error.message);
+      }
     } finally {
       if (mounted) setState(() => _working = false);
     }

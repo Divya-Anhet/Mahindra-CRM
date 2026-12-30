@@ -57,10 +57,13 @@ class FieldWorkController extends Controller
         return response()->json(['data' => $this->attendance($attendance)], $attendance->wasRecentlyCreated ? 201 : 200);
     }
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request, FieldWork $fieldWork): AnonymousResourceCollection
     {
-        return WorkActivityResource::collection(WorkActivity::visibleTo($request->user())
-            ->with(['customer:id,name', 'claim'])->latest('happened_at')->latest('id')->paginate(20));
+        $activities = WorkActivity::visibleTo($request->user())
+            ->with(['customer:id,name', 'claim'])->latest('happened_at')->latest('id')->paginate(20);
+        $fieldWork->preloadKilometres($activities->getCollection());
+
+        return WorkActivityResource::collection($activities);
     }
 
     public function store(WorkActivityRequest $request, FieldWork $fieldWork): JsonResponse

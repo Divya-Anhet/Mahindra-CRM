@@ -1,5 +1,5 @@
 @if ($paginator->hasPages())
-    <nav aria-label="{{ $label ?? __('Pagination') }}">
+    <nav aria-label="{{ is_string($label ?? null) && $label !== '' ? $label : 'Pagination' }}">
         <ul class="pagination pagination--numbered">
             <li @class(['page-item', 'disabled' => $paginator->onFirstPage()])>
                 @if ($paginator->onFirstPage())
