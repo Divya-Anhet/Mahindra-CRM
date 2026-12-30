@@ -47,13 +47,15 @@ class FieldWork
             }
 
             $radius = (int) $this->rules->value('attendance_radius_metres');
-            $distance = (int) round(self::metresBetween($lat, $lng, (float) $user->showroom->lat, (float) $user->showroom->lng));
-            if ($distance > $radius) {
-                $away = $distance >= 1000 ? number_format($distance / 1000, 1).' km' : $distance.' m';
+            $exactDistance = self::metresBetween($lat, $lng, (float) $user->showroom->lat, (float) $user->showroom->lng);
+            if ($exactDistance > $radius) {
+                $displayDistance = max($radius + 1, (int) ceil($exactDistance));
+                $away = $displayDistance >= 1000 ? number_format($exactDistance / 1000, 1).' km' : $displayDistance.' m';
                 throw ValidationException::withMessages([
                     'location' => "You are {$away} from {$user->showroom->name}. Attendance needs you within {$radius} m. Move closer and try again.",
                 ]);
             }
+            $distance = (int) round($exactDistance);
 
             $attendance = Attendance::create([
                 'salesperson_id' => $user->id, 'showroom_id' => $user->showroom_id, 'work_date' => $this->today()->toDateString(),
@@ -91,9 +93,10 @@ class FieldWork
                 && ! Customer::whereKey($input['customer_id'])->where('salesperson_id', $actor->id)->whereNull('anonymized_at')->exists()) {
                 throw ValidationException::withMessages(['customer_id' => 'Choose one of your customers.']);
             }
-            if ($input['type'] === 'showroom') {
-                // The showroom position is already known, so the phone is not asked for it.
-                $input = [...$input, 'lat' => $actor->showroom?->lat, 'lng' => $actor->showroom?->lng];
+
+            // Defense in depth: standalone non-test-drive activities must never store staff coordinates.
+            if ($input['type'] !== 'test_drive' || ! $this->rules->visitLocationEnabled()) {
+                unset($input['lat'], $input['lng']);
             }
 
             return $this->store($actor, $input);
@@ -127,7 +130,7 @@ class FieldWork
 
         $start = $day->startOfDay()->utc();
         $attendance = Attendance::where('salesperson_id', $activity->salesperson_id)
-            ->where('work_date', $day->toDateString())->where('marked_at', '<', $activity->happened_at)->first();
+            ->where('work_date', $day->toDateString())->where('marked_at', '<=', $activity->happened_at)->first();
         $previous = WorkActivity::where('salesperson_id', $activity->salesperson_id)->whereNotNull('lat')
             ->where('happened_at', '>=', $start)
             ->where(fn ($query) => $query->where('happened_at', '<', $activity->happened_at)
@@ -140,6 +143,100 @@ class FieldWork
         };
 
         return $from === null ? null : round(self::metresBetween($from->lat, $from->lng, $activity->lat, $activity->lng) / 1000, 2);
+    }
+
+    /**
+     * Accumulated daily kilometres for one salesperson on an IST date under that day's km_method.
+     */
+    public function dailyKilometres(int $salespersonId, CarbonImmutable $date): ?float
+    {
+        return $this->dailyKilometresFor([$salespersonId], $date)[$salespersonId] ?? null;
+    }
+
+    /**
+     * Batched accumulated daily kilometres for multiple salespeople on an IST date (avoids N+1 queries).
+     *
+     * @param  array<int, int>  $salespersonIds
+     * @return array<int, float|null>
+     */
+    public function dailyKilometresFor(array $salespersonIds, CarbonImmutable $date): array
+    {
+        if ($salespersonIds === []) {
+            return [];
+        }
+
+        $day = $date->setTimezone($this->timezone())->startOfDay();
+        $method = $this->rules->value('km_method', on: $day);
+        if (! in_array($method, ['entered', 'estimated'], true)) {
+            return array_fill_keys($salespersonIds, null);
+        }
+
+        $startUtc = $day->utc();
+        $endUtc = $day->addDay()->utc();
+        $activitiesByPerson = WorkActivity::whereIn('salesperson_id', $salespersonIds)
+            ->where('happened_at', '>=', $startUtc)
+            ->where('happened_at', '<', $endUtc)
+            ->orderBy('happened_at')
+            ->orderBy('id')
+            ->get(['id', 'salesperson_id', 'happened_at', 'lat', 'lng', 'km_entered'])
+            ->groupBy('salesperson_id');
+
+        $attendanceByPerson = $method === 'estimated'
+            ? Attendance::whereIn('salesperson_id', $salespersonIds)
+                ->where('work_date', $day->toDateString())
+                ->get(['salesperson_id', 'marked_at', 'lat', 'lng'])
+                ->keyBy('salesperson_id')
+            : collect();
+
+        $totals = [];
+        foreach ($salespersonIds as $id) {
+            $activities = $activitiesByPerson->get($id, collect());
+            if ($method === 'entered') {
+                $entered = $activities->whereNotNull('km_entered');
+                $totals[$id] = $entered->isEmpty() ? null : round((float) $entered->sum('km_entered'), 2);
+
+                continue;
+            }
+
+            $points = collect();
+            $attendance = $attendanceByPerson->get($id);
+            if ($attendance !== null) {
+                $points->push([
+                    'at' => $attendance->marked_at->getTimestamp(),
+                    'tie' => 0,
+                    'lat' => (float) $attendance->lat,
+                    'lng' => (float) $attendance->lng,
+                ]);
+            }
+            foreach ($activities->whereNotNull('lat')->whereNotNull('lng') as $activity) {
+                $points->push([
+                    'at' => $activity->happened_at->getTimestamp(),
+                    'tie' => $activity->id,
+                    'lat' => (float) $activity->lat,
+                    'lng' => (float) $activity->lng,
+                ]);
+            }
+
+            $ordered = $points->sort(fn (array $a, array $b): int => [$a['at'], $a['tie']] <=> [$b['at'], $b['tie']])->values();
+            if ($ordered->count() < 2) {
+                $totals[$id] = null;
+
+                continue;
+            }
+
+            $totalMetres = 0.0;
+            for ($i = 1; $i < $ordered->count(); $i++) {
+                $totalMetres += self::metresBetween(
+                    $ordered[$i - 1]['lat'],
+                    $ordered[$i - 1]['lng'],
+                    $ordered[$i]['lat'],
+                    $ordered[$i]['lng'],
+                );
+            }
+            $totals[$id] = round($totalMetres / 1000, 2);
+        }
+
+        return $totals;
     }
 
     public static function metresBetween(float $lat1, float $lng1, float $lat2, float $lng2): float

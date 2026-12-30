@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\StaffRole;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +29,15 @@ class CustomerAllocation extends Model
     public function salesperson(): BelongsTo
     {
         return $this->belongsTo(User::class, 'salesperson_id');
+    }
+
+    public function scopeVisibleTo(Builder $query, User $user): Builder
+    {
+        return match ($user->role) {
+            StaffRole::Admin => $query,
+            StaffRole::Manager => $query->whereIn('salesperson_id', $user->teamMembers()->select('id')),
+            default => $query->where('salesperson_id', $user->id),
+        };
     }
 
     /**

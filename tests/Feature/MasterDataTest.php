@@ -88,9 +88,13 @@ class MasterDataTest extends TestCase
             ->assertOk()
             ->assertDontSee('<option value="warm"', false);
 
-        // Once approved/configured, warm thresholds and filtering activate cleanly.
+        // Once approved/configured, warm thresholds and filtering activate cleanly, preventing unclassified gaps.
         config(['udo.warm_category_enabled' => true]);
         $this->authenticate($admin);
+        $this->patchJson($settings, ['weak_max' => 5, 'warm_max' => null, 'hot_min' => 7])
+            ->assertUnprocessable()->assertJsonValidationErrors('warm_max');
+        $this->patchJson($settings, ['weak_max' => 5, 'warm_max' => 6, 'hot_min' => 10])
+            ->assertUnprocessable()->assertJsonValidationErrors('warm_max');
         $this->patchJson($settings, ['weak_max' => 8, 'warm_max' => 19, 'hot_min' => 20])->assertOk();
         $this->getJson("/api/v1/stands/$stand")->assertOk()->assertJsonPath('data.category', 'warm');
         $this->getJson('/api/v1/stands?query=Market&category=warm')

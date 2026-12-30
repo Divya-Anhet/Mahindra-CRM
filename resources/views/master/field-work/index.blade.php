@@ -22,11 +22,12 @@
         <h2 id="attendance-title">Showroom attendance</h2>
         <div class="table-responsive">
             <table class="resource-table">
-                <thead><tr><th scope="col">Salesperson</th><th scope="col">Showroom</th><th scope="col">Attendance</th></tr></thead>
+                <thead><tr><th scope="col">Salesperson</th><th scope="col">Showroom</th><th scope="col">Attendance</th><th scope="col">Daily km</th></tr></thead>
                 <tbody>
                     @forelse($people as $person)
                         @php
                             $mark = $attendance->get($person->id);
+                            $kmTotal = $dailyKm->get($person->id);
                         @endphp
                         <tr>
                             <td data-label="Salesperson">{{ $person->name }}</td>
@@ -38,9 +39,10 @@
                                     <x-ui.badge tone="neutral">Not marked</x-ui.badge>
                                 @endif
                             </div></td>
+                            <td data-label="Daily km">{{ $kmTotal !== null ? number_format($kmTotal, 2).' km' : '—' }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="3" class="empty-cell"><x-ui.empty-state>No active salespeople found.</x-ui.empty-state></td></tr>
+                        <tr><td colspan="4" class="empty-cell"><x-ui.empty-state>No active salespeople found.</x-ui.empty-state></td></tr>
                     @endforelse
                 </tbody>
             </table>

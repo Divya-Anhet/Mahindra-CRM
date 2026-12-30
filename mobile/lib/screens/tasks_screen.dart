@@ -72,6 +72,7 @@ class _TasksScreenState extends State<TasksScreen> {
             children: [
               DropdownButtonFormField<String>(
                 initialValue: _status,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: context.tr('Show tasks'),
                 ),
@@ -288,14 +289,28 @@ class _TaskUpdateDialogState extends State<_TaskUpdateDialog> {
               ),
               TextFormField(
                 initialValue: _remarks,
-                decoration: InputDecoration(labelText: context.tr('Remarks')),
+                decoration: InputDecoration(
+                  labelText: context.tr(
+                    widget.task.requiresOutcome
+                        ? 'Outcome / remarks'
+                        : 'Remarks',
+                  ),
+                ),
                 maxLength: 2000,
                 maxLines: 2,
-                validator: (value) =>
-                    (_status != 'completed' || _escalate) &&
-                        (value ?? '').trim().isEmpty
-                    ? context.tr('Enter remarks for this task.')
-                    : null,
+                validator: (value) {
+                  final empty = (value ?? '').trim().isEmpty;
+                  if (!empty) return null;
+                  if (widget.task.requiresOutcome && _status == 'completed') {
+                    return context.tr(
+                      'Record the follow-up outcome before closing this task.',
+                    );
+                  }
+                  if (_status != 'completed' || _escalate) {
+                    return context.tr('Enter remarks for this task.');
+                  }
+                  return null;
+                },
                 onSaved: (value) => _remarks = value ?? '',
               ),
               OutlinedButton(

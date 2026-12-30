@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\TargetRules;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -50,9 +51,9 @@ class AutoStand extends Model
     }
 
     /** Targets & rules decides whether stands are categorised by autos or by customers. */
-    public static function countsCustomers(): bool
+    public static function countsCustomers(?CarbonInterface $on = null): bool
     {
-        return app(TargetRules::class)->value('stand_count_basis') === 'customers';
+        return app(TargetRules::class)->value('stand_count_basis', on: $on) === 'customers';
     }
 
     public function customerCount(): int

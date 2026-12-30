@@ -18,6 +18,7 @@ use App\Http\Controllers\Master\LeadClassificationController;
 use App\Http\Controllers\Master\LeadDataRightsController;
 use App\Http\Controllers\Master\LeadOrderStatusController;
 use App\Http\Controllers\Master\LeadPurchaseController;
+use App\Http\Controllers\Master\MapGeocodeController;
 use App\Http\Controllers\Master\ReportExportController;
 use App\Http\Controllers\Master\ReportingController;
 use App\Http\Controllers\Master\ShowroomController;
@@ -28,6 +29,7 @@ use App\Http\Controllers\Master\TestDriveController;
 use App\Http\Controllers\Master\TestDriveSlotController;
 use App\Http\Controllers\Master\TravelClaimController;
 use App\Http\Controllers\Master\VehicleModelController;
+use App\Http\Controllers\Master\WhatsAppTemplateController;
 use App\Http\Controllers\PublicAssistanceController;
 use App\Http\Controllers\PublicQrLeadController;
 use App\Http\Controllers\PublicReferralController;
@@ -74,11 +76,22 @@ Route::middleware(['auth:web', 'staff.active:web'])->group(function () {
         Route::resource('users', StaffController::class)->except(['show', 'destroy']);
         Route::resource('showrooms', ShowroomController::class)->except(['show', 'destroy']);
         Route::resource('stands', AutoStandController::class)->parameters(['stands' => 'stand'])->except(['show', 'destroy']);
+        Route::get('map/geocode', [MapGeocodeController::class, 'search'])->name('map.geocode');
         Route::get('settings/stand-thresholds', [StandThresholdController::class, 'show'])->name('stand-thresholds.show');
         Route::patch('settings/stand-thresholds', [StandThresholdController::class, 'update'])->name('stand-thresholds.update');
         Route::get('settings', [AppSettingsController::class, 'show'])->name('settings.show');
         Route::patch('settings', [AppSettingsController::class, 'update'])->name('settings.update');
-        Route::get('settings/message-templates', [AppSettingsController::class, 'showMessageTemplates'])->name('settings.message-templates');
+        Route::get('settings/message-templates', [WhatsAppTemplateController::class, 'index'])->name('settings.message-templates');
+        Route::post('settings/message-templates/sync', [WhatsAppTemplateController::class, 'sync'])
+            ->middleware('throttle:20,1')->name('settings.message-templates.sync');
+        Route::post('settings/message-templates', [WhatsAppTemplateController::class, 'store'])
+            ->middleware('throttle:20,1')->name('settings.message-templates.store');
+        Route::post('settings/message-templates/assign', [WhatsAppTemplateController::class, 'assign'])
+            ->middleware('throttle:30,1')->name('settings.message-templates.assign');
+        Route::patch('settings/message-templates/{templateId}', [WhatsAppTemplateController::class, 'update'])
+            ->middleware('throttle:20,1')->where('templateId', '[A-Za-z0-9_-]+')->name('settings.message-templates.update');
+        Route::delete('settings/message-templates/{templateId}', [WhatsAppTemplateController::class, 'destroy'])
+            ->middleware('throttle:20,1')->where('templateId', '[A-Za-z0-9_-]+')->name('settings.message-templates.destroy');
         Route::patch('settings/targets/{group}', [TargetRuleController::class, 'update'])->name('settings.targets.update');
         Route::post('customers/allocate', [CustomerController::class, 'allocate'])->name('customers.allocate');
         Route::patch('customers/{customer}', [CustomerController::class, 'update'])->whereNumber('customer')->name('customers.update');

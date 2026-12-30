@@ -1,6 +1,8 @@
 import 'package:cai_mahindra_udo/api/udo_api.dart';
 import 'package:cai_mahindra_udo/screens/customers_screen.dart';
 import 'package:cai_mahindra_udo/screens/my_day_screen.dart';
+import 'package:cai_mahindra_udo/screens/stand_detail_screen.dart';
+import 'package:cai_mahindra_udo/screens/tasks_screen.dart';
 import 'package:cai_mahindra_udo/ui/udo_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +36,38 @@ class _FieldApi extends UdoApi {
   final visits = <Map<String, dynamic>>[];
   final activities = <Map<String, dynamic>>[];
   Map<String, ProofFile>? claimProofs;
+  String? claimedVehicle;
+  Map<String, dynamic>? lastTaskUpdate;
+  List<Map<String, dynamic>>? customActivities;
+
+  @override
+  Future<PaginatedResult<FollowUpTask>> fetchTasks(
+    String token, {
+    int page = 1,
+    String? status,
+  }) async => PaginatedResult(
+    items: [
+      FollowUpTask.fromJson({
+        'id': 9,
+        'subject': 'Customer asked for a follow-up',
+        'status': 'pending',
+        'requires_outcome': true,
+        'lead': {'name': 'Arun'},
+      }),
+    ],
+    currentPage: 1,
+    lastPage: 1,
+    total: 1,
+  );
+
+  @override
+  Future<void> updateTask(
+    String token,
+    int taskId,
+    Map<String, dynamic> input,
+  ) async {
+    lastTaskUpdate = {'id': taskId, ...input};
+  }
 
   @override
   Future<FieldSetup> fetchFieldSetup(String token) async =>
@@ -46,30 +80,45 @@ class _FieldApi extends UdoApi {
   ) async {
     attendanceAttempts++;
     if (attendanceError case final error?) throw error;
-    setup['attendance'] = {'marked_at_ist': '24 Dec 2026, 09:30 AM IST'};
+    setup['attendance'] = {
+      'marked_at_ist': '24 Dec 2026, 09:30 AM IST',
+      'distance_metres': 42,
+    };
   }
+
+  @override
+  Future<PaginatedResult<VisitRecord>> fetchVisits(
+    String token, {
+    int page = 1,
+    int? standId,
+  }) async =>
+      PaginatedResult(items: const [], currentPage: 1, lastPage: 1, total: 0);
 
   @override
   Future<PaginatedResult<WorkActivityRecord>> fetchWorkActivities(
     String token, {
     int page = 1,
   }) async => PaginatedResult(
-    items: [
-      WorkActivityRecord.fromJson({
-        'id': 4,
-        'type_label': 'Test drive',
-        'happened_at_ist': '24 Dec 2026, 10:00 AM IST',
-        'can_claim': true,
-        'transport': 'car',
-        'kilometres': 10,
-        'claim': {
-          'amount': '40.00',
-          'status': 'rejected',
-          'status_label': 'Rejected',
-          'decision_reason': 'Photo is unclear',
-        },
-      }),
-    ],
+    items:
+        (customActivities ??
+                [
+                  {
+                    'id': 4,
+                    'type_label': 'Test drive',
+                    'happened_at_ist': '24 Dec 2026, 10:00 AM IST',
+                    'can_claim': true,
+                    'transport': 'car',
+                    'kilometres': 10,
+                    'claim': {
+                      'amount': '40.00',
+                      'status': 'rejected',
+                      'status_label': 'Rejected',
+                      'decision_reason': 'Photo is unclear',
+                    },
+                  },
+                ])
+            .map(WorkActivityRecord.fromJson)
+            .toList(),
     currentPage: 1,
     lastPage: 1,
     total: 1,
@@ -88,7 +137,7 @@ class _FieldApi extends UdoApi {
     required String vehicleType,
     required Map<String, ProofFile> proofs,
   }) async {
-    expect((activityId, vehicleType), (4, 'Car'));
+    claimedVehicle = vehicleType;
     claimProofs = proofs;
   }
 
@@ -139,6 +188,8 @@ void main() {
   const location = MethodChannel('udo/visit_location');
   const proof = MethodChannel('udo/proof_file');
   Map<String, double>? position;
+  PlatformException? locationException;
+  final locationCalls = <MethodCall>[];
 
   Future<void> pump(WidgetTester tester, Widget screen) async {
     tester.view
@@ -146,7 +197,15 @@ void main() {
       ..physicalSize = const Size(393, 1400);
     addTearDown(tester.view.reset);
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(location, (_) async => position);
+    messenger.setMockMethodCallHandler(location, (call) async {
+      locationCalls.add(call);
+      if (call.method == 'openLocationSettings' ||
+          call.method == 'openAppSettings') {
+        return true;
+      }
+      if (locationException != null) throw locationException!;
+      return position;
+    });
     messenger.setMockMethodCallHandler(
       proof,
       (_) async => {
@@ -166,7 +225,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => position = {'lat': 11.0, 'lng': 77.0});
+  setUp(() {
+    position = {'lat': 11.0, 'lng': 77.0};
+    locationException = null;
+    locationCalls.clear();
+  });
 
   testWidgets('explains a failed attendance check and allows a retry', (
     tester,
@@ -250,6 +313,25 @@ void main() {
     expect(api.customerQueries.last.near, (lat: 11.0, lng: 77.0));
   });
 
+  for (final mode in ['Two-wheeler', 'Four-wheeler']) {
+    testWidgets('records a customer visit using $mode', (tester) async {
+      final api = _FieldApi();
+      await pump(tester, CustomersScreen(api: api, token: 't'));
+      await tap(tester, 'Example Customer');
+      await tap(tester, 'Record visit');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('Two-wheeler'), findsOneWidget);
+      expect(find.text('Four-wheeler'), findsOneWidget);
+      expect(find.text('Car'), findsNothing);
+      await tap(tester, mode);
+      await tap(tester, 'Save');
+      expect(api.visits.single['transport'], mode);
+      expect(api.visits.single['lat'], 11.0);
+      expect(api.visits.single['lng'], 77.0);
+    });
+  }
+
   testWidgets('records a visit and warns when location is unavailable', (
     tester,
   ) async {
@@ -258,6 +340,13 @@ void main() {
     await pump(tester, CustomersScreen(api: api, token: 't'));
     await tap(tester, 'Example Customer');
     await tap(tester, 'Record visit');
+    final transport = find.byType(DropdownButtonFormField<String>);
+    await tester.tap(transport);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Two-wheeler');
+    await tester.tap(transport);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Not specified');
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Notes (optional)'),
       'Met at the stand',
@@ -267,7 +356,233 @@ void main() {
     expect(api.visits, isEmpty);
     await tap(tester, 'Save without location');
     expect(api.visits.single['notes'], 'Met at the stand');
+    expect(api.visits.single.containsKey('transport'), isFalse);
     expect(find.textContaining('Location not recorded'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'explains GPS off, precise location needed, and opens settings for showroom attendance',
+    (tester) async {
+      final api = _FieldApi();
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.textContaining('Signing in from home does not mark attendance'),
+        findsOneWidget,
+      );
+
+      locationException = PlatformException(code: 'services_disabled');
+      await tap(tester, 'Mark attendance');
+      expect(locationCalls.first.arguments, equals({'requirePrecise': true}));
+      expect(find.textContaining('Location is turned off'), findsOneWidget);
+      await tap(tester, 'Open location settings');
+      expect(
+        locationCalls.map((c) => c.method),
+        contains('openLocationSettings'),
+      );
+
+      locationException = PlatformException(code: 'precise_required');
+      await tap(tester, 'Try again');
+      expect(find.textContaining('Precise location is needed'), findsOneWidget);
+      await tap(tester, 'Open app settings');
+      expect(locationCalls.map((c) => c.method), contains('openAppSettings'));
+
+      locationException = null;
+      await tap(tester, 'Try again');
+      expect(find.text('Marked at 24 Dec 2026, 09:30 AM IST'), findsOneWidget);
+      expect(find.textContaining('42 m from showroom'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'enforces showroom circular geofence and rejects mock locations before posting attendance',
+    (tester) async {
+      final api = _FieldApi();
+      api.setup['showroom'] = {
+        'id': 1,
+        'name': 'Fixture Showroom',
+        'lat': 11.0,
+        'lng': 77.0,
+      };
+      api.setup['attendance_radius_metres'] = 100;
+
+      // From home (~5.6 km away): blocked locally by geofence check without calling the server.
+      position = {'lat': 11.05, 'lng': 77.0};
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.text('Geofence: within 100 m of Fixture Showroom'),
+        findsOneWidget,
+      );
+      expect(find.text('View showroom'), findsOneWidget);
+      expect(find.textContaining('Move within 100 m'), findsOneWidget);
+      await tap(tester, 'Mark attendance');
+      expect(api.attendanceAttempts, 0);
+      expect(
+        find.text(
+          'You are 5.6 km from Fixture Showroom. Attendance needs you within 100 m. Move closer and try again.',
+        ),
+        findsOneWidget,
+      );
+
+      // Mock GPS app detected: blocked without calling the server.
+      locationException = PlatformException(code: 'mock_location');
+      await tap(tester, 'Try again');
+      expect(api.attendanceAttempts, 0);
+      expect(find.textContaining('Mock location is turned on'), findsOneWidget);
+
+      // Inside showroom geofence (~33 m away): passes local geofence and succeeds on server.
+      locationException = null;
+      position = {'lat': 11.0003, 'lng': 77.0};
+      await tap(tester, 'Try again');
+      expect(api.attendanceAttempts, 1);
+      expect(find.text('Marked at 24 Dec 2026, 09:30 AM IST'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'stand detail displays customer count and follows admin location setting',
+    (tester) async {
+      final api = _FieldApi();
+      final stand = AutoStand.fromJson({
+        'id': 7,
+        'name': 'Market Stand',
+        'locality': 'Central',
+        'auto_count': 15,
+        'customer_count': 42,
+        'active': true,
+        'category': 'hot',
+      });
+      const session = StaffSession(
+        token: 't',
+        name: 'Field Staff',
+        mobile: '+919000000001',
+        role: 'salesperson',
+      );
+      await pump(
+        tester,
+        StandDetailScreen(api: api, session: session, stand: stand),
+      );
+      expect(find.text('42'), findsOneWidget);
+      expect(find.text('Add location'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'hides geofence badge and view showroom button when showroom is unconfigured or inactive',
+    (tester) async {
+      final api = _FieldApi();
+      api.setup['attendance_blocker'] =
+          'You are not assigned to an active showroom. Ask your admin.';
+      api.setup['showroom'] = {
+        'id': 1,
+        'name': 'Inactive Showroom',
+        'lat': null,
+        'lng': null,
+      };
+      api.setup['attendance_radius_metres'] = 100;
+
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      expect(
+        find.text(
+          'You are not assigned to an active showroom. Ask your admin.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Geofence:'), findsNothing);
+      expect(find.text('View showroom'), findsNothing);
+      expect(find.text('Mark attendance'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'standalone field work does not capture location while test drive does',
+    (tester) async {
+      final api = _FieldApi();
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      await tap(tester, 'Add activity');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Field work').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Your location is recorded'), findsNothing);
+      await tap(tester, 'Save');
+      expect(locationCalls, isEmpty);
+      expect(api.activities.single['type'], 'field_work');
+      expect(api.activities.single.containsKey('lat'), isFalse);
+
+      await tap(tester, 'Add activity');
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test drive').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Your location is recorded'), findsOneWidget);
+      await tap(tester, 'Car');
+      await tap(tester, 'Save');
+      expect(locationCalls, isNotEmpty);
+      expect(api.activities.last['type'], 'test_drive');
+      expect(api.activities.last['lat'], 11.0);
+    },
+  );
+
+  testWidgets(
+    'historical travel claim uses trip-date vehicle types and proof requirements',
+    (tester) async {
+      final api = _FieldApi();
+      // Current setup changed to Car + odometer_photo, while historical Dec activity used Two-wheeler + receipt at ₹4.00/km.
+      api.setup['vehicle_types'] = ['Car'];
+      api.setup['required_proof'] = ['odometer_photo'];
+      api.customActivities = [
+        {
+          'id': 9,
+          'type_label': 'Test drive',
+          'happened_at_ist': '20 Dec 2026, 10:00 AM IST',
+          'can_claim': true,
+          'transport': 'Two-wheeler',
+          'kilometres': 15,
+          'claim_policy': {
+            'vehicle_types': ['Two-wheeler'],
+            'required_proof': ['receipt'],
+            'km_method': 'entered',
+            'rate_per_km': '4.00',
+          },
+        },
+      ];
+
+      await pump(tester, MyDayScreen(api: api, token: 't'));
+      await tap(tester, 'Claim travel');
+      expect(find.textContaining('Rate on trip date: ₹4.00'), findsOneWidget);
+      expect(find.text('Odometer photo (optional)'), findsOneWidget);
+      expect(find.text('Receipt or ticket'), findsOneWidget);
+      await tap(tester, 'Receipt or ticket');
+      await tap(tester, 'Send for approval');
+      expect(api.claimedVehicle, 'Two-wheeler');
+      expect(api.claimProofs!.containsKey('receipt'), isTrue);
+    },
+  );
+
+  testWidgets('customer follow-up request requires an outcome before closing', (
+    tester,
+  ) async {
+    final api = _FieldApi();
+    await pump(tester, TasksScreen(api: api, token: 't'));
+    await tap(tester, 'Customer asked for a follow-up');
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Completed').last);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Save');
+    expect(
+      find.text('Record the follow-up outcome before closing this task.'),
+      findsOneWidget,
+    );
+    expect(api.lastTaskUpdate, isNull);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Outcome / remarks'),
+      'Customer booked test drive',
+    );
+    await tap(tester, 'Save');
+    expect(api.lastTaskUpdate?['status'], 'completed');
+    expect(api.lastTaskUpdate?['remarks'], 'Customer booked test drive');
   });
 }

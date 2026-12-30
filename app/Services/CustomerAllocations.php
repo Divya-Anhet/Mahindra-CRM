@@ -14,7 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerAllocations
 {
-    public function __construct(private readonly TargetRules $rules) {}
+    public function __construct(
+        private readonly TargetRules $rules,
+        private readonly FollowUpTasks $followUpTasks,
+    ) {}
 
     /**
      * Allocate customers to a salesperson for a business date, or move them from someone else.
@@ -31,9 +34,17 @@ class CustomerAllocations
                 throw ValidationException::withMessages(['salesperson_id' => 'Select an active salesperson.']);
             }
 
-            $customers = Customer::whereIn('id', $customerIds)->whereNull('anonymized_at')->orderBy('id')->lockForUpdate()->get();
+            // Match the callback lock order: lead, then customer, then task.
+            $customerQuery = Customer::whereIn('id', $customerIds)->whereNull('anonymized_at');
+            $linkedLeadIds = (clone $customerQuery)->pluck('lead_id', 'id');
+            $leads = Lead::whereIn('id', $linkedLeadIds->filter()->unique()->values())
+                ->whereNull('anonymized_at')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $customers = $customerQuery->orderBy('id')->lockForUpdate()->get();
             if ($customers->count() !== count(array_unique($customerIds))) {
                 throw ValidationException::withMessages(['customer_ids' => 'One or more customers are no longer available. Refresh the list and try again.']);
+            }
+            if ($customers->contains(fn (Customer $customer): bool => $customer->lead_id !== $linkedLeadIds->get($customer->id))) {
+                throw ValidationException::withMessages(['customer_ids' => 'Customer records changed. Refresh the list and try again.']);
             }
 
             $current = CustomerAllocation::whereIn('customer_id', $customers->modelKeys())->whereNull('ended_at')->lockForUpdate()->get()->keyBy('customer_id');
@@ -67,14 +78,17 @@ class CustomerAllocations
                 AuditLog::record($actor, $customer, $before, ['salesperson_id' => $locked->id, 'allocated_for' => $date->toDateString()], action: 'customer.allocated');
 
                 if ($customer->lead_id !== null) {
-                    $lead = Lead::whereKey($customer->lead_id)->whereNull('anonymized_at')->lockForUpdate()->first();
-                    if ($lead !== null && $lead->salesperson_id !== $locked->id) {
-                        $leadBefore = ['salesperson_id' => $lead->salesperson_id];
-                        $lead->update(['salesperson_id' => $locked->id]);
-                        AuditLog::record($actor, $lead, $leadBefore, [
-                            'salesperson_id' => $locked->id,
-                            'customer_id' => $customer->id,
-                        ], action: 'lead.reallocated');
+                    $lead = $leads->get($customer->lead_id);
+                    if ($lead !== null) {
+                        if ($lead->salesperson_id !== $locked->id) {
+                            $leadBefore = ['salesperson_id' => $lead->salesperson_id];
+                            $lead->update(['salesperson_id' => $locked->id]);
+                            AuditLog::record($actor, $lead, $leadBefore, [
+                                'salesperson_id' => $locked->id,
+                                'customer_id' => $customer->id,
+                            ], action: 'lead.reallocated');
+                        }
+                        $this->followUpTasks->reassignOpenCustomerRequests($lead, $locked, $actor);
                     }
                 }
             }

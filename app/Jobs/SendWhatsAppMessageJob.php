@@ -144,6 +144,11 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $blockedReason = $customerSession
             ? $outbound->customerReplyBlockReason($lead)
             : $outbound->canSendToLead($lead);
+        $sessionConsentId = data_get($log->payload_redacted, 'consent_id');
+        if ($customerSession && $blockedReason === null && $sessionConsentId !== null
+            && (int) $lead->consents()->whereNull('withdrawn_at')->max('id') !== (int) $sessionConsentId) {
+            $blockedReason = 'consent_withdrawn';
+        }
         $recipientHash = data_get($log->payload_redacted, 'recipient_hash');
         if ($customerSession && $blockedReason === null && $recipientHash !== null
             && $recipientHash !== MobileNumber::hashForSuppression($lead->wa_number)) {
@@ -256,7 +261,15 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
             if ($useSession && $actualType !== 'template' && ! $result->accepted && $result->errorCode === '131047' && ! $result->outcomeUncertain) {
                 $this->clearCatalogAuthorization($log);
-                [$actualType, $result] = $this->dispatchViaGateway($gateway, $lead, $log, $logicalName, $language, $placeholders, $asset, false);
+                $freshLead = $lead->fresh();
+                if ($freshLead === null || $freshLead->wa_number !== $lead->wa_number || $outbound->canSendToLead($freshLead) !== null) {
+                    $result = WhatsAppSendResult::permanentFailure(
+                        $freshLead === null || $freshLead->wa_number !== $lead->wa_number ? 'recipient_changed' : ($outbound->canSendToLead($freshLead) ?? 'consent_withdrawn'),
+                        'Recipient is no longer eligible for fallback template delivery.',
+                    );
+                } else {
+                    [$actualType, $result] = $this->dispatchViaGateway($gateway, $freshLead, $log, $logicalName, $language, $placeholders, $asset, false);
+                }
             }
             $meta = $log->payload_redacted ?? $meta;
         }
@@ -302,7 +315,25 @@ class SendWhatsAppMessageJob implements ShouldQueue
             ? ['payload_redacted' => array_replace($meta, ['dispatch_in_flight' => false])]
             : [];
         if ($result->errorCode === TemplateRegistry::APPROVAL_PENDING) {
-            $log->update([...$endedDispatch, 'error_code' => $result->errorCode, 'error' => $result->errorMessage]);
+            DB::transaction(function () use ($log, $lead, $endedDispatch, $result): void {
+                $lockedLead = Lead::lockForUpdate()->find($lead->id);
+                if ($lockedLead === null || $lockedLead->anonymized_at !== null) {
+                    MessageLog::whereKey($log->id)->whereNull('provider_id')->update([
+                        'payload_redacted' => [],
+                        'status' => 'failed',
+                        'error_code' => 'data_erasure',
+                        'error' => null,
+                    ]);
+
+                    return;
+                }
+
+                MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')->update([
+                    ...$endedDispatch,
+                    'error_code' => $result->errorCode,
+                    'error' => $result->errorMessage,
+                ]);
+            }, 3);
 
             return;
         }
@@ -312,8 +343,9 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 $lockedLead = Lead::lockForUpdate()->findOrFail($lead->id);
                 $lockedLog = MessageLog::lockForUpdate()->findOrFail($log->id);
 
+                $isAnonymized = $lockedLead->anonymized_at !== null;
                 $lockedLog->update([
-                    ...$endedDispatch,
+                    ...($isAnonymized ? ['payload_redacted' => []] : $endedDispatch),
                     'message_type' => $actualType,
                     'provider_id' => $result->providerId,
                     'status' => 'sent',
@@ -321,6 +353,10 @@ class SendWhatsAppMessageJob implements ShouldQueue
                     'error' => null,
                     'sent_at' => CarbonImmutable::now('UTC'),
                 ]);
+
+                if ($isAnonymized) {
+                    return;
+                }
 
                 $catalogConsentId = data_get($log->payload_redacted, 'catalog_dispatch_consent_id');
                 $currentDispatch = $catalogConsentId === null || (
@@ -384,12 +420,31 @@ class SendWhatsAppMessageJob implements ShouldQueue
             'error_code' => $result->errorCode,
             'error' => $result->errorMessage,
         ];
-        if ($asset !== null) {
-            if (! MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')->update($log->fill($failure)->getDirty())) {
-                return;
+        $skipFollowUp = DB::transaction(function () use ($log, $lead, $asset, $failure): bool {
+            $lockedLead = Lead::lockForUpdate()->find($lead->id);
+            if ($lockedLead === null || $lockedLead->anonymized_at !== null) {
+                MessageLog::whereKey($log->id)->whereNull('provider_id')->update([
+                    'payload_redacted' => [],
+                    'status' => 'failed',
+                    'error_code' => 'data_erasure',
+                    'error' => null,
+                ]);
+
+                return true;
             }
-        } else {
-            $log->update($failure);
+            if ($asset !== null) {
+                $updated = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
+                    ->update($log->fill($failure)->getDirty());
+            } else {
+                $updated = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
+                    ->update($failure);
+            }
+
+            return $updated === 0;
+        }, 3);
+
+        if ($skipFollowUp) {
+            return;
         }
 
         if ($willRetry) {
@@ -407,25 +462,18 @@ class SendWhatsAppMessageJob implements ShouldQueue
     {
         $log = MessageLog::with('lead')->find($this->messageLogId);
         $this->recordFailure($log);
-        if ($log !== null) {
-            $this->closeJourney($log);
-        }
     }
 
-    /** The thank-you after a "no" or the final finance question is the last automated message, so the closing message follows it. */
+    /** A referral sent after the final answer can complete the enquiry. */
     private function closeJourney(MessageLog $log): void
     {
         $log->refresh();
-        if ($log->lead === null) {
+        if ($log->lead === null || ! in_array($log->status, ['sent', 'delivered', 'read'], true)) {
             return;
         }
 
         $logical = data_get($log->payload_redacted, 'logical_template');
-        $isDeclineThanks = $logical === TemplateRegistry::DECLINE_THANKS;
-        $isSentFinalQuestion = in_array($logical, [TemplateRegistry::FINANCE_ASSISTANCE, 'finance_question'], true)
-            && in_array($log->status, ['sent', 'delivered', 'read'], true);
-
-        if ($isDeclineThanks || $isSentFinalQuestion) {
+        if (in_array($logical, [TemplateRegistry::DECLINE_THANKS, TemplateRegistry::BOOKING_REFERRAL], true)) {
             app(WhatsAppJourney::class)->sendClosingMessage($log->lead);
         }
     }
@@ -896,22 +944,25 @@ class SendWhatsAppMessageJob implements ShouldQueue
 
         $parameters = TemplateRegistry::orderedBody($logicalName, $placeholders);
         $named = $logicalName === TemplateRegistry::TEST_DRIVE_CONFIRMATION;
-        if (TemplateRegistry::supportsApprovedSession($logicalName) && $templates->managesFirstContactApproval()) {
-            // Approval I/O or a rejected session send may race a STOP or reschedule.
-            $current = $lead->fresh();
-            $outbound = app(OutboundMessageService::class);
-            $consentId = data_get($log->payload_redacted, 'consent_id');
-            if ($current === null || $current->wa_number !== $lead->wa_number) {
-                return ['template', WhatsAppSendResult::permanentFailure('recipient_changed', 'The recipient changed during preparation.')];
-            }
-            $blocked = $outbound->canSendToLead($current);
-            if ($blocked !== null || ($consentId !== null && ! $current->consents()->whereKey($consentId)->whereNull('withdrawn_at')->exists())) {
-                return ['template', WhatsAppSendResult::permanentFailure($blocked ?? 'consent_withdrawn', 'Consent is no longer active.')];
-            }
-            if (! $this->isCurrentConfirmation($log->id, data_get($log->payload_redacted, 'test_drive_id'))) {
-                return ['template', WhatsAppSendResult::permanentFailure('slot_superseded', 'A newer test-drive slot replaced this confirmation.')];
-            }
 
+        // Re-verify fresh lead eligibility after any preceding approval lookup or rejected session I/O
+        // so a concurrent STOP, consent withdrawal, erasure, or number change blocks template dispatch.
+        $current = $lead->fresh();
+        $outbound = app(OutboundMessageService::class);
+        $consentId = data_get($log->payload_redacted, 'consent_id');
+        if ($current === null || $current->wa_number !== $lead->wa_number) {
+            return ['template', WhatsAppSendResult::permanentFailure('recipient_changed', 'The recipient changed during preparation.')];
+        }
+        $blocked = $outbound->canSendToLead($current);
+        if ($blocked !== null || ($consentId !== null && ! $current->consents()->whereKey($consentId)->whereNull('withdrawn_at')->exists())) {
+            return ['template', WhatsAppSendResult::permanentFailure($blocked ?? 'consent_withdrawn', 'Consent is no longer active.')];
+        }
+        if (TemplateRegistry::supportsApprovedSession($logicalName)
+            && ! $this->isCurrentConfirmation($log->id, data_get($log->payload_redacted, 'test_drive_id'))) {
+            return ['template', WhatsAppSendResult::permanentFailure('slot_superseded', 'A newer test-drive slot replaced this confirmation.')];
+        }
+
+        if (TemplateRegistry::supportsApprovedSession($logicalName) && $templates->managesFirstContactApproval()) {
             $body = $useSession ? TemplateRegistry::sessionBody($copy, $parameters, $named, $quickReplies) : null;
             if ($body !== null && $outbound->hasOpenCustomerWindow($current)) {
                 if ($quickReplies === []) {
@@ -927,7 +978,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         return [
             'template',
             $gateway->sendTemplate(
-                $lead->wa_number,
+                $current->wa_number,
                 (string) $log->template_name,
                 $language,
                 $parameters,

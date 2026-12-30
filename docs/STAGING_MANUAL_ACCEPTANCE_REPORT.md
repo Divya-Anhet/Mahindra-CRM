@@ -1,6 +1,14 @@
 # Mahindra UDO staging acceptance
 
-## Current demo release
+## Latest Final v1.0 demo release (`0aef8b2`)
+
+Synchronized backend and Android revision `0aef8b25dc5adca2f851d9f5bfc3a383585c9f81` was deployed to EC2 demo `https://43.204.238.130` on 28 December 2026 after creating verified backup `/var/backups/mahindra-field-0aef8b2.alKHSyTM` (`database.sql.gz` `61,784` bytes gzip-verified, 26 replaced runtime files, `previous-revision`, archived `Mahindra-UDO-ceadc14.apk`, and `rollback.sh`).
+
+- **Runtime & artifact sync:** All **26 / 26** deployed runtime file SHA-256 hashes matched Git identically; `/var/www/mahindra-udo/REVISION` updated from `ceadc14a...` to `0aef8b25dc5adca2f851d9f5bfc3a383585c9f81`; `/var/www/udo-apk/Mahindra-UDO-0aef8b2.apk` (`163,150,857` bytes, SHA-256 `8cb1ec4df29a1c5eeedc5ea2aa68e7c5a4f0bf14a9040eeee5c5c954c42c27cd`) matched local `.local/phone-build/mahindra-udo-demo-0aef8b2.apk` (previous `.local/phone-build/mahindra-udo-demo-6e60ac2.apk` preserved as rollback artifact).
+- **Health & live checks:** `nginx`, `php8.5-fpm`, `mysql`, `udo-queue`, and `udo-schedule.timer` verified `active`; public HTTPS returned `/up = 200`, `/login = 200`, `/admin/settings/targets = 302`, `/admin/travel-claims = 302`, `/api/v1/field-setup = 401`; live authenticated API confirmed `D03` standalone `field_work` GPS rejected (`HTTP 422`), `D05` `claim_policy` returned (`rate_per_km = '5.00'`), `D07` `requires_outcome` returned, and live server-rendered views confirmed `Stand classification`, `Record location on visits and test drives`, Warm gap warning on `/admin/settings/stand-thresholds`, and `Daily km` on `/admin/field-work`. All DB row counts preserved (`migrations = 49`), `0` Laravel ERROR/CRITICAL entries for the day, and all temporary `/32` SSH rules revoked.
+- **Automated & physical acceptance:** Laravel PHPUnit passed **383 / 383 tests (4,894 assertions)**, Laravel Pint passed, JS tests passed **7 / 7**, Flutter passed **63 / 63 tests** with **0** `flutter analyze` issues, and `:app:compileDebugKotlin` succeeded. Prior physical Android handset suite (`PT-01`–`PT-12`) passed **12 / 12** on `mahindra-udo-demo-6e60ac2.apk` vs EC2 `b0775b9` (28 Dec 2026); quick handset verification on the rebuilt `0aef8b2` APK and live Meta Cloud API WhatsApp verification remain open before production go-live. [Requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md).
+
+## Current demo release (historical `34d6dee`)
 
 Runtime `34d6dee` passed deployment verification on 21 December 2026. The changed escalation service matched Git after the file and database backup. The read-only demo check verified an eligible manager is selected when the previous recipient is unavailable. Laravel passed 324 tests and 4,047 assertions. The escalation regression verified API eligibility, the active team recipient and exactly one D+2 notification. Demo D+1/D+2 operating settings remain unconfigured.
 

@@ -98,6 +98,7 @@ class TemplateRegistry
             }
         }
 
+        $responseSuccessful = false;
         try {
             $response = Http::withToken($token)->acceptJson()->withoutRedirecting()->connectTimeout(5)->timeout(10)
                 ->get("https://graph.facebook.com/{$version}/{$account}/message_templates", [
@@ -105,7 +106,8 @@ class TemplateRegistry
                     'language' => $template['language'],
                     'fields' => 'name,language,status,components',
                 ]);
-            $approved = $response->successful() ? collect($response->json('data', []))->first(
+            $responseSuccessful = $response->successful();
+            $approved = $responseSuccessful ? collect($response->json('data', []))->first(
                 fn ($entry): bool => ($entry['name'] ?? null) === $template['name']
                     && ($entry['language'] ?? null) === $template['language']
                     && ($entry['status'] ?? null) === 'APPROVED',
@@ -114,9 +116,12 @@ class TemplateRegistry
             $approved = null;
         }
 
-        // Never cache the provider's examples, URLs, media or customer values.
+        // Never cache the provider's examples, URLs, media or customer values,
+        // and never negative-cache transient Meta API outages as unapproved.
         $copy = $approved === null ? null : $this->extractCopy($approved['components'] ?? [], $template['language']);
-        Cache::put($key, $copy ?? false, now()->addMinutes(2));
+        if ($responseSuccessful) {
+            Cache::put($key, $copy ?? false, now()->addMinutes(2));
+        }
 
         return $copy;
     }

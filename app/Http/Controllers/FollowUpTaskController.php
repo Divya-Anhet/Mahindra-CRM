@@ -21,7 +21,6 @@ class FollowUpTaskController extends Controller
         $user = $request->user();
         $isAdmin = $user->can('view-all-leads-reports');
         $isManager = $user->role === StaffRole::Manager;
-        $teamIds = $isManager ? $user->teamMembers()->pluck('id')->all() : null;
         $filters = $request->validate([
             'status' => ['nullable', Rule::in([...FollowUpTask::STATUSES, 'open', 'overdue', 'today', 'd1', 'd2', 'escalated'])],
             'salesperson_id' => ['nullable', 'integer', 'min:1'],
@@ -63,7 +62,11 @@ class FollowUpTaskController extends Controller
                 $task->lead->makeHidden(['salesperson_id', 'salesperson']);
                 $task->salesperson->makeHidden('manager_id');
 
-                return [...$task->toArray(), 'can_escalate' => isset($recipients[$task->id])];
+                return [
+                    ...$task->toArray(),
+                    'can_escalate' => isset($recipients[$task->id]),
+                    'requires_outcome' => $task->isCustomerRequest(),
+                ];
             });
 
             return response()->json([
@@ -77,8 +80,7 @@ class FollowUpTaskController extends Controller
             ->whereHas('lead', $leadScope)
             ->when($from, fn ($query) => $query->where('created_at', '>=', $from))
             ->when($until, fn ($query) => $query->where('created_at', '<', $until))
-            ->when(! $isAdmin && ! $isManager, fn ($query) => $query->where('assigned_staff_id', $user->id))
-            ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->visibleTo($user)
             ->when(($isAdmin || $isManager) && isset($filters['salesperson_id']), fn ($query) => $query->where('assigned_staff_id', $filters['salesperson_id']));
 
         match ($filters['status'] ?? null) {

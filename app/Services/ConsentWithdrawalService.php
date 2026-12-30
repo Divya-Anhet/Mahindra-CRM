@@ -11,6 +11,7 @@ use App\Models\Suppression;
 use App\Models\User;
 use App\Support\MobileNumber;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class ConsentWithdrawalService
@@ -27,6 +28,8 @@ class ConsentWithdrawalService
             $hash = MobileNumber::hashForSuppression($number);
             $eventHash = hash('sha256', $providerMessageId);
             $reason = 'whatsapp_stop_unknown';
+            // Lock any concurrently created Lead BEFORE Suppression to match withdraw()/anonymize() lock order.
+            $concurrentLead = Lead::where('wa_number', $number)->lockForUpdate()->first();
             // The unique number row serializes STOP against another STOP or a consent release.
             Suppression::upsert([
                 'number_hash' => $hash,
@@ -47,6 +50,12 @@ class ConsentWithdrawalService
             AuditLog::record(null, $suppression, ['released_at' => $releasedAt?->toIso8601String()], [
                 'released_at' => null, 'reason' => $reason, 'provider_event_hash' => $eventHash,
             ], action: 'suppression.stop_received');
+
+            // Clear any in-progress chatbot menu state and withdraw any lead created concurrently.
+            Cache::forget("wa_bot_state:{$hash}");
+            if ($concurrentLead !== null) {
+                $this->withdraw($concurrentLead, 'whatsapp_stop');
+            }
 
             return 'opted_out';
         }, 3);

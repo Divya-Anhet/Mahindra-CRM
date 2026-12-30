@@ -36,7 +36,7 @@ class CustomerController extends Controller
         $customers = Customer::query()
             ->select('customers.*')
             ->with(['stand:id,name,lat,lng', 'currentAllocation'])
-            ->withMax('visits as last_visit_at', 'visited_at')
+            ->withMax(['visits as last_visit_at' => fn ($query) => $query->visibleTo($request->user())], 'visited_at')
             ->whereNull('customers.anonymized_at')
             ->visibleTo($request->user())
             ->search($filters['search'] ?? null)
@@ -63,7 +63,7 @@ class CustomerController extends Controller
     {
         $record = $this->find($request, $customer)
             ->load(['stand:id,name,lat,lng', 'currentAllocation'])
-            ->loadMax('visits as last_visit_at', 'visited_at');
+            ->loadMax(['visits as last_visit_at' => fn ($query) => $query->visibleTo($request->user())], 'visited_at');
         $record->setRelation('visits', $record->visits()->visibleTo($request->user())->with('salesperson:id,name')
             ->latest('visited_at')->latest('id')->limit(20)->get());
 

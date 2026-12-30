@@ -96,4 +96,14 @@ return [
     'slot_strategy' => env('UDO_SLOT_STRATEGY', 'staff_assigned'),
     'fixed_booking_showroom_id' => env('UDO_FIXED_BOOKING_SHOWROOM_ID'),
     'catalog_disk' => env('UDO_CATALOG_DISK', 'local'),
+    'map' => [
+        'tile_url' => env('UDO_MAP_TILE_URL', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),
+        'attribution' => env('UDO_MAP_ATTRIBUTION', '© OpenStreetMap contributors'),
+        'attribution_url' => env('UDO_MAP_ATTRIBUTION_URL', 'https://www.openstreetmap.org/copyright'),
+        'geocoder_enabled' => (bool) env('UDO_MAP_GEOCODER_ENABLED', true),
+        'geocoder_url' => env('UDO_MAP_GEOCODER_URL', 'https://nominatim.openstreetmap.org/search'),
+        'geocoder_user_agent' => env('UDO_MAP_GEOCODER_USER_AGENT', 'CAI-Mahindra-UDO-CRM/1.0 (+https://github.com/Divya-Anhet/Mahindra-CRM)'),
+        'geocoder_country' => env('UDO_MAP_GEOCODER_COUNTRY', 'in'),
+        'geocoder_cache_seconds' => max(300, (int) env('UDO_MAP_GEOCODER_CACHE_SECONDS', 604800)),
+    ],
 ];

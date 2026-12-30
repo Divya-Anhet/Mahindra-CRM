@@ -35,12 +35,18 @@
                         </div></td>
                         <td data-label="Decision"><div>
                             @if($claim->status === 'pending' && $claim->canBeDecidedBy(auth()->user()))
+                                @php $submitted = (int) old('claim_id') === $claim->id; @endphp
                                 <form method="POST" action="{{ route('admin.travel-claims.update', $claim) }}">
                                     @csrf
                                     @method('PATCH')
+                                    <input type="hidden" name="claim_id" value="{{ $claim->id }}">
                                     <div class="field">
-                                        <label for="reason-{{ $claim->id }}">Reason (needed to reject)</label>
-                                        <input id="reason-{{ $claim->id }}" name="reason" type="text" maxlength="500">
+                                        <label for="reason-{{ $claim->id }}">Reason</label>
+                                        <input id="reason-{{ $claim->id }}" name="reason" type="text" maxlength="500" required value="{{ $submitted ? old('reason') : '' }}">
+                                        <small class="muted">Required for both accepting and rejecting a claim.</small>
+                                        @if($submitted)
+                                            <x-ui.field-error name="reason" />
+                                        @endif
                                     </div>
                                     <div class="actions">
                                         <button class="btn" type="submit" name="decision" value="accept">Accept</button>

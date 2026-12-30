@@ -41,17 +41,48 @@ class TravelClaims
     }
 
     /**
+     * Policy rules applicable to one activity on its trip date.
+     *
+     * @return array{
+     *     vehicle_types: array<int, string>,
+     *     required_proof: array<int, string>,
+     *     km_method: string|null,
+     *     rate_per_km: string|null,
+     *     claim_limit: string|null,
+     *     claim_limit_period: string,
+     *     approver: string|null,
+     * }
+     */
+    public function policyFor(WorkActivity $activity): array
+    {
+        $day = $this->tripDate($activity);
+        $rate = $this->rules->value('claim_rate_per_km', on: $day);
+        $limit = $this->rules->value('claim_limit', on: $day);
+
+        return [
+            'vehicle_types' => $this->rules->value('claim_vehicle_types', on: $day) ?? [],
+            'required_proof' => $this->rules->value('claim_proof', on: $day) ?? [],
+            'km_method' => $this->rules->value('km_method', on: $day),
+            'rate_per_km' => $rate === null ? null : (string) $rate,
+            'claim_limit' => $limit === null ? null : (string) $limit,
+            'claim_limit_period' => (string) ($this->rules->value('claim_limit_period', on: $day) ?? 'claim'),
+            'approver' => $this->rules->value('claim_approver', on: $day),
+        ];
+    }
+
+    /**
      * @param  array<string, UploadedFile>  $files
      */
     public function submit(WorkActivity $activity, User $actor, string $vehicleType, array $files): TravelClaim
     {
         $day = $this->tripDate($activity);
-        $stored = [];
+        $writtenPaths = [];
         try {
-            return DB::transaction(function () use ($activity, $actor, $vehicleType, $files, $day, &$stored): TravelClaim {
+            return DB::transaction(function () use ($activity, $actor, $vehicleType, $files, $day, &$writtenPaths): TravelClaim {
+                $stored = [];
                 // Serializes claims so two submissions cannot share the same remaining limit.
                 User::whereKey($actor->id)->lockForUpdate()->first();
-                $trip = WorkActivity::where('salesperson_id', $actor->id)->lockForUpdate()->findOrFail($activity->id);
+                $trip = WorkActivity::where('salesperson_id', $actor->id)->with('claim')->lockForUpdate()->findOrFail($activity->id);
                 $blocker = $this->blocker($trip);
                 if ($blocker !== null) {
                     throw ValidationException::withMessages(['activity' => $blocker]);
@@ -76,8 +107,24 @@ class TravelClaims
                     throw ValidationException::withMessages(['activity' => 'The travel claim limit for this period has been reached.']);
                 }
 
+                $previousProofs = is_array($trip->claim?->proofs)
+                    ? array_values(array_filter($trip->claim->proofs, 'is_string'))
+                    : [];
+
                 foreach ($files as $proof => $file) {
-                    $stored[$proof] = Storage::disk(self::DISK)->putFileAs("travel-claims/{$actor->id}", $file, Str::ulid().'.'.$file->extension());
+                    $extension = $file->extension() ?: 'bin';
+                    $path = Storage::disk(self::DISK)->putFileAs(
+                        "travel-claims/{$actor->id}",
+                        $file,
+                        Str::ulid().'.'.$extension,
+                    );
+                    if (! is_string($path) || $path === '' || ! Storage::disk(self::DISK)->exists($path)) {
+                        throw ValidationException::withMessages([
+                            $proof => 'Could not save the '.$this->proofLabel($proof).'. Please try again.',
+                        ]);
+                    }
+                    $stored[$proof] = $path;
+                    $writtenPaths[] = $path;
                 }
                 $claim = TravelClaim::updateOrCreate(['work_activity_id' => $trip->id], [
                     'salesperson_id' => $actor->id,
@@ -97,23 +144,50 @@ class TravelClaims
                     'trip_date' => $day->toDateString(), 'proofs' => array_keys($stored),
                 ], action: 'travel_claim.submitted');
 
+                $staleFiles = array_values(array_diff(
+                    array_unique([...$previousProofs, ...$writtenPaths]),
+                    array_values($stored),
+                ));
+                if ($staleFiles !== []) {
+                    DB::afterCommit(static function () use ($staleFiles): void {
+                        try {
+                            Storage::disk(self::DISK)->delete($staleFiles);
+                        } catch (Throwable) {
+                            // Best-effort cleanup after commit; never disrupt the committed claim.
+                        }
+                    });
+                }
+
                 return $claim;
             }, 3);
         } catch (Throwable $exception) {
-            Storage::disk(self::DISK)->delete(array_values($stored));
+            if ($writtenPaths !== []) {
+                try {
+                    Storage::disk(self::DISK)->delete(array_values(array_unique($writtenPaths)));
+                } catch (Throwable) {
+                    // Never mask the original failure with a cleanup error.
+                }
+            }
             throw $exception;
         }
     }
 
     public function decide(TravelClaim $claim, User $actor, bool $accept, ?string $reason): TravelClaim
     {
-        return DB::transaction(function () use ($claim, $actor, $accept, $reason): TravelClaim {
+        $trimmed = trim((string) $reason);
+        if ($trimmed === '') {
+            throw ValidationException::withMessages([
+                'reason' => 'Give a reason for '.($accept ? 'accepting' : 'rejecting').' this claim.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($claim, $actor, $accept, $trimmed): TravelClaim {
             $locked = TravelClaim::lockForUpdate()->findOrFail($claim->id);
             abort_unless($locked->canBeDecidedBy($actor), 403);
             abort_if($locked->status !== 'pending', 409, 'This claim has already been decided.');
             $locked->update([
                 'status' => $accept ? 'accepted' : 'rejected', 'decided_by' => $actor->id,
-                'decided_at' => now('UTC'), 'decision_reason' => $reason,
+                'decided_at' => now('UTC'), 'decision_reason' => $trimmed,
             ]);
             AuditLog::record($actor, $locked, ['status' => 'pending'], $locked->only(['status', 'amount', 'decision_reason']), action: 'travel_claim.decided');
 

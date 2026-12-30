@@ -11,6 +11,7 @@ use App\Models\Lead;
 use App\Models\TestDrive;
 use App\Models\User;
 use App\Models\WhatsAppFollowUpTask;
+use App\Services\FieldCoverage;
 use App\Services\OperationsReport;
 use App\Services\TestDriveFeedback;
 use Carbon\CarbonImmutable;
@@ -121,7 +122,7 @@ class DashboardController extends Controller
         $pendingWhatsAppTasks = WhatsAppFollowUpTask::query()->where('status', 'pending')
             ->whereDoesntHave('followUpTask')
             ->whereHas('lead', $taskLeadScope)
-            ->when($isManager, fn ($query) => $query->whereIn('assigned_staff_id', $teamIds ?: [-1]))
+            ->visibleTo($actor)
             ->when($salespersonId, fn ($query) => $query->where('assigned_staff_id', $salespersonId))
             ->when($rangeStartUtc, fn ($query) => $query->where('created_at', '>=', $rangeStartUtc))
             ->when($rangeEndUtc, fn ($query) => $query->where('created_at', '<', $rangeEndUtc))
@@ -235,7 +236,83 @@ class DashboardController extends Controller
             'topSalespeople' => $topSalespeople,
             'topStands' => $topStands,
             'statusSlices' => $statusSlices,
+            'fieldCoverage' => $this->fieldCoverageSummary($nowLocal, $teamIds, $salespersonId, $isManager),
             'todayLabel' => $nowLocal->format('d M Y'),
+        ];
+    }
+
+    /**
+     * Compact today's Field Coverage Status for Admin/Manager Overview, scoped identically to Field Coverage.
+     *
+     * @param  array<int, int>|null  $teamIds
+     * @return array{
+     *     headings: array<string, string>,
+     *     totals: array<int, array{key: string, label: string, value: int, target: int|null}>,
+     *     rows: array<int, array{id: int, name: string, figures: array<string, array{key: string, label: string, value: int, target: int|null}>}>,
+     *     total_salespeople: int,
+     *     team_scoped: bool,
+     *     salesperson_filter: int|null,
+     * }
+     */
+    private function fieldCoverageSummary(CarbonImmutable $nowLocal, ?array $teamIds, ?int $salespersonId, bool $isManager): array
+    {
+        $people = User::where('role', StaffRole::Salesperson)
+            ->where('active', true)
+            ->when($teamIds !== null, fn ($query) => $query->whereIn('id', $teamIds ?: [-1]))
+            ->when($salespersonId, fn ($query) => $query->where('id', $salespersonId))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $figuresByPerson = app(FieldCoverage::class)->for($people, $nowLocal->startOfDay());
+        $headings = collect($figuresByPerson)->flatten(1)->pluck('label', 'key')->all();
+
+        $indexed = [];
+        foreach ($people as $person) {
+            $indexed[$person->id] = collect($figuresByPerson[$person->id] ?? [])->keyBy('key')->all();
+        }
+
+        $totals = [];
+        foreach ($headings as $key => $label) {
+            $sum = 0;
+            $targetSum = 0;
+            $allHaveTarget = $people->isNotEmpty();
+
+            foreach ($people as $person) {
+                $item = $indexed[$person->id][$key] ?? null;
+                if ($item === null) {
+                    $allHaveTarget = false;
+
+                    continue;
+                }
+                $sum += $item['value'];
+                if ($item['target'] === null) {
+                    $allHaveTarget = false;
+                } else {
+                    $targetSum += $item['target'];
+                }
+            }
+
+            $totals[] = [
+                'key' => $key,
+                'label' => $label,
+                'value' => $sum,
+                'target' => $allHaveTarget ? $targetSum : null,
+            ];
+        }
+
+        $rows = $people->take(5)->map(fn (User $person): array => [
+            'id' => $person->id,
+            'name' => $person->name,
+            'figures' => $indexed[$person->id] ?? [],
+        ])->all();
+
+        return [
+            'headings' => $headings,
+            'totals' => $totals,
+            'rows' => $rows,
+            'total_salespeople' => $people->count(),
+            'team_scoped' => $isManager,
+            'salesperson_filter' => $salespersonId !== null && $people->contains('id', $salespersonId) ? $salespersonId : null,
         ];
     }
 

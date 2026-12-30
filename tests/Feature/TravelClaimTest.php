@@ -13,6 +13,7 @@ use App\Services\FieldWork;
 use App\Services\TargetRules;
 use App\Services\TravelClaims;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -66,18 +67,56 @@ class TravelClaimTest extends TestCase
 
         $claim = TravelClaim::sole();
         $page = "/admin/travel-claims/{$claim->id}";
-        $this->actingAs($this->admin, 'web')->patch($page, ['decision' => 'accept'])->assertForbidden();
+        $this->actingAs($this->admin, 'web')->patch($page, ['decision' => 'accept', 'reason' => 'Approved'])->assertForbidden();
         $this->actingAs($this->manager, 'web')->get('/admin/travel-claims')->assertOk()->assertSee('₹40.00');
         $this->get("$page/proofs/odometer_photo")->assertOk();
         $this->patch($page, ['decision' => 'reject'])->assertSessionHasErrors('reason');
+        $this->patch($page, ['decision' => 'accept'])->assertSessionHasErrors('reason');
+        $this->patch($page, ['decision' => 'accept', 'reason' => '   '])->assertSessionHasErrors('reason');
         $this->patch($page, ['decision' => 'reject', 'reason' => 'Photo is unclear'])->assertSessionHasNoErrors();
-        $this->patch($page, ['decision' => 'accept'])->assertConflict();
+        $this->patch($page, ['decision' => 'accept', 'reason' => 'Late accept'])->assertConflict();
 
         $this->authenticate($this->seller);
-        $this->getJson('/api/v1/work-activities')->assertOk()->assertJsonPath('data.1.claim.decision_reason', 'Photo is unclear')->assertJsonPath('data.1.can_claim', true);
+        // Historical activity exposes the December trip-date policy even in January when the rate changed to 9.00.
+        $this->getJson('/api/v1/work-activities')->assertOk()
+            ->assertJsonPath('data.1.claim.decision_reason', 'Photo is unclear')
+            ->assertJsonPath('data.1.can_claim', true)
+            ->assertJsonPath('data.1.claim_policy.rate_per_km', '4.00')
+            ->assertJsonPath('data.1.claim_policy.vehicle_types', ['Car', 'Two-wheeler'])
+            ->assertJsonPath('data.1.claim_policy.required_proof', ['odometer_photo']);
         $this->post($url, $proof, ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.status', 'pending');
-        $this->actingAs($this->manager, 'web')->patch($page, ['decision' => 'accept'])->assertSessionHasNoErrors();
+        $this->actingAs($this->manager, 'web')->patch($page, ['decision' => 'accept', 'reason' => 'Clear odometer photo verified'])->assertSessionHasNoErrors();
         $this->assertSame('accepted', $claim->refresh()->status);
+        $this->assertSame('Clear odometer photo verified', $claim->decision_reason);
+    }
+
+    public function test_proof_storage_failure_blocks_claim_and_preserves_existing_proof_on_failed_resubmission(): void
+    {
+        $this->rules(['claim_rate_per_km' => '5.00', 'claim_proof' => ['odometer_photo']]);
+        $trip = $this->activity('test_drive', 10);
+        $validClaim = app(TravelClaims::class)->submit($trip, $this->seller, 'Car', [
+            'odometer_photo' => UploadedFile::fake()->image('original.jpg'),
+        ]);
+        $originalPath = $validClaim->proofs['odometer_photo'];
+        $this->assertTrue(Storage::disk(TravelClaims::DISK)->exists($originalPath));
+        app(TravelClaims::class)->decide($validClaim, $this->manager, false, 'Retake photo');
+
+        // Simulate filesystem write failure on resubmission: existing claim & original proof must remain intact.
+        $failingDisk = \Mockery::mock(Filesystem::class);
+        $failingDisk->shouldReceive('putFileAs')->once()->andReturn(false);
+        $failingDisk->shouldReceive('delete')->zeroOrMoreTimes();
+        Storage::shouldReceive('disk')->with(TravelClaims::DISK)->andReturn($failingDisk);
+
+        $this->authenticate($this->seller);
+        $this->post("/api/v1/work-activities/{$trip->id}/claim", [
+            'vehicle_type' => 'Car',
+            'odometer_photo' => UploadedFile::fake()->image('retry.jpg'),
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('odometer_photo');
+
+        $this->assertSame('rejected', $validClaim->refresh()->status);
+        $this->assertSame($originalPath, $validClaim->proofs['odometer_photo']);
     }
 
     public function test_the_claim_limit_caps_the_amount_for_the_period(): void
@@ -109,6 +148,9 @@ class TravelClaimTest extends TestCase
         $this->assertEqualsWithDelta(5.56, $service->kilometres($third), 0.01);
         $this->assertNull($service->kilometres($unlocated));
         $this->assertSame('There is no earlier recorded location that day to measure from.', app(TravelClaims::class)->blocker($unlocated));
+        // Daily accumulated estimated kilometres sums chronological straight-line segments (08:00 -> 09:00 -> 10:00 -> 11:00 = 27.80 km).
+        $this->assertEqualsWithDelta(27.80, $service->dailyKilometres($this->seller->id, CarbonImmutable::parse('2026-12-24', 'Asia/Kolkata')), 0.05);
+        $this->actingAs($this->admin, 'web')->get('/admin/field-work?date=2026-12-24')->assertOk()->assertSee('27.80 km');
     }
 
     public function test_an_admin_decides_when_the_salesperson_has_no_manager_and_others_cannot_see_claims(): void
@@ -116,11 +158,12 @@ class TravelClaimTest extends TestCase
         $this->rules(['claim_rate_per_km' => '5.00']);
         $claim = app(TravelClaims::class)->submit($this->activity('test_drive', 10), $this->seller, 'Car', []);
         $stranger = $this->staff(StaffRole::Manager, '+919000000005');
-        $this->actingAs($stranger, 'web')->patch("/admin/travel-claims/{$claim->id}", ['decision' => 'accept'])->assertNotFound();
+        $this->actingAs($stranger, 'web')->patch("/admin/travel-claims/{$claim->id}", ['decision' => 'accept', 'reason' => 'Unauthorized'])->assertNotFound();
         $this->get("/admin/travel-claims/{$claim->id}/proofs/receipt")->assertNotFound();
         $this->seller->update(['manager_id' => null]);
-        $this->actingAs($this->admin, 'web')->patch("/admin/travel-claims/{$claim->id}", ['decision' => 'accept'])->assertSessionHasNoErrors();
+        $this->actingAs($this->admin, 'web')->patch("/admin/travel-claims/{$claim->id}", ['decision' => 'accept', 'reason' => 'Admin fallback approval'])->assertSessionHasNoErrors();
         $this->assertSame($this->admin->id, $claim->refresh()->decided_by);
+        $this->assertSame('Admin fallback approval', $claim->decision_reason);
     }
 
     private function rules(array $values, string $month = '2026-12'): void

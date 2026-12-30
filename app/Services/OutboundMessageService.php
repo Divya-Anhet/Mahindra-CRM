@@ -188,7 +188,12 @@ class OutboundMessageService
         MessageLog::where('direction', 'out')->where('status', 'queued')->whereNull('provider_id')
             ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
             ->whereNotNull('template_name')->with('lead')->eachById(function (MessageLog $log) use (&$approvals): void {
+                $isBulk = data_get($log->payload_redacted, 'logical_template') === 'bulk_campaign'
+                    || $log->message_type === 'campaign_session';
                 $blockedReason = $this->canSendToLead($log->lead);
+                if ($blockedReason === null && $isBulk && ! $this->canSendBulk($log->lead)) {
+                    $blockedReason = 'bulk_not_eligible';
+                }
                 if ($blockedReason !== null) {
                     MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
                         ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
@@ -210,12 +215,12 @@ class OutboundMessageService
                     return;
                 }
 
-                DB::transaction(function () use ($log): void {
+                DB::transaction(function () use ($log, $isBulk): void {
                     $resumed = MessageLog::whereKey($log->id)->where('status', 'queued')->whereNull('provider_id')
                         ->where('error_code', TemplateRegistry::APPROVAL_PENDING)
                         ->update(['error_code' => null, 'error' => null]);
                     if ($resumed === 1) {
-                        SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+                        SendWhatsAppMessageJob::dispatch($log->id, isBulkCampaign: $isBulk)->afterCommit();
                     }
                 }, 3);
             });
@@ -650,27 +655,60 @@ class OutboundMessageService
             });
     }
 
-    public function queueCustomerSession(Lead $lead, string $action, string $key): bool
+    public function queueCustomerSession(Lead $lead, string $action, string $key, ?int $consentId = null): bool
     {
         if ($this->customerReplyBlockReason($lead) !== null || ! $this->hasOpenCustomerWindow($lead)) {
             return false;
         }
 
-        $log = MessageLog::firstOrCreate([
-            'lead_id' => $lead->id,
-            'template_name' => $action,
-            'transition_key' => $key,
-        ], [
-            'direction' => 'out',
-            'message_type' => 'customer_session',
-            'status' => 'queued',
-            'payload_redacted' => [
-                'session_action' => $action,
-                'recipient_hash' => MobileNumber::hashForSuppression($lead->wa_number),
-            ],
-        ]);
+        $payload = [
+            'session_action' => $action,
+            'recipient_hash' => MobileNumber::hashForSuppression($lead->wa_number),
+            ...($consentId === null ? [] : ['consent_id' => $consentId]),
+        ];
+
+        try {
+            $log = MessageLog::firstOrCreate([
+                'lead_id' => $lead->id,
+                'template_name' => $action,
+                'transition_key' => $key,
+            ], [
+                'direction' => 'out',
+                'message_type' => 'customer_session',
+                'status' => 'queued',
+                'payload_redacted' => $payload,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            $log = MessageLog::where('lead_id', $lead->id)
+                ->where('template_name', $action)
+                ->where('transition_key', $key)
+                ->firstOrFail();
+        }
+
         if ($log->wasRecentlyCreated) {
             SendWhatsAppMessageJob::dispatch($log->id)->afterCommit();
+
+            return true;
+        }
+
+        if ($action === 'journey_closing') {
+            DB::transaction(function () use ($log, $payload): void {
+                $locked = MessageLog::whereKey($log->id)->lockForUpdate()->first();
+                if ($locked === null || ! $locked->failedDefinitively() || $locked->provider_id !== null
+                    || data_get($locked->payload_redacted, 'dispatch_in_flight') === true) {
+                    return;
+                }
+
+                $locked->update([
+                    'message_type' => 'customer_session',
+                    'status' => 'queued',
+                    'error_code' => null,
+                    'error' => null,
+                    'payload_redacted' => $payload,
+                ]);
+
+                SendWhatsAppMessageJob::dispatch($locked->id)->afterCommit();
+            }, 3);
         }
 
         return true;

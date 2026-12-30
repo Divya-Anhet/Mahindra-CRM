@@ -36,15 +36,16 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
   FieldSetup? _setup;
   String? _loadError;
   String? _type;
+  String? _visitTransport;
   String? _error;
   bool _saving = false;
   bool _locationFailed = false;
+  LocationResult? _locationResult;
 
   bool get _isVisit => widget.customerId != null;
   bool get _needsTransport => _type == 'showroom' || _type == 'test_drive';
   bool get _usesLocation =>
-      _setup!.locationEnabled &&
-      (_isVisit || _type == 'field_work' || _type == 'test_drive');
+      _setup!.locationEnabled && (_isVisit || _type == 'test_drive');
 
   @override
   void initState() {
@@ -80,26 +81,38 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
     setState(() {
       _saving = true;
       _error = null;
+      _locationResult = null;
     });
     try {
       ({double lat, double lng})? position;
       if (_usesLocation && !withoutLocation) {
-        position = await currentLocation();
+        final result = await requestCurrentLocation();
         if (!mounted) return;
+        position = result.position;
         if (position == null) {
           setState(() {
             _locationFailed = true;
-            _error = _isVisit && _setup!.visitRequiresLocation
-                ? 'Location unavailable. Turn on location and try again. A visit saved without it will not count towards your target.'
-                : 'Location unavailable. Turn on location and try again, or save without it.';
+            _locationResult = result;
+            final base = result.messageFor(
+              contextLabel: _isVisit
+                  ? 'record the visit location'
+                  : 'record the activity location',
+              visitRequiresLocation: _isVisit && _setup!.visitRequiresLocation,
+            );
+            _error =
+                _isVisit &&
+                    _setup!.visitRequiresLocation &&
+                    !base.contains('will not count')
+                ? '$base A visit saved without it will not count towards your target.'
+                : base;
           });
           return;
         }
       }
+      final transport = _isVisit ? _visitTransport : _transport.text.trim();
       final input = <String, dynamic>{
         'submission_key': _submissionKey,
-        if (_transport.text.trim().isNotEmpty)
-          'transport': _transport.text.trim(),
+        if (transport != null && transport.isNotEmpty) 'transport': transport,
         if (_setup!.enterKilometres && _kilometres.text.trim().isNotEmpty)
           'km_entered': _kilometres.text.trim(),
         if (_notes.text.trim().isNotEmpty) 'notes': _notes.text.trim(),
@@ -186,23 +199,43 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
           }),
         ),
       const SizedBox(height: UdoTheme.space4),
-      TextFormField(
-        controller: _transport,
-        maxLength: 40,
-        decoration: InputDecoration(
-          labelText: context.tr(
-            _needsTransport
-                ? 'Mode of transport'
-                : 'Mode of transport (optional)',
+      if (_isVisit)
+        DropdownButtonFormField<String>(
+          initialValue: _visitTransport ?? '',
+          isExpanded: true,
+          decoration: InputDecoration(
+            labelText: context.tr('Mode of transport (optional)'),
           ),
-          hintText: context.tr('For example, two-wheeler or bus'),
-          counterText: '',
+          items: [
+            DropdownMenuItem(
+              value: '',
+              child: Text(context.tr('Not specified')),
+            ),
+            for (final mode in ['Two-wheeler', 'Four-wheeler'])
+              DropdownMenuItem(value: mode, child: Text(context.tr(mode))),
+          ],
+          onChanged: _saving
+              ? null
+              : (value) => setState(() => _visitTransport = value),
+        )
+      else
+        TextFormField(
+          controller: _transport,
+          maxLength: 40,
+          decoration: InputDecoration(
+            labelText: context.tr(
+              _needsTransport
+                  ? 'Mode of transport'
+                  : 'Mode of transport (optional)',
+            ),
+            hintText: context.tr('For example, two-wheeler or bus'),
+            counterText: '',
+          ),
+          validator: (value) => _needsTransport && (value ?? '').trim().isEmpty
+              ? context.tr('Enter the mode of transport.')
+              : null,
         ),
-        validator: (value) => _needsTransport && (value ?? '').trim().isEmpty
-            ? context.tr('Enter the mode of transport.')
-            : null,
-      ),
-      if (setup.vehicleTypes.isNotEmpty) ...[
+      if (!_isVisit && setup.vehicleTypes.isNotEmpty) ...[
         const SizedBox(height: UdoTheme.space2),
         Wrap(
           spacing: UdoTheme.space2,
@@ -229,7 +262,7 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
             final km = double.tryParse(text);
             return !RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(text) ||
                     km == null ||
-                    km > 2000
+                    km > 99999.99
                 ? context.tr('Enter kilometres, for example 12.5.')
                 : null;
           },
@@ -270,6 +303,24 @@ class _RecordWorkScreenState extends State<RecordWorkScreen> {
         ),
       ),
       if (_locationFailed && _usesLocation) ...[
+        if (_locationResult != null &&
+            (_locationResult!.canOpenLocationSettings ||
+                _locationResult!.canOpenAppSettings)) ...[
+          const SizedBox(height: UdoTheme.space2),
+          TextButton.icon(
+            onPressed: _locationResult!.canOpenLocationSettings
+                ? openLocationSettings
+                : openAppSettings,
+            icon: const Icon(Icons.settings_outlined),
+            label: Text(
+              context.tr(
+                _locationResult!.canOpenLocationSettings
+                    ? 'Open location settings'
+                    : 'Open app settings',
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: UdoTheme.space3),
         OutlinedButton(
           onPressed: _saving ? null : () => _save(withoutLocation: true),

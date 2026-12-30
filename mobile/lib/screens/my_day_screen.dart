@@ -29,6 +29,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
   bool _marking = false;
   String? _error;
   String? _attendanceError;
+  LocationResult? _attendanceLocationResult;
 
   @override
   void initState() {
@@ -74,16 +75,41 @@ class _MyDayScreenState extends State<MyDayScreen> {
     setState(() {
       _marking = true;
       _attendanceError = null;
+      _attendanceLocationResult = null;
     });
     try {
-      final position = await currentLocation();
+      final result = await requestCurrentLocation(requirePrecise: true);
       if (!mounted) return;
+      final position = result.position;
       if (position == null) {
-        setState(
-          () => _attendanceError =
-              'Location unavailable. Turn on location and try again.',
-        );
+        setState(() {
+          _attendanceLocationResult = result;
+          _attendanceError = result.messageFor(
+            contextLabel: 'verify you are at the showroom',
+          );
+        });
         return;
+      }
+      final setup = _setup;
+      if (setup != null && setup.hasShowroomGeofence) {
+        final exactDistance = geofenceDistanceMetres(
+          position.lat,
+          position.lng,
+          setup.showroomLat!,
+          setup.showroomLng!,
+        );
+        final radius = setup.attendanceRadiusMetres!;
+        if (exactDistance > radius) {
+          final displayDistance = exactDistance.ceil() <= radius
+              ? radius + 1
+              : exactDistance.ceil();
+          final away = formatGeofenceDistance(displayDistance);
+          setState(
+            () => _attendanceError =
+                'You are $away from ${setup.showroomName}. Attendance needs you within $radius m. Move closer and try again.',
+          );
+          return;
+        }
       }
       await widget.api.markAttendance(widget.token, position);
       if (mounted) await _load();
@@ -167,6 +193,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
 
   Widget _attendanceCard(BuildContext context, FieldSetup setup) {
     final markedAt = setup.attendanceMarkedAt;
+    final locationResult = _attendanceLocationResult;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(UdoTheme.space4),
@@ -178,16 +205,53 @@ class _MyDayScreenState extends State<MyDayScreen> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: UdoTheme.space2),
-            if (markedAt != null)
-              Text('Marked at $markedAt')
-            else if (setup.attendanceBlocker != null)
+            if (markedAt != null) ...[
+              Text('Marked at $markedAt'),
+              if (setup.showroomName != null ||
+                  setup.attendanceDistanceMetres != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    [
+                      ?setup.showroomName,
+                      if (setup.attendanceDistanceMetres != null)
+                        '${setup.attendanceDistanceMetres} m from showroom',
+                    ].join(' · '),
+                    style: const TextStyle(color: UdoTheme.muted),
+                  ),
+                ),
+            ] else if (setup.attendanceBlocker != null)
               Text(
                 context.tr(setup.attendanceBlocker!),
                 style: const TextStyle(color: UdoTheme.muted),
               )
             else ...[
+              if (setup.hasShowroomGeofence) ...[
+                Wrap(
+                  spacing: UdoTheme.space2,
+                  runSpacing: UdoTheme.space2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Chip(
+                      avatar: const Icon(Icons.radar_outlined, size: 18),
+                      label: Text(
+                        'Geofence: within ${setup.attendanceRadiusMetres} m of ${setup.showroomName}',
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () =>
+                          openMap(setup.showroomLat!, setup.showroomLng!),
+                      icon: const Icon(Icons.map_outlined, size: 18),
+                      label: Text(context.tr('View showroom')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: UdoTheme.space2),
+              ],
               Text(
-                'Mark attendance when you reach ${setup.showroomName}. Your location is checked once.',
+                setup.attendanceRadiusMetres != null
+                    ? 'Signing in from home does not mark attendance. Move within ${setup.attendanceRadiusMetres} m of ${setup.showroomName} and tap Mark attendance — your location is checked once.'
+                    : 'Signing in from home does not mark attendance. Tap Mark attendance when you reach ${setup.showroomName}. Your location is checked once.',
                 style: const TextStyle(color: UdoTheme.muted),
               ),
               if (_attendanceError != null) ...[
@@ -208,6 +272,24 @@ class _MyDayScreenState extends State<MyDayScreen> {
                   ),
                 ),
               ),
+              if (locationResult != null &&
+                  (locationResult.canOpenLocationSettings ||
+                      locationResult.canOpenAppSettings)) ...[
+                const SizedBox(height: UdoTheme.space2),
+                TextButton.icon(
+                  onPressed: locationResult.canOpenLocationSettings
+                      ? openLocationSettings
+                      : openAppSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                  label: Text(
+                    context.tr(
+                      locationResult.canOpenLocationSettings
+                          ? 'Open location settings'
+                          : 'Open app settings',
+                    ),
+                  ),
+                ),
+              ],
             ],
           ],
         ),
@@ -314,7 +396,11 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
   };
 
   final _proofs = <String, ProofFile>{};
-  late String? _vehicle = widget.setup.vehicleTypes
+  List<String> get _vehicleTypes =>
+      widget.activity.claimVehicleTypes ?? widget.setup.vehicleTypes;
+  List<String> get _requiredProof =>
+      widget.activity.claimRequiredProof ?? widget.setup.requiredProof;
+  late String? _vehicle = _vehicleTypes
       .where(
         (type) =>
             type.toLowerCase() == widget.activity.transport?.toLowerCase(),
@@ -393,7 +479,7 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
                 labelText: context.tr('Vehicle type'),
               ),
               items: [
-                for (final type in widget.setup.vehicleTypes)
+                for (final type in _vehicleTypes)
                   DropdownMenuItem(value: type, child: Text(type)),
               ],
               onChanged: (value) => setState(() => _vehicle = value),
@@ -407,16 +493,18 @@ class _TravelClaimScreenState extends State<TravelClaimScreen> {
                 ),
                 label: Text(
                   _proofs[key]?.name ??
-                      '$value${widget.setup.requiredProof.contains(key) ? '' : ' (optional)'}',
+                      '$value${_requiredProof.contains(key) ? '' : ' (optional)'}',
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
             const SizedBox(height: UdoTheme.space4),
             Text(
-              context.tr(
-                'The amount is calculated from the rate on the day of the trip.',
-              ),
+              activity.claimRatePerKm != null
+                  ? 'Rate on trip date: ₹${activity.claimRatePerKm} per km. ${context.tr('The amount is calculated from the rate on the day of the trip.')}'
+                  : context.tr(
+                      'The amount is calculated from the rate on the day of the trip.',
+                    ),
               style: const TextStyle(color: UdoTheme.muted),
             ),
             if (_error != null) ...[

@@ -32,6 +32,7 @@ class AutoStand {
     required this.locality,
     required this.autoCount,
     required this.active,
+    this.customerCount,
     this.lat,
     this.lng,
     this.notes,
@@ -45,6 +46,7 @@ class AutoStand {
       name: json['name'] as String,
       locality: json['locality'] as String,
       autoCount: (json['auto_count'] as num).toInt(),
+      customerCount: (json['customer_count'] as num?)?.toInt(),
       active: json['active'] as bool? ?? true,
       lat: (json['lat'] as num?)?.toDouble(),
       lng: (json['lng'] as num?)?.toDouble(),
@@ -58,6 +60,7 @@ class AutoStand {
   final String name;
   final String locality;
   final int autoCount;
+  final int? customerCount;
   final bool active;
   final double? lat;
   final double? lng;
@@ -338,6 +341,7 @@ class FollowUpTask {
     required this.status,
     required this.escalated,
     required this.canEscalate,
+    this.requiresOutcome = false,
     this.leadName,
     this.dueAt,
     this.remarks,
@@ -351,6 +355,11 @@ class FollowUpTask {
     canEscalate:
         json['can_escalate'] as bool? ??
         (json['manager_id'] != null && json['escalated_at'] == null),
+    requiresOutcome:
+        json['requires_outcome'] == true ||
+        (json['automation_key'] as String? ?? '').startsWith(
+          'customer_request:',
+        ),
     leadName: (json['lead'] as Map?)?['name'] as String?,
     dueAt: DateTime.tryParse(json['due_at'] as String? ?? ''),
     remarks: json['remarks'] as String?,
@@ -361,6 +370,7 @@ class FollowUpTask {
   final String status;
   final bool escalated;
   final bool canEscalate;
+  final bool requiresOutcome;
   final String? leadName;
   final DateTime? dueAt;
   final String? remarks;
@@ -602,8 +612,12 @@ class FieldSetup {
   const FieldSetup({
     required this.workTypes,
     this.attendanceMarkedAt,
+    this.attendanceDistanceMetres,
     this.attendanceBlocker,
     this.showroomName,
+    this.showroomLat,
+    this.showroomLng,
+    this.attendanceRadiusMetres,
     this.locationEnabled = false,
     this.visitRequiresLocation = false,
     this.nearMeRadiusKm,
@@ -613,25 +627,38 @@ class FieldSetup {
     this.requiredProof = const [],
   });
 
-  factory FieldSetup.fromJson(Map<String, dynamic> json) => FieldSetup(
-    workTypes: (json['work_types'] as Map).cast<String, String>(),
-    attendanceMarkedAt:
-        (json['attendance'] as Map?)?['marked_at_ist'] as String?,
-    attendanceBlocker: json['attendance_blocker'] as String?,
-    showroomName: (json['showroom'] as Map?)?['name'] as String?,
-    locationEnabled: json['location_enabled'] == true,
-    visitRequiresLocation: json['visit_requires_location'] == true,
-    nearMeRadiusKm: (json['near_me_radius_km'] as num?)?.toDouble(),
-    enterKilometres: json['enter_kilometres'] == true,
-    claimsOpen: json['claims_open'] == true,
-    vehicleTypes: (json['vehicle_types'] as List<dynamic>).cast<String>(),
-    requiredProof: (json['required_proof'] as List<dynamic>).cast<String>(),
-  );
+  factory FieldSetup.fromJson(Map<String, dynamic> json) {
+    final showroom = json['showroom'] as Map?;
+    return FieldSetup(
+      workTypes: (json['work_types'] as Map).cast<String, String>(),
+      attendanceMarkedAt:
+          (json['attendance'] as Map?)?['marked_at_ist'] as String?,
+      attendanceDistanceMetres:
+          ((json['attendance'] as Map?)?['distance_metres'] as num?)?.toInt(),
+      attendanceBlocker: json['attendance_blocker'] as String?,
+      showroomName: showroom?['name'] as String?,
+      showroomLat: (showroom?['lat'] as num?)?.toDouble(),
+      showroomLng: (showroom?['lng'] as num?)?.toDouble(),
+      attendanceRadiusMetres: (json['attendance_radius_metres'] as num?)
+          ?.toInt(),
+      locationEnabled: json['location_enabled'] == true,
+      visitRequiresLocation: json['visit_requires_location'] == true,
+      nearMeRadiusKm: (json['near_me_radius_km'] as num?)?.toDouble(),
+      enterKilometres: json['enter_kilometres'] == true,
+      claimsOpen: json['claims_open'] == true,
+      vehicleTypes: (json['vehicle_types'] as List<dynamic>).cast<String>(),
+      requiredProof: (json['required_proof'] as List<dynamic>).cast<String>(),
+    );
+  }
 
   final Map<String, String> workTypes;
   final String? attendanceMarkedAt;
+  final int? attendanceDistanceMetres;
   final String? attendanceBlocker;
   final String? showroomName;
+  final double? showroomLat;
+  final double? showroomLng;
+  final int? attendanceRadiusMetres;
   final bool locationEnabled;
   final bool visitRequiresLocation;
   final double? nearMeRadiusKm;
@@ -639,6 +666,11 @@ class FieldSetup {
   final bool claimsOpen;
   final List<String> vehicleTypes;
   final List<String> requiredProof;
+
+  bool get hasShowroomGeofence =>
+      showroomLat != null &&
+      showroomLng != null &&
+      attendanceRadiusMetres != null;
 }
 
 class TravelClaimRecord {
@@ -676,24 +708,34 @@ class WorkActivityRecord {
     this.lng,
     this.notes,
     this.claim,
+    this.claimVehicleTypes,
+    this.claimRequiredProof,
+    this.claimRatePerKm,
   });
 
-  factory WorkActivityRecord.fromJson(Map<String, dynamic> json) =>
-      WorkActivityRecord(
-        id: (json['id'] as num).toInt(),
-        typeLabel: json['type_label'] as String,
-        happenedAtIst: json['happened_at_ist'] as String? ?? '',
-        canClaim: json['can_claim'] == true,
-        transport: json['transport'] as String?,
-        customerName: (json['customer'] as Map?)?['name'] as String?,
-        kilometres: (json['kilometres'] as num?)?.toDouble(),
-        lat: (json['lat'] as num?)?.toDouble(),
-        lng: (json['lng'] as num?)?.toDouble(),
-        notes: json['notes'] as String?,
-        claim: json['claim'] == null
-            ? null
-            : TravelClaimRecord.fromJson(json['claim'] as Map<String, dynamic>),
-      );
+  factory WorkActivityRecord.fromJson(Map<String, dynamic> json) {
+    final policy = json['claim_policy'] as Map?;
+    return WorkActivityRecord(
+      id: (json['id'] as num).toInt(),
+      typeLabel: json['type_label'] as String,
+      happenedAtIst: json['happened_at_ist'] as String? ?? '',
+      canClaim: json['can_claim'] == true,
+      transport: json['transport'] as String?,
+      customerName: (json['customer'] as Map?)?['name'] as String?,
+      kilometres: (json['kilometres'] as num?)?.toDouble(),
+      lat: (json['lat'] as num?)?.toDouble(),
+      lng: (json['lng'] as num?)?.toDouble(),
+      notes: json['notes'] as String?,
+      claim: json['claim'] == null
+          ? null
+          : TravelClaimRecord.fromJson(json['claim'] as Map<String, dynamic>),
+      claimVehicleTypes: (policy?['vehicle_types'] as List<dynamic>?)
+          ?.cast<String>(),
+      claimRequiredProof: (policy?['required_proof'] as List<dynamic>?)
+          ?.cast<String>(),
+      claimRatePerKm: policy?['rate_per_km']?.toString(),
+    );
+  }
 
   final int id;
   final String typeLabel;
@@ -706,6 +748,9 @@ class WorkActivityRecord {
   final double? lng;
   final String? notes;
   final TravelClaimRecord? claim;
+  final List<String>? claimVehicleTypes;
+  final List<String>? claimRequiredProof;
+  final String? claimRatePerKm;
 }
 
 class ProofFile {

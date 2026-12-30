@@ -36,6 +36,35 @@
             <h2 id="{{ $group->value }}-title">{{ $group->title() }}</h2>
             <p class="muted">{{ $group->summary() }}</p>
 
+            @if($group === \App\Enums\TargetRuleGroup::Distances && isset($geofenceReadiness) && $geofenceReadiness !== null)
+                <div class="geofence-readiness" aria-label="Showroom geofence setup status">
+                    <div class="geofence-readiness__title">Showroom attendance geofence checklist</div>
+                    <ul class="geofence-readiness__list">
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['attendance_radius_metres'] !== null ? 'positive' : 'warning'">
+                                {{ $geofenceReadiness['attendance_radius_metres'] !== null ? 'Radius: '.number_format($geofenceReadiness['attendance_radius_metres']).' m' : '1. Set radius below' }}
+                            </x-ui.badge>
+                        </li>
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['showrooms_with_coords'] > 0 ? 'positive' : 'warning'">
+                                Showrooms pinned: {{ $geofenceReadiness['showrooms_with_coords'] }} / {{ $geofenceReadiness['active_showrooms'] }}
+                            </x-ui.badge>
+                            @can('manage-master-data')
+                                <a href="{{ route('admin.showrooms.index') }}">Set showroom map pin</a>
+                            @endcan
+                        </li>
+                        <li class="geofence-readiness__item">
+                            <x-ui.badge :tone="$geofenceReadiness['salespeople_ready'] > 0 && $geofenceReadiness['salespeople_ready'] === $geofenceReadiness['active_salespeople'] ? 'positive' : 'warning'">
+                                {{ $geofenceReadiness['team_scoped'] ? 'Team salespeople' : 'Salespeople' }} assigned to a pinned showroom: {{ $geofenceReadiness['salespeople_ready'] }} / {{ $geofenceReadiness['active_salespeople'] }}
+                            </x-ui.badge>
+                            @can('manage-master-data')
+                                <a href="{{ route('admin.users.index') }}">Assign showrooms</a>
+                            @endcan
+                        </li>
+                    </ul>
+                </div>
+            @endif
+
             <div class="table-responsive">
                 <table class="resource-table">
                     <thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Scheduled</th></tr></thead>
@@ -87,7 +116,7 @@
                                     @case('decimal')
                                         <x-ui.input :name="$key" :label="$field['label']" :value="$saved" type="number"
                                             :min="$field['type'] === 'integer' ? 1 : 0.01" :step="$field['type'] === 'integer' ? 1 : 0.01"
-                                            :help="'Blank: '.$blank" />
+                                            :help="isset($field['help']) ? $field['help'].' Blank: '.$blank : 'Blank: '.$blank" />
                                         @break
                                     @case('boolean')
                                         <x-ui.select :name="$key" :label="$field['label']">
@@ -130,21 +159,33 @@
                                 @endswitch
                             @endforeach
 
-                            @if($group->startsMonthly())
+                            @if($group->startsMonthly() || $group->startsOnDate())
+                                @php
+                                    $startId = $group->value.'-starts-on';
+                                    $startError = $submitted && $errors->has('starts_on');
+                                    $earliest = $entry['earliest']->toDateString();
+                                    $selectedDate = $submitted ? old('starts_on') : $earliest;
+                                @endphp
                                 <div class="field">
-                                    <label for="{{ $group->value }}-starts-on">Starts from</label>
-                                    <input id="{{ $group->value }}-starts-on" name="starts_on" type="month" required
-                                        min="{{ $entry['earliest']->format('Y-m') }}"
-                                        value="{{ $submitted ? old('starts_on') : $entry['earliest']->format('Y-m') }}"
-                                        aria-describedby="{{ $group->value }}-starts-on-help">
-                                    <small id="{{ $group->value }}-starts-on-help">Starts on the first of the month.</small>
-                                    @if($submitted) <x-ui.field-error name="starts_on" :id="$group->value.'-starts-on'" /> @endif
+                                    <label for="{{ $startId }}">Starts from</label>
+                                    <input id="{{ $startId }}" name="starts_on" type="date" required
+                                        min="{{ $earliest }}"
+                                        value="{{ is_string($selectedDate) ? $selectedDate : '' }}"
+                                        aria-describedby="{{ $startId }}-help{{ $startError ? ' '.$startId.'-error' : '' }}" @if($startError) aria-invalid="true" @endif>
+                                    <small id="{{ $startId }}-help">
+                                        @if($group->startsMonthly())
+                                            Choose the first day of a future month (IST).
+                                        @else
+                                            Defaults to today (applies immediately), or pick a future date. Past trips keep their trip-date rate.
+                                        @endif
+                                    </small>
+                                    @if($startError) <x-ui.field-error name="starts_on" :id="$startId" /> @endif
                                 </div>
                             @endif
                         </div>
-                        @unless($group->startsMonthly())
+                        @if(! $group->startsMonthly() && ! $group->startsOnDate())
                             <p class="muted">This change applies as soon as you save it.</p>
-                        @endunless
+                        @endif
                         <div class="actions"><button class="btn" type="submit">Save</button></div>
                     </form>
                 </details>

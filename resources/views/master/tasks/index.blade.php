@@ -10,7 +10,7 @@
         </div>
     </div>
 
-    <div class="kpi-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr)); margin-block-end: var(--s4);" aria-label="Task summary">
+    <div class="kpi-grid kpi-grid--tasks" aria-label="Task summary">
         <div class="kpi-card kpi-card--amber">
             <span class="kpi-icon"><x-ui.icon name="tune" /></span>
             <div class="kpi-body">
@@ -96,7 +96,7 @@
                             </small>
                         </td>
                         <td data-label="Salesperson">{{ $task->salesperson->name }}</td>
-                        <td data-label="Due (IST)">{{ \App\Support\DisplayTime::format($task->due_at) }}</td>
+                        <td data-label="Due (IST)">{{ $task->due_at ? \App\Support\DisplayTime::format($task->due_at) : 'No due date' }}</td>
                         <td data-label="Status">
                             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                                 <x-ui.badge :tone="$statusTone">{{ ucfirst($task->status) }}</x-ui.badge>
@@ -112,6 +112,10 @@
                             <span class="muted">{{ $task->remarks ? \Illuminate\Support\Str::limit($task->remarks, 60) : '—' }}</span>
                         </td>
                         <td data-label="Action">
+                            @php($canComplete = ! $task->isCustomerRequest() || $task->canRecordCustomerOutcome(auth()->user()))
+                            @if(! $canComplete && $task->status === 'completed')
+                                <span class="muted">—</span>
+                            @else
                             <button
                                 type="button"
                                 class="btn btn-outline"
@@ -133,11 +137,14 @@
                                     @method('PATCH')
                                     <x-ui.select name="status" label="Status" :id="'status-'.$task->id" required>
                                         @foreach(\App\Models\FollowUpTask::STATUSES as $status)
-                                            <option value="{{ $status }}" @selected($task->status === $status)>{{ ucfirst($status) }}</option>
+                                            @if($status !== 'completed' || $canComplete)
+                                                <option value="{{ $status }}" @selected($task->status === $status)>{{ ucfirst($status) }}</option>
+                                            @endif
                                         @endforeach
                                     </x-ui.select>
-                                    <x-ui.input name="remarks" label="Remarks" :id="'remarks-'.$task->id" :value="$task->remarks"
-                                        type="textarea" rows="3" maxlength="2000" help="Required for pending, delayed, and escalated tasks." />
+                                    <x-ui.input name="remarks" :label="$task->isCustomerRequest() ? 'Outcome / remarks' : 'Remarks'" :id="'remarks-'.$task->id" :value="$task->remarks"
+                                        type="textarea" rows="3" maxlength="2000"
+                                        :help="$task->isCustomerRequest() ? 'Required to close this customer follow-up request and for pending, delayed, or escalated tasks.' : 'Required for pending, delayed, and escalated tasks.'" />
                                     <x-ui.input name="due_at" label="Due date and time (IST)" :id="'due-'.$task->id"
                                         :value="$task->due_at?->copy()->timezone('Asia/Kolkata')->format('Y-m-d\TH:i')" type="datetime-local" />
                                     @if(isset($escalationRecipients[$task->id]) && $task->status !== 'completed')
@@ -151,6 +158,7 @@
                                     </div>
                                 </form>
                             </dialog>
+                            @endif
                         </td>
                     </tr>
                 @empty

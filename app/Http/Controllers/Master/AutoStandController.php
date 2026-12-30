@@ -8,6 +8,7 @@ use App\Http\Resources\AutoStandResource;
 use App\Models\AutoStand;
 use App\Models\StandThreshold;
 use App\Services\MasterData;
+use App\Services\TargetRules;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -64,14 +65,16 @@ class AutoStandController extends Controller
         return new AutoStandResource($stand);
     }
 
-    public function create(): View
+    public function create(TargetRules $rules): View
     {
-        return $this->edit(new AutoStand(['active' => true]));
+        return $this->edit(new AutoStand(['active' => true]), $rules);
     }
 
-    public function edit(AutoStand $stand): View
+    public function edit(AutoStand $stand, TargetRules $rules): View
     {
-        return view('master.stands.form', compact('stand'));
+        $nearMeRadiusKm = $rules->value('near_me_radius_km');
+
+        return view('master.stands.form', compact('stand', 'nearMeRadiusKm'));
     }
 
     public function store(AutoStandRequest $request, MasterData $masterData)

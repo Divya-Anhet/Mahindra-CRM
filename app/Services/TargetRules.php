@@ -107,7 +107,9 @@ class TargetRules
                 $earliest = $this->earliestStart($group, $salesperson);
                 if ($startsOn->toDateString() < $earliest->toDateString()) {
                     throw ValidationException::withMessages([
-                        'starts_on' => 'This change can start from '.$earliest->format('F Y').'. Values already in force this month stay the same.',
+                        'starts_on' => $group->startsMonthly()
+                            ? 'This change can start from '.$earliest->format('F Y').'. Values already in force this month stay the same.'
+                            : 'This change can start from '.$earliest->format('d M Y').' onwards. Past dates keep the rules that applied on the trip date.',
                     ]);
                 }
 
@@ -145,7 +147,7 @@ class TargetRules
             && $changes['visit_requires_location'][1] === true
             && ! $this->visitLocationEnabled($startsOn)) {
             throw ValidationException::withMessages([
-                'visit_requires_location' => 'Turn on "Record location on visits and field work" in Distances before requiring a location for visits to count.',
+                'visit_requires_location' => 'Turn on "Record location on visits and test drives" in Distances before requiring a location for visits to count.',
             ]);
         }
 

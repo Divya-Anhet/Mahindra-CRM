@@ -1,6 +1,13 @@
 # Mahindra UDO independent review verdict
 
-## Final disposition
+## Latest Final v1.0 defect-closure review (`0aef8b2`, 28 December 2026)
+
+**Synchronized backend + Android release `0aef8b25dc5adca2f851d9f5bfc3a383585c9f81` passed independent two-auditor code review, full automated regression suites, and EC2 demo deployment verification. Production go-live sign-off remains open pending dealership inputs, live Meta Cloud API WhatsApp delivery, and client demo sign-off.**
+
+- **Audit defect closure:** Resolved all 10 confirmed independent-audit defects (`D01`–`D10`) and all 4 Phase 2 compliance items (`2.1`–`2.4`) covering historical reporting-date allocations and `coverage_figures`, Manager/salesperson team isolation (`CustomerAllocation::scopeVisibleTo` and scoped `last_visit_at`), strict location-recording scope (attendance, customer visits, and test drives only), mandatory decision reasons on both travel-claim Accept and Reject, trip-date `claim_policy` in API & Android, deadlock-safe verified travel-claim proof storage, mandatory follow-up outcomes on customer-request tasks, WhatsApp closing-message delivery sequencing, monthly `StandClassification` effective dates, Warm stand gap prevention, batched `Daily km` reporting without arbitrary `2,000` km caps, exact Haversine float geofence boundaries, and EC2 `REVISION`/hosted-APK reconciliation.
+- **Independent verification:** Laravel PHPUnit **383 / 383 tests (4,894 assertions)** on isolated MySQL, Laravel Pint passed, JS tests **7 / 7**, Flutter **63 / 63 tests**, `flutter analyze` **0 issues**, `:app:compileDebugKotlin` succeeded, EC2 **26 / 26** runtime file SHA-256 checksums matched, `/var/www/mahindra-udo/REVISION` updated to `0aef8b25dc5adca2f851d9f5bfc3a383585c9f81`, and `/var/www/udo-apk/Mahindra-UDO-0aef8b2.apk` matched local `.local/phone-build/mahindra-udo-demo-0aef8b2.apk` (`8cb1ec4df29a1c5eeedc5ea2aa68e7c5a4f0bf14a9040eeee5c5c954c42c27cd`). [Requirements traceability](REQUIREMENTS_TRACEABILITY_MATRIX.md) · [Staging acceptance](STAGING_MANUAL_ACCEPTANCE_REPORT.md#latest-final-v10-demo-release-0aef8b2).
+
+## Prior final disposition (`34d6dee`)
 
 **Runtime `34d6dee` passed automated and demo verification. End-to-end sign-off remains open.** The follow-up review reproduced a D+2 escalation failure after the prior recipient became inactive. The fix uses the eligible team manager or configured fallback and preserves an eligible explicit recipient. The demo verified the changed file and fallback selection. Laravel passed 324 tests and 4,047 assertions. The previous release verified Overview, Analytics and task drilldown totals. Android analysis and 50 widget tests passed in the preceding review. [Current staging evidence](STAGING_MANUAL_ACCEPTANCE_REPORT.md#current-demo-release).
 

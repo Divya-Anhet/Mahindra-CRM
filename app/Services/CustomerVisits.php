@@ -32,11 +32,12 @@ class CustomerVisits
             }
             abort_if($locked->salesperson_id !== $actor->id || $locked->anonymized_at !== null, 404);
 
+            $locationAllowed = app(TargetRules::class)->visitLocationEnabled();
             $visit = $locked->visits()->create([
                 'salesperson_id' => $actor->id,
                 'visited_at' => now('UTC'),
-                'lat' => $input['lat'] ?? null,
-                'lng' => $input['lng'] ?? null,
+                'lat' => $locationAllowed ? ($input['lat'] ?? null) : null,
+                'lng' => $locationAllowed ? ($input['lng'] ?? null) : null,
                 'notes' => $input['notes'] ?? null,
                 'submission_key' => $input['submission_key'],
             ]);

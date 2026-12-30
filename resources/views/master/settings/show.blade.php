@@ -43,9 +43,10 @@
 
             <fieldset class="settings-fields">
                 <legend>WhatsApp closing message</legend>
-                <p class="muted">Sent once after the last automated message of a QR enquiry. English: "Thank you for contacting Mahindra. Please type Hi in the text box."</p>
-                <x-ui.input name="closing_message_ta" label="Approved Tamil message" :value="$settings->closing_message_ta" maxlength="1000"
-                    help="Leave blank to send the same closing message as English, or enter approved Tamil wording to override it." />
+                <p class="muted">Sent once after the last automated message of a QR enquiry.</p>
+                <p class="muted"><strong>English:</strong> &ldquo;{{ \App\Services\WhatsAppJourney::DEFAULT_CLOSING_TEXT }}&rdquo;<br><strong>Tamil (default):</strong> &ldquo;{{ \App\Services\WhatsAppJourney::DEFAULT_CLOSING_TEXT_TA }}&rdquo;</p>
+                <x-ui.input name="closing_message_ta" label="Custom Tamil closing message (optional)" :value="$settings->closing_message_ta" maxlength="1000"
+                    help="Leave blank to send the default Tamil closing message above, or enter custom Tamil wording to override it." />
             </fieldset>
 
             <div class="actions">
@@ -60,5 +61,9 @@
         <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.targets.show') }}">Open Targets &amp; rules</a></div>
     </section>
 
-    <p class="module-section"><a href="{{ route('admin.settings.message-templates') }}">Message template mapping</a></p>
+    <section class="card narrow module-section" aria-labelledby="message-templates-link-title">
+        <h2 id="message-templates-link-title">Message template mapping</h2>
+        <p class="muted">Create, preview, edit, sync and assign English and Tamil WhatsApp templates with Meta.</p>
+        <div class="actions"><a class="btn btn-outline" href="{{ route('admin.settings.message-templates') }}">Open Message template mapping</a></div>
+    </section>
 @endsection

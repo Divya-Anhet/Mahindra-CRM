@@ -27,7 +27,7 @@ class CustomerController extends Controller
         return view('master.customers.index', [
             'customers' => $this->filtered($request->user(), $filters)
                 ->with(['stand:id,name', 'salesperson:id,name', 'currentAllocation'])
-                ->withMax('visits as last_visit_at', 'visited_at')
+                ->withMax(['visits as last_visit_at' => fn (Builder $query) => $query->visibleTo($request->user())], 'visited_at')
                 ->orderBy('name')->orderBy('id')->paginate(50)->withQueryString(),
             'filters' => $filters,
             'salespeople' => $this->salespeople($request->user()),
@@ -57,7 +57,12 @@ class CustomerController extends Controller
     public function show(Request $request, int $customer): View
     {
         $record = Customer::visibleTo($request->user())->findOrFail($customer);
-        $record->load(['stand:id,name', 'salesperson:id,name', 'lead:id,name', 'allocations' => fn ($query) => $query->with('salesperson:id,name')->latest('id')]);
+        $record->load([
+            'stand:id,name',
+            'salesperson:id,name',
+            'lead:id,name',
+            'allocations' => fn ($query) => $query->visibleTo($request->user())->with('salesperson:id,name')->latest('id'),
+        ]);
 
         return view('master.customers.show', [
             'customer' => $record,
