@@ -90,7 +90,10 @@ class TemplateRegistry
             return null;
         }
 
-        $key = 'udo:template-approval:v2:'.hash('sha256', json_encode([$account, $version, $token, $template['name'], $template['language']], JSON_THROW_ON_ERROR));
+        $key = $this->approvalCacheKey($template['name'], $template['language']);
+        if ($key === null) {
+            return null;
+        }
         if (! $refresh) {
             $cachedApproval = Cache::get($key);
             if ($cachedApproval !== null || ! $checkOnCacheMiss) {
@@ -120,10 +123,23 @@ class TemplateRegistry
         // and never negative-cache transient Meta API outages as unapproved.
         $copy = $approved === null ? null : $this->extractCopy($approved['components'] ?? [], $template['language']);
         if ($responseSuccessful) {
-            Cache::put($key, $copy ?? false, now()->addMinutes(2));
+            $positiveTtl = max(1, (int) config('udo.whatsapp_template_approval_ttl_minutes', 30));
+            Cache::put($key, $copy ?? false, now()->addMinutes($copy !== null ? $positiveTtl : 2));
         }
 
         return $copy;
+    }
+
+    public function approvalCacheKey(string $name, string $language): ?string
+    {
+        $account = (string) config('udo.whatsapp_waba_id');
+        $version = (string) config('udo.whatsapp_graph_version');
+        $token = (string) config('udo.whatsapp_access_token');
+        if (! $this->managesFirstContactApproval() || ! preg_match('/\Av[1-9]\d*\.\d+\z/', $version) || $token === '') {
+            return null;
+        }
+
+        return 'udo:template-approval:v2:'.hash('sha256', json_encode([$account, $version, $token, $name, $language], JSON_THROW_ON_ERROR));
     }
 
     private function extractCopy(mixed $components, string $locale): array

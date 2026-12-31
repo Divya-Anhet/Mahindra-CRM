@@ -49,6 +49,7 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         array $quickReplies = [],
         bool $namedParameters = false,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult {
         return $authorizeDispatch?->__invoke() ?? $this->record('template', $to, [
             'template_name' => $templateName,
@@ -101,6 +102,7 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         string $filename,
         ?string $caption = null,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult {
         return $authorizeDispatch?->__invoke() ?? $this->record('document', $to, [
             'disk' => $disk,
@@ -116,6 +118,7 @@ class FakeWhatsAppGateway implements WhatsAppGateway
         string $storageKey,
         ?string $caption = null,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult {
         return $authorizeDispatch?->__invoke() ?? $this->record('image', $to, [
             'disk' => $disk,

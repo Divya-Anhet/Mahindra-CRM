@@ -12,6 +12,7 @@ use App\Support\UdoLanguage;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class WhatsAppTemplateController extends Controller
 {
@@ -53,7 +54,7 @@ class WhatsAppTemplateController extends Controller
         ]);
     }
 
-    public function sync(MetaTemplateManager $manager, OutboundMessageService $outbound): RedirectResponse
+    public function sync(MetaTemplateManager $manager, OutboundMessageService $outbound, TemplateRegistry $registry): RedirectResponse
     {
         $result = $manager->listTemplates(refresh: true);
         if ($result['error'] !== null) {
@@ -63,6 +64,16 @@ class WhatsAppTemplateController extends Controller
         }
 
         if ($manager->isConfigured()) {
+            foreach (AppSetting::singleton()->template_map ?? [] as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $name = trim((string) ($entry['name'] ?? ''));
+                $lang = trim((string) ($entry['language'] ?? '')) ?: 'en';
+                if ($name !== '' && ($approvalKey = $registry->approvalCacheKey($name, $lang)) !== null) {
+                    Cache::forget($approvalKey);
+                }
+            }
             $outbound->resumeApprovedFirstContacts();
             $outbound->resumeApprovedMessages();
         }

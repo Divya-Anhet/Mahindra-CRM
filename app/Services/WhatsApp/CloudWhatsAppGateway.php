@@ -4,9 +4,11 @@ namespace App\Services\WhatsApp;
 
 use App\Contracts\WhatsAppGateway;
 use Closure;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
@@ -22,6 +24,7 @@ class CloudWhatsAppGateway implements WhatsAppGateway
         array $quickReplies = [],
         bool $namedParameters = false,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult {
         $components = [];
 
@@ -70,7 +73,7 @@ class CloudWhatsAppGateway implements WhatsAppGateway
 
         return $media === null
             ? $send()
-            : $this->withMedia($media['disk'], $media['storage_key'], $media['filename'], $media['file_type'], $send, $authorizeDispatch);
+            : $this->withMedia($media['disk'], $media['storage_key'], $media['filename'], $media['file_type'], $send, $authorizeDispatch, $clearAuthorization);
     }
 
     public function sendInteractiveList(string $to, string $body, string $buttonText, array $sections): WhatsAppSendResult
@@ -110,24 +113,24 @@ class CloudWhatsAppGateway implements WhatsAppGateway
         ]);
     }
 
-    public function sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null, ?Closure $authorizeDispatch = null): WhatsAppSendResult
+    public function sendDocument(string $to, string $disk, string $storageKey, string $filename, ?string $caption = null, ?Closure $authorizeDispatch = null, ?Closure $clearAuthorization = null): WhatsAppSendResult
     {
         return $this->withMedia($disk, $storageKey, $filename, 'pdf', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'document', array_filter([
             'id' => $id,
             'filename' => $filename,
             'caption' => $caption,
-        ], fn ($value): bool => $value !== null)), $authorizeDispatch);
+        ], fn ($value): bool => $value !== null)), $authorizeDispatch, $clearAuthorization);
     }
 
-    public function sendImage(string $to, string $disk, string $storageKey, ?string $caption = null, ?Closure $authorizeDispatch = null): WhatsAppSendResult
+    public function sendImage(string $to, string $disk, string $storageKey, ?string $caption = null, ?Closure $authorizeDispatch = null, ?Closure $clearAuthorization = null): WhatsAppSendResult
     {
         return $this->withMedia($disk, $storageKey, basename($storageKey), 'image', fn (string $id): WhatsAppSendResult => $this->sendMessage($to, 'image', array_filter([
             'id' => $id,
             'caption' => $caption,
-        ], fn ($value): bool => $value !== null)), $authorizeDispatch);
+        ], fn ($value): bool => $value !== null)), $authorizeDispatch, $clearAuthorization);
     }
 
-    private function withMedia(string $disk, string $storageKey, string $filename, string $fileType, Closure $send, ?Closure $authorizeDispatch): WhatsAppSendResult
+    private function withMedia(string $disk, string $storageKey, string $filename, string $fileType, Closure $send, ?Closure $authorizeDispatch, ?Closure $clearAuthorization = null): WhatsAppSendResult
     {
         $filesystem = Storage::disk($disk);
         try {
@@ -141,6 +144,70 @@ class CloudWhatsAppGateway implements WhatsAppGateway
                 return WhatsAppSendResult::permanentFailure('media_type_unsupported', 'The approved catalog file has an unsupported media type.');
             }
 
+            $fileMtime = $filesystem->lastModified($storageKey);
+            $fileSize = $filesystem->size($storageKey);
+        } catch (FilesystemException) {
+            return WhatsAppSendResult::permanentFailure('media_unavailable', 'The approved catalog file could not be read.');
+        }
+
+        $cacheKey = $this->mediaCacheKey($disk, $storageKey, $filename, $mimeType, $fileMtime, $fileSize);
+        $cacheTtlMinutes = max(0, (int) config('udo.whatsapp_media_cache_ttl_minutes', 28800));
+        $cachedMediaId = $cacheKey !== null && $cacheTtlMinutes > 0 ? Cache::get($cacheKey) : null;
+
+        if (is_string($cachedMediaId) && trim($cachedMediaId) !== '') {
+            if ($authorizeDispatch !== null) {
+                $blocked = $authorizeDispatch();
+                if ($blocked !== null) {
+                    return $blocked;
+                }
+            }
+
+            $result = $send($cachedMediaId);
+            if ($result->accepted || ! in_array($result->errorCode, ['131052', '131053'], true)) {
+                return $result;
+            }
+
+            Cache::forget($cacheKey);
+            $clearAuthorization?->__invoke();
+            $reupload = $this->uploadMedia($filesystem, $storageKey, $filename, $mimeType);
+            if (! $reupload->accepted) {
+                return $reupload;
+            }
+            if ($authorizeDispatch !== null) {
+                $blockedAfterReupload = $authorizeDispatch();
+                if ($blockedAfterReupload !== null) {
+                    return $blockedAfterReupload;
+                }
+            }
+            if ($cacheTtlMinutes > 0) {
+                Cache::put($cacheKey, $reupload->providerId, now()->addMinutes($cacheTtlMinutes));
+            }
+
+            return $send($reupload->providerId);
+        }
+
+        $upload = $this->uploadMedia($filesystem, $storageKey, $filename, $mimeType);
+        if (! $upload->accepted) {
+            return $upload;
+        }
+
+        if ($authorizeDispatch !== null) {
+            $blocked = $authorizeDispatch();
+            if ($blocked !== null) {
+                return $blocked;
+            }
+        }
+
+        if ($cacheKey !== null && $cacheTtlMinutes > 0) {
+            Cache::put($cacheKey, $upload->providerId, now()->addMinutes($cacheTtlMinutes));
+        }
+
+        return $send($upload->providerId);
+    }
+
+    private function uploadMedia(Filesystem $filesystem, string $storageKey, string $filename, string $mimeType): WhatsAppSendResult
+    {
+        try {
             $stream = $filesystem->readStream($storageKey);
         } catch (FilesystemException) {
             $stream = null;
@@ -169,7 +236,25 @@ class CloudWhatsAppGateway implements WhatsAppGateway
             return $upload;
         }
 
-        return $authorizeDispatch?->__invoke() ?? $send($upload->providerId);
+        return $upload;
+    }
+
+    private function mediaCacheKey(string $disk, string $storageKey, string $filename, string $mimeType, int $mtime, int $size): ?string
+    {
+        $phoneNumberId = (string) config('udo.whatsapp_phone_number_id');
+        if (! ctype_digit($phoneNumberId)) {
+            return null;
+        }
+
+        return 'udo:whatsapp-media:v1:'.hash('sha256', json_encode([
+            $phoneNumberId,
+            $disk,
+            $storageKey,
+            $filename,
+            $mimeType,
+            $mtime,
+            $size,
+        ], JSON_THROW_ON_ERROR));
     }
 
     private function sendMessage(string $to, string $type, array $message): WhatsAppSendResult

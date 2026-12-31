@@ -114,7 +114,10 @@ class OutboundMessageService
             'template_name' => self::FAQ_REPLY,
             'message_type' => 'session_faq',
             'status' => 'queued',
-            'payload_redacted' => ['faq_match' => $match],
+            'payload_redacted' => [
+                'faq_match' => $match,
+                'timing' => ['queued_at_ms' => (int) round(microtime(true) * 1000)],
+            ],
             'transition_key' => 'faq:'.hash('sha256', $providerMessageId),
         ]);
 
@@ -167,17 +170,22 @@ class OutboundMessageService
     public function resumeApprovedFirstContacts(): void
     {
         foreach ([TemplateRegistry::FIRST_CONTACT => 'qr_code_id', TemplateRegistry::FIRST_CONTACT_REFERRAL => 'referrer_lead_id'] as $name => $source) {
-            $languages = Lead::whereNotNull($source)->where('status', LeadStatus::New)->distinct()->pluck('language');
+            $languages = Lead::whereNotNull($source)->where('status', LeadStatus::New)
+                ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
+                ->distinct()->pluck('language');
             foreach ($languages as $language) {
                 $template = $this->templates->resolve($name, $language);
-                if ($template === null || ! $this->templates->templateApproved($template, refresh: true)) {
+                if ($template === null) {
                     continue;
                 }
-                Lead::whereNotNull($source)->where('status', LeadStatus::New)->where('language', $language)
+                $eligible = Lead::whereNotNull($source)->where('status', LeadStatus::New)->where('language', $language)
                     ->whereHas('consents', fn ($query) => $query->whereNull('withdrawn_at'))
                     ->whereDoesntHave('messageLogs', fn ($query) => $query->where('direction', 'out')
-                        ->where('template_name', $template['name'])->whereNotNull('transition_key'))
-                    ->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
+                        ->where('template_name', $template['name'])->whereNotNull('transition_key'));
+                if (! (clone $eligible)->exists() || ! $this->templates->templateApproved($template, refresh: true)) {
+                    continue;
+                }
+                $eligible->eachById(fn (Lead $lead) => $this->queueFirstContact($lead));
             }
         }
     }
@@ -692,6 +700,7 @@ class OutboundMessageService
             'session_action' => $action,
             'recipient_hash' => MobileNumber::hashForSuppression($lead->wa_number),
             ...($consentId === null ? [] : ['consent_id' => $consentId]),
+            'timing' => ['queued_at_ms' => (int) round(microtime(true) * 1000)],
         ];
 
         try {
@@ -870,6 +879,7 @@ class OutboundMessageService
                         ...($activeConsentId === null ? [] : ['consent_id' => $activeConsentId]),
                         ...($renewal === null ? [] : ['staging_consent_id' => $renewal]),
                         ...($feedbackDriveId === null ? [] : ['feedback_drive_id' => $feedbackDriveId]),
+                        'timing' => ['queued_at_ms' => (int) round(microtime(true) * 1000)],
                     ],
                     'transition_key' => $transitionKey,
                 ]);

@@ -82,6 +82,12 @@ return [
     'whatsapp_graph_version' => env('UDO_WHATSAPP_GRAPH_VERSION'),
     'whatsapp_app_secret' => env('UDO_WHATSAPP_APP_SECRET'),
     'whatsapp_verify_token' => env('UDO_WHATSAPP_VERIFY_TOKEN'),
+    'whatsapp_queues' => [
+        'interactive' => env('UDO_WHATSAPP_INTERACTIVE_QUEUE'),
+        'bulk' => env('UDO_WHATSAPP_BULK_QUEUE'),
+    ],
+    'whatsapp_template_approval_ttl_minutes' => max(1, (int) env('UDO_WHATSAPP_TEMPLATE_APPROVAL_TTL_MINUTES', 30)),
+    'whatsapp_media_cache_ttl_minutes' => max(0, (int) env('UDO_WHATSAPP_MEDIA_CACHE_TTL_MINUTES', 28800)),
     'whatsapp_referral_number' => env('UDO_WHATSAPP_REFERRAL_NUMBER'),
     'referral_intake' => env('UDO_REFERRAL_INTAKE', 'whatsapp'),
     'referral_link_days' => (int) env('UDO_REFERRAL_LINK_DAYS', 7),

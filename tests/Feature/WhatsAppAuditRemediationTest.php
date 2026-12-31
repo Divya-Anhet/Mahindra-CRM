@@ -121,6 +121,7 @@ class WhatsAppAuditRemediationTest extends TestCase
                 array $quickReplies = [],
                 bool $namedParameters = false,
                 ?Closure $authorizeDispatch = null,
+                ?Closure $clearAuthorization = null,
             ): WhatsAppSendResult {
                 $this->templateCalls++;
 
@@ -173,6 +174,7 @@ class WhatsAppAuditRemediationTest extends TestCase
                 array $quickReplies = [],
                 bool $namedParameters = false,
                 ?Closure $authorizeDispatch = null,
+                ?Closure $clearAuthorization = null,
             ): WhatsAppSendResult {
                 // Anonymize the lead while the provider HTTP call is in flight.
                 app(LeadDataRights::class)->anonymize($this->lead, $this->admin);

@@ -21,6 +21,7 @@ interface WhatsAppGateway
         array $quickReplies = [],
         bool $namedParameters = false,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult;
 
     /**
@@ -53,6 +54,7 @@ interface WhatsAppGateway
         string $filename,
         ?string $caption = null,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult;
 
     public function sendImage(
@@ -61,5 +63,6 @@ interface WhatsAppGateway
         string $storageKey,
         ?string $caption = null,
         ?Closure $authorizeDispatch = null,
+        ?Closure $clearAuthorization = null,
     ): WhatsAppSendResult;
 }

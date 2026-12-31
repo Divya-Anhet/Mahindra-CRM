@@ -132,6 +132,20 @@ class DeliveryStatuses
         if ($deliveredAt !== null && $startedAt !== null && $deliveredAt >= $startedAt
             && ($message->provider_delivered_at === null || $deliveredAt < $message->provider_delivered_at)) {
             $updates['provider_delivered_at'] = $deliveredAt;
+            if ($message instanceof MessageLog && is_array($message->payload_redacted['timing'] ?? null)) {
+                $timing = $message->payload_redacted['timing'];
+                $deliveredMs = $deliveredAt * 1000;
+                $queuedMs = isset($timing['queued_at_ms']) && is_int($timing['queued_at_ms']) ? $timing['queued_at_ms'] : null;
+                $acceptedMs = isset($timing['meta_completed_at_ms']) && is_int($timing['meta_completed_at_ms']) ? $timing['meta_completed_at_ms'] : null;
+                $timing['delivered_at_ms'] = $deliveredMs;
+                if ($acceptedMs !== null) {
+                    $timing['meta_delivery_ms'] = max(0, $deliveredMs - $acceptedMs);
+                }
+                if ($queuedMs !== null) {
+                    $timing['total_delivery_ms'] = max(0, $deliveredMs - $queuedMs);
+                }
+                $updates['payload_redacted'] = array_replace($message->payload_redacted, ['timing' => $timing]);
+            }
         }
         if ($updates !== []) {
             $message->update($updates);

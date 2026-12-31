@@ -884,11 +884,10 @@ class MetaTemplateManager
         Cache::forget($this->listCacheKey());
 
         if ($templateName !== null && $metaLanguage !== null) {
-            $account = (string) config('udo.whatsapp_waba_id');
-            $version = (string) config('udo.whatsapp_graph_version');
-            $token = (string) config('udo.whatsapp_access_token');
-            $approvalKey = 'udo:template-approval:v2:'.hash('sha256', json_encode([$account, $version, $token, $templateName, $metaLanguage], JSON_THROW_ON_ERROR));
-            Cache::forget($approvalKey);
+            $approvalKey = $this->registry->approvalCacheKey($templateName, $metaLanguage);
+            if ($approvalKey !== null) {
+                Cache::forget($approvalKey);
+            }
         }
     }
 

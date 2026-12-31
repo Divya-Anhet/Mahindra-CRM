@@ -29,6 +29,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class SendWhatsAppMessageJob implements ShouldQueue
@@ -42,7 +43,12 @@ class SendWhatsAppMessageJob implements ShouldQueue
     public function __construct(
         public readonly int $messageLogId,
         public readonly bool $isBulkCampaign = false,
-    ) {}
+    ) {
+        $queue = config($isBulkCampaign ? 'udo.whatsapp_queues.bulk' : 'udo.whatsapp_queues.interactive');
+        if (is_string($queue) && trim($queue) !== '') {
+            $this->onQueue(trim($queue));
+        }
+    }
 
     /**
      * @return list<int>
@@ -87,6 +93,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         LeadStateMachine $stateMachine,
         FaqAnswer $faqAnswer,
     ): void {
+        $workerStartedAtMs = (int) round(microtime(true) * 1000);
         $log = MessageLog::with('lead')->find($this->messageLogId);
         if ($log === null || $log->lead === null) {
             return;
@@ -240,6 +247,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             $log->syncOriginalAttribute('payload_redacted');
         }
 
+        $metaRequestAtMs = (int) round(microtime(true) * 1000);
         if ($log->message_type === 'campaign_session') {
             $actualType = 'campaign_session';
             $result = $this->sendCampaign($gateway, $outbound, $lead, (int) ($meta['campaign_id'] ?? 0));
@@ -274,6 +282,23 @@ class SendWhatsAppMessageJob implements ShouldQueue
             }
             $meta = $log->payload_redacted ?? $meta;
         }
+        $metaCompletedAtMs = (int) round(microtime(true) * 1000);
+        $existingTiming = is_array($meta['timing'] ?? null) ? $meta['timing'] : [];
+        $queuedAtMs = isset($existingTiming['queued_at_ms']) && is_int($existingTiming['queued_at_ms'])
+            ? $existingTiming['queued_at_ms']
+            : ($log->created_at !== null ? (int) $log->created_at->getTimestampMs() : $workerStartedAtMs);
+        $timing = [
+            ...$existingTiming,
+            'queued_at_ms' => $queuedAtMs,
+            'worker_started_at_ms' => $workerStartedAtMs,
+            'meta_request_at_ms' => $metaRequestAtMs,
+            'meta_completed_at_ms' => $metaCompletedAtMs,
+            'queue_wait_ms' => max(0, $workerStartedAtMs - $queuedAtMs),
+            'app_prep_ms' => max(0, $metaRequestAtMs - $workerStartedAtMs),
+            'meta_http_ms' => max(0, $metaCompletedAtMs - $metaRequestAtMs),
+            'app_total_ms' => max(0, $metaCompletedAtMs - $queuedAtMs),
+        ];
+        $meta['timing'] = $timing;
 
         if (in_array($result->errorCode, ['catalog_dispatch_already_claimed', 'campaign_no_longer_queued'], true)) {
             return;
@@ -303,7 +328,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
             return;
         }
 
-        if ($actualType === 'template' && $result->errorCode === '132001') {
+        if ($actualType === 'template' && in_array($result->errorCode, ['132001', '132015', '132016'], true)) {
             $templates = app(TemplateRegistry::class);
             if ($templates->managesFirstContactApproval() && ! $templates->templateApproved([
                 'name' => (string) $log->template_name, 'language' => $language,
@@ -340,13 +365,16 @@ class SendWhatsAppMessageJob implements ShouldQueue
         }
 
         if ($result->accepted) {
-            DB::transaction(function () use ($log, $lead, $actualType, $result, $targetStatusValue, $testDriveId, $stateMachine, $outbound, $endedDispatch): void {
+            DB::transaction(function () use ($log, $lead, $actualType, $result, $targetStatusValue, $testDriveId, $stateMachine, $outbound, $endedDispatch, $meta, $timing): void {
                 $lockedLead = Lead::lockForUpdate()->findOrFail($lead->id);
                 $lockedLog = MessageLog::lockForUpdate()->findOrFail($log->id);
 
                 $isAnonymized = $lockedLead->anonymized_at !== null;
+                $finalPayload = $endedDispatch !== []
+                    ? array_replace($endedDispatch['payload_redacted'], ['timing' => $timing])
+                    : array_replace($lockedLog->payload_redacted ?? $meta, ['timing' => $timing]);
                 $lockedLog->update([
-                    ...($isAnonymized ? ['payload_redacted' => []] : $endedDispatch),
+                    'payload_redacted' => $isAnonymized ? [] : $finalPayload,
                     'message_type' => $actualType,
                     'provider_id' => $result->providerId,
                     'status' => 'sent',
@@ -404,6 +432,18 @@ class SendWhatsAppMessageJob implements ShouldQueue
             if ($result->providerId !== null) {
                 app(DeliveryStatuses::class)->reconcile($result->providerId);
             }
+            Log::info('whatsapp.delivery.timing', [
+                'message_log_id' => $log->id,
+                'lead_id' => $lead->id,
+                'logical_template' => $logicalName !== '' ? $logicalName : ($meta['session_action'] ?? $log->template_name),
+                'message_type' => $actualType,
+                'queue' => $this->queue ?? 'default',
+                'status' => 'sent',
+                'queue_wait_ms' => $timing['queue_wait_ms'],
+                'app_prep_ms' => $timing['app_prep_ms'],
+                'meta_http_ms' => $timing['meta_http_ms'],
+                'app_total_ms' => $timing['app_total_ms'],
+            ]);
             $this->closeJourney($log);
 
             return;
@@ -733,6 +773,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
         $disk = (string) config('udo.catalog_disk', 'local');
         $text = fn (string $value): string => UdoLanguage::text($lead->language, $value);
         $authorizeDispatch = $asset === null ? null : fn () => $this->authorizeCatalogDispatch($log, $asset, $useSession);
+        $clearAuthorization = $asset === null ? null : fn () => $this->clearCatalogAuthorization($log);
 
         if ($log->template_name === TemplateRegistry::FIRST_CONTACT_SESSION) {
             $intro = isset($placeholders['referrer_name']) ? str_replace(':name', $placeholders['referrer_name'], $text(':name referred you to Mahindra UDO.'))."\n" : '';
@@ -776,13 +817,13 @@ class SendWhatsAppMessageJob implements ShouldQueue
             if ($asset->file_type === 'pdf') {
                 return [
                     'session_document',
-                    $gateway->sendDocument($lead->wa_number, $disk, $asset->storage_key, $asset->original_name, $placeholders['model_name'] ?? 'Mahindra UDO', $authorizeDispatch),
+                    $gateway->sendDocument($lead->wa_number, $disk, $asset->storage_key, $asset->original_name, $placeholders['model_name'] ?? 'Mahindra UDO', $authorizeDispatch, $clearAuthorization),
                 ];
             }
 
             return [
                 'session_image',
-                $gateway->sendImage($lead->wa_number, $disk, $asset->storage_key, $placeholders['model_name'] ?? 'Mahindra UDO', $authorizeDispatch),
+                $gateway->sendImage($lead->wa_number, $disk, $asset->storage_key, $placeholders['model_name'] ?? 'Mahindra UDO', $authorizeDispatch, $clearAuthorization),
             ];
         }
 
@@ -1012,6 +1053,7 @@ class SendWhatsAppMessageJob implements ShouldQueue
                 $quickReplies,
                 namedParameters: $named,
                 authorizeDispatch: $authorizeDispatch,
+                clearAuthorization: $clearAuthorization,
             ),
         ];
     }

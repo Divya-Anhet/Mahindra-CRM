@@ -88,12 +88,13 @@ class CloudWhatsAppGatewayTest extends TestCase
         $this->assertTrue($template->accepted);
         $this->assertTrue($session->accepted);
         $requests = Http::recorded()->map(fn (array $pair): Request => $pair[0]);
+        $this->assertCount(3, $requests);
         $this->assertSame(self::GRAPH_URL.'/media', $requests[0]->url());
         $this->assertSame([
             'type' => 'header',
             'parameters' => [['type' => 'document', 'document' => ['id' => 'meta-media-id', 'filename' => 'UDO.pdf']]],
         ], $requests[1]['template']['components'][0]);
-        $this->assertSame(['id' => 'meta-media-id', 'filename' => 'UDO.pdf'], $requests[3]['document']);
+        $this->assertSame(['id' => 'meta-media-id', 'filename' => 'UDO.pdf'], $requests[2]['document']);
     }
 
     public function test_only_the_preparatory_upload_is_safe_to_retry_after_a_server_error(): void
