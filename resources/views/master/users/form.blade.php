@@ -37,8 +37,13 @@
                 </x-ui.select>
                 <div class="span-all">@include('master.status', ['active' => $user->active])</div>
                 @if($localPasswords)
-                    <x-ui.input name="password" label="Local password" type="password" autocomplete="new-password" minlength="8" maxlength="72" help="Optional. Use exactly 8 digits or at least 12 characters." />
-                    <x-ui.input name="password_confirmation" label="Confirm local password" type="password" autocomplete="new-password" maxlength="72" />
+                    @if($productionPasswords ?? false)
+                        <x-ui.input name="password" label="Password" type="password" autocomplete="new-password" minlength="12" maxlength="72" help="Optional. Use at least 12 characters including uppercase, lowercase, and a number. Changing the password signs this user out everywhere." />
+                        <x-ui.input name="password_confirmation" label="Confirm password" type="password" autocomplete="new-password" maxlength="72" />
+                    @else
+                        <x-ui.input name="password" label="Local password" type="password" autocomplete="new-password" minlength="8" maxlength="72" help="Optional. Use exactly 8 digits or at least 12 characters." />
+                        <x-ui.input name="password_confirmation" label="Confirm local password" type="password" autocomplete="new-password" maxlength="72" />
+                    @endif
                 @endif
             </div>
             <div class="actions">

@@ -7,6 +7,7 @@ use App\Http\Requests\StaffLoginRequest;
 use App\Http\Resources\StaffResource;
 use App\Models\User;
 use App\Services\StaffAuthentication;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -18,20 +19,24 @@ class StaffTokenController extends Controller
     {
         $user = $authentication->verify($request->validated());
 
-        return $this->issue($user, StaffAuthentication::MOBILE_PASSWORD_TOKEN);
+        return $this->issue(
+            $user,
+            StaffAuthentication::mobileTokenName(),
+            StaffAuthentication::mobileTokenExpiresAt(),
+        );
     }
 
-    public function issue(User $user, string $name): JsonResponse
+    public function issue(User $user, string $name, ?CarbonImmutable $expiresAt = null): JsonResponse
     {
         abort_unless($user->role->supportsMobileSignIn(), 403, StaffAuthentication::INVALID_CREDENTIALS_MESSAGE);
 
-        $token = $user->createToken($name);
+        $token = $user->createToken($name, ['*'], $expiresAt);
 
         return response()->json([
             'data' => [
                 'token' => $token->plainTextToken,
                 'token_type' => 'Bearer',
-                'expires_at' => null,
+                'expires_at' => $expiresAt?->toIso8601String(),
                 'user' => new StaffResource($user),
             ],
         ])->header('Cache-Control', 'no-store');

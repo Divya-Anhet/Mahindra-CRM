@@ -29,7 +29,7 @@ class StaffRequest extends FormRequest
             'showroom_id' => ['nullable', 'integer', Rule::exists('showrooms', 'id')],
             'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('active', true)->whereIn('role', [StaffRole::Manager->value, StaffRole::Admin->value])],
             'active' => [$presence, 'required', 'boolean'],
-            'password' => StaffAuthentication::localPasswordsEnabled()
+            'password' => StaffAuthentication::passwordsEnabled()
                 ? ['bail', 'nullable', 'string', 'confirmed', new LocalPassword(forProvisioning: true)]
                 : ['prohibited'],
         ];

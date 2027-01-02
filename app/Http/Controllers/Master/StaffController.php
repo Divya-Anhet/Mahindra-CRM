@@ -45,7 +45,8 @@ class StaffController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name', 'role']),
             'roles' => StaffRole::assignable(),
-            'localPasswords' => StaffAuthentication::localPasswordsEnabled(),
+            'localPasswords' => StaffAuthentication::passwordsEnabled(),
+            'productionPasswords' => StaffAuthentication::productionPasswordsEnabled(),
         ]);
     }
 

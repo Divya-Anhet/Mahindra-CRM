@@ -83,4 +83,24 @@ class StaffManagement
             throw ValidationException::withMessages(['mobile' => 'That mobile number is already assigned.']);
         }
     }
+
+    public function resetPassword(User $user, string $password, ?User $actor = null): User
+    {
+        return DB::transaction(function () use ($user, $password, $actor): User {
+            $locked = User::lockForUpdate()->findOrFail($user->id);
+            $before = $locked->auditFields();
+
+            $locked->password = $password;
+            $after = $locked->auditFields();
+            $after['password_changed'] = true;
+
+            $locked->save();
+            $locked->tokens()->delete();
+            DB::table('sessions')->where('user_id', $locked->id)->delete();
+
+            AuditLog::record($actor, $locked, $before, $after, action: 'password_reset');
+
+            return $locked;
+        }, 3);
+    }
 }

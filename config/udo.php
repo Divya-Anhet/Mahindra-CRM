@@ -60,6 +60,7 @@ return [
     'follow_up_d1_minutes' => env('UDO_FOLLOW_UP_D1_MINUTES'),
     'follow_up_d2_minutes' => env('UDO_FOLLOW_UP_D2_MINUTES'),
     'auth_mode' => env('UDO_AUTH_MODE', 'disabled'),
+    'mobile_token_expiry_days' => env('UDO_MOBILE_TOKEN_EXPIRY_DAYS'),
     'otp_delivery_url' => env('UDO_OTP_DELIVERY_URL'),
     'otp_delivery_token' => env('UDO_OTP_DELIVERY_TOKEN'),
     'showroom_staff_enabled' => env('UDO_SHOWROOM_STAFF_ENABLED', false),

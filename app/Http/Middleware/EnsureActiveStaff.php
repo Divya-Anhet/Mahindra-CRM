@@ -18,17 +18,24 @@ class EnsureActiveStaff
         $token = $user->currentAccessToken();
 
         $mobileToken = $token instanceof PersonalAccessToken
-            && in_array($token->name, [StaffAuthentication::MOBILE_PASSWORD_TOKEN, StaffAuthentication::MOBILE_OTP_TOKEN], true);
+            && in_array($token->name, [
+                StaffAuthentication::MOBILE_PASSWORD_TOKEN,
+                StaffAuthentication::MOBILE_PRODUCTION_PASSWORD_TOKEN,
+                StaffAuthentication::MOBILE_OTP_TOKEN,
+            ], true);
         $allowedChannel = ! $mobileToken || $user->role->supportsMobileSignIn();
 
         $modeAllowed = $token instanceof PersonalAccessToken
             ? match ($token->name) {
                 StaffAuthentication::MOBILE_OTP_TOKEN => StaffOtp::enabled(),
+                StaffAuthentication::MOBILE_PRODUCTION_PASSWORD_TOKEN => StaffAuthentication::productionPasswordsEnabled(),
                 default => StaffAuthentication::localPasswordsEnabled(),
             }
         : match ($request->hasSession() ? $request->session()->get('staff_auth_mode') : null) {
             'otp' => StaffOtp::enabled(),
-            default => StaffAuthentication::localPasswordsEnabled(),
+            StaffAuthentication::MODE_PASSWORD => StaffAuthentication::productionPasswordsEnabled(),
+            StaffAuthentication::MODE_LOCAL_PASSWORD => StaffAuthentication::localPasswordsEnabled(),
+            default => app()->environment(['local', 'testing']) && StaffAuthentication::passwordsEnabled(),
         };
 
         if ($modeAllowed && $user->canSignIn() && $allowedChannel) {

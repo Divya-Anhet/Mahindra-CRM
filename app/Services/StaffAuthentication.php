@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Support\MobileNumber;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -12,21 +13,73 @@ use Illuminate\Validation\ValidationException;
 
 class StaffAuthentication
 {
+    public const MODE_PASSWORD = 'password';
+
+    public const MODE_LOCAL_PASSWORD = 'local-password';
+
     public const MOBILE_PASSWORD_TOKEN = 'phase-one';
 
+    public const MOBILE_PRODUCTION_PASSWORD_TOKEN = 'staff-password';
+
     public const MOBILE_OTP_TOKEN = 'staff-otp';
+
+    public const DEFAULT_MOBILE_TOKEN_EXPIRY_DAYS = 30;
 
     public const INVALID_CREDENTIALS_MESSAGE = 'Invalid mobile number or password.';
 
     public static function localPasswordsEnabled(): bool
     {
-        return app()->environment(['local', 'testing']) && config('udo.auth_mode') === 'local-password';
+        return app()->environment(['local', 'testing']) && config('udo.auth_mode') === self::MODE_LOCAL_PASSWORD;
+    }
+
+    public static function productionPasswordsEnabled(): bool
+    {
+        return config('udo.auth_mode') === self::MODE_PASSWORD;
+    }
+
+    public static function passwordsEnabled(): bool
+    {
+        return self::productionPasswordsEnabled() || self::localPasswordsEnabled();
+    }
+
+    public static function activePasswordMode(): ?string
+    {
+        if (self::productionPasswordsEnabled()) {
+            return self::MODE_PASSWORD;
+        }
+
+        if (self::localPasswordsEnabled()) {
+            return self::MODE_LOCAL_PASSWORD;
+        }
+
+        return null;
+    }
+
+    public static function mobileTokenName(): string
+    {
+        return self::productionPasswordsEnabled()
+            ? self::MOBILE_PRODUCTION_PASSWORD_TOKEN
+            : self::MOBILE_PASSWORD_TOKEN;
+    }
+
+    public static function mobileTokenExpiresAt(): ?CarbonImmutable
+    {
+        if (! self::productionPasswordsEnabled()) {
+            return null;
+        }
+
+        $configured = config('udo.mobile_token_expiry_days');
+        $days = filter_var($configured, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 365],
+        ]);
+
+        return CarbonImmutable::now('UTC')->addDays($days !== false ? $days : self::DEFAULT_MOBILE_TOKEN_EXPIRY_DAYS);
     }
 
     public function verify(array $credentials, bool $forWeb = false): User
     {
-        if (! self::localPasswordsEnabled()) {
-            Log::warning('auth.login.blocked', ['reason' => 'local_passwords_disabled']);
+        if (! self::passwordsEnabled()) {
+            Log::warning('auth.login.blocked', ['reason' => 'password_auth_disabled']);
             abort(503, 'Staff sign-in is pending configuration.');
         }
 

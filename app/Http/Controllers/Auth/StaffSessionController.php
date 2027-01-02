@@ -15,14 +15,14 @@ class StaffSessionController extends Controller
 {
     public function create(): View
     {
-        return view('auth.login', ['enabled' => StaffAuthentication::localPasswordsEnabled(), 'otpEnabled' => StaffOtp::enabled()]);
+        return view('auth.login', ['enabled' => StaffAuthentication::passwordsEnabled(), 'otpEnabled' => StaffOtp::enabled()]);
     }
 
     public function store(StaffLoginRequest $request, StaffAuthentication $authentication): RedirectResponse
     {
         Auth::guard('web')->login($authentication->verify($request->validated(), forWeb: true));
         $request->session()->regenerate();
-        $request->session()->put('staff_auth_mode', 'local-password');
+        $request->session()->put('staff_auth_mode', StaffAuthentication::activePasswordMode());
 
         return redirect()->intended(route('dashboard'));
     }

@@ -16,12 +16,12 @@ class BootstrapAdmin extends Command
 {
     protected $signature = 'udo:bootstrap-admin {--name=} {--mobile=}';
 
-    protected $description = 'Create the initial local UDO administrator';
+    protected $description = 'Create the initial UDO administrator';
 
     public function handle(StaffManagement $staff): int
     {
-        if (! StaffAuthentication::localPasswordsEnabled()) {
-            $this->error('Enable local password authentication to bootstrap a local administrator.');
+        if (! StaffAuthentication::passwordsEnabled()) {
+            $this->error('Enable password authentication to bootstrap an administrator.');
 
             return self::FAILURE;
         }
@@ -32,7 +32,10 @@ class BootstrapAdmin extends Command
             return self::FAILURE;
         }
 
-        $question = new Question('Local password (8 digits or at least 12 characters)');
+        $prompt = StaffAuthentication::productionPasswordsEnabled()
+            ? 'Password (at least 12 characters with uppercase, lowercase, and a number)'
+            : 'Local password (8 digits or at least 12 characters)';
+        $question = new Question($prompt);
         $question->setHidden(true)->setHiddenFallback(false);
 
         $rawMobile = $this->option('mobile') ?? $this->ask('Mobile number (10-digit Indian or E.164)');
@@ -55,7 +58,7 @@ class BootstrapAdmin extends Command
         }
 
         $staff->save(new User, $validator->validated() + ['role' => StaffRole::Admin->value, 'active' => true], null);
-        $this->info('Local administrator created.');
+        $this->info(StaffAuthentication::productionPasswordsEnabled() ? 'Administrator created.' : 'Local administrator created.');
 
         return self::SUCCESS;
     }
